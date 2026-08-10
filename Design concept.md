@@ -21,7 +21,7 @@ Gulliver instances run in a concert, for example in k8s networks, could be confi
 
 Gulliver will be largely ‘headless’ processor, with view tools and integration added on - so no attempt to handler user interface for example. Views will be created. interactive views could be handled with change commands.
 
-Architecture Spaces, decisions, scenarios, change packages, plateaus, requirements, standards, tests and realisations will be first-class model elements with stable identities and explicit relationships.
+Architecture Spaces, decisions, scenarios, change sets, requirements, standards, tests and realisations will be first-class model elements with stable identities and explicit relationships. It will model 'spaces' of evidence and supporting documentation, and how that evidence results in a proposed change set to layer on top of an underlying model.
 
 In essence, Gulliver is an architecture compiler and runtime. 
 
@@ -54,6 +54,8 @@ The architecture description will be treated as an executable knowledge base, no
 Gulliver distinguishes between a meta-model (or schema), a model change set, and a simulation as three distinct levels or execution. 
 
 The  design choices to effectively model the schema, for example Archimate, the model, for example a hospital,  all in YAML or some other data language. Models and possibly schema will be modelled as additive change sets. Similarly we will specify fitness and other test predicates. Therefore a set of base predicates can be tested against various combinations of change set to test the fitness of scenarios. We then have a Gulliver runtime mode, which can create simulations of different model change sets, running tests and simulations appropriately.  Specifically because we use Change sets to check scenarios, and those scenarios are composite and additive, we do not have to use version forking to determine different scenarios.  
+
+Targeted schema will include: SysML, Archimate, FHIR standards, UAF viewpoint definitions, raw operational statistical models and so on. It will use test driven architecture to prove Scenarios are supported by a change set even as other change sets are layerd on top (or otherwise prove the impact of those change sets). It will provide view transforms from models, it will validate models against schema, it will run simulations on models using state machine realisations and monte carlo, random forest and callouts to agents. It will respond to agents as required.
 
 ---
 
@@ -222,20 +224,26 @@ Conformance is established by comparing intended and observed states.
 
 ---
 
-## 4. Core conceptual model and implementation patters
+## 4. Core conceptual model and implementation patterns
 
-Not every concept here needs tp be a first class element of the Gulliver root schema and command set, but many are in fact implementation patterns
+Not every concept here needs to be a first class element of the Gulliver root schema and command set, but many are in fact implementation patterns.
 ### 4.1 Architecture continuum
 
 An **Architecture Continuum** is the governed collection of architectural identities, relationships, decisions, evidence and configurations for a managed entity.
 
 It contains: 
 
+Schema files
 Model files
 Fitness tests
-Mappings
+Model mappings across schema and models
 Change sets 
 Reference source files
+Simulation integrations
+
+Schema and models support 'model arithmetic' - you can add, transform, and delete elements in one model from another via the change set definition.
+
+The Change set may include model elements, or reference model files. If a file has an element the defailt assumption is 'add' but it could also 'merge', 'delete' depending on a change set instruction. 
 
 ### 4.2 Spaces
 
@@ -268,7 +276,7 @@ Change sets may depend on, conflict with or exclude other change sets. It may ad
 A **Stable state** is a resolved architecture configuration intended to remain sufficiently stable during a defined interval or phase. The state is stable where a number of change sets satisfy a set of fitness criteria. 
 
     
-## 4.6 Model linkage
+### 4.6 Model linkage
 
 A linkage can be used to map external references imported from one change set to exported elements in another.
 ### 4.8 Fitness specification
@@ -283,7 +291,17 @@ A **Fitness Specification** is an executable or assessable statement derived fro
 **Observation** records something discovered or measured about the managed entity.
 
 We may chose to use evidential schema for evidence.
-    
+
+### 4.10 Views 
+
+A model which describes a structured definition for one of a pre-defined set of view putputs, where the view might or might not be a model instance, or may be some other binary formal. For example, creating GraphViz .dot files.
+
+### 4.11 Automations and simulations
+
+A mapping from an aggregate model into a state machine or other aithomation that can run a simulation or other activitiy. 
+
+- State Machine execution - builds and runs a state machine with given parameters
+- Model execution - e.g. Agent invocation, Random Forest, monte-carlo simulation
 
 ---
 
@@ -312,4 +330,3 @@ Not every stakeholder will be a direct platform user. The system must neverthele
 |AI-assisted modelling user|Explainability, confidence, source citations, semantic diffs and controlled acceptance|
 
 ---
-
