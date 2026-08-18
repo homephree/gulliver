@@ -1,0 +1,26 @@
+id: archimate-lite
+version: "0.1"
+namespace: "https://gulliver.dev/schema/archimate-lite#"
+
+classes:
+  - name: Capability
+
+  - name: BusinessActor
+
+  - name: BusinessService
+
+  - name: ApplicationComponent
+    extends: Capability
+    properties:
+      - name: name
+        range: string
+        required: true
+
+relationships:
+  - name: serving
+    source: [BusinessService]
+    target: [BusinessActor]
+
+  - name: realization
+    source: [ApplicationComponent]
+    target: [Capability, BusinessService]

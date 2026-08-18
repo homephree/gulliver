@@ -55,6 +55,14 @@ Minimal dependency set — do **not** add more without reason:
 | `serde_json`   | JSON + generic property values   |
 | `serde-saphyr` | YAML deserialization             |
 | `thiserror`    | structured internal errors       |
+| `oxigraph`     | RDF store + SPARQL (`default-features = false` — in-memory only, no rocksdb) |
+
+Gulliver wraps an RDF toolset rather than defining a native metamodel format
+— see "RDF wrapping design.md". `oxigraph` has no built-in SHACL; Phase 2's
+checks are hand-written against the store (`quads_for_pattern`, no live
+SPARQL text yet). A SHACL crate (`rudof`'s `shacl_validation`) or SPARQL, and
+later `arrow` for simulation, are added when the phase that needs them
+arrives — each still earns its place, per the minimal-dependency rule.
 
 Use Rust's **standard test framework** (`#[test]`, `cargo test`). No graph
 library, async runtime, external schema validator, or codegen at this stage.

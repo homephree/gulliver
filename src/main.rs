@@ -1,4 +1,6 @@
 use clap::{Parser, Subcommand};
+use std::path::Path;
+use std::process::ExitCode;
 
 /// Gulliver — a command-line architecture compiler and runtime.
 #[derive(Parser)]
@@ -13,9 +15,9 @@ enum Command {
     /// Print a greeting (Phase 1 smoke test).
     Hello,
 
-    /// Load and compile a schema (stub — Phase 2).
+    /// Load and validate a schema (.yaml/.yml, or .ttl/.turtle directly).
     Schema {
-        /// Path to a schema file (.yaml/.yml/.json).
+        /// Path to a schema file.
         path: String,
     },
 
@@ -43,23 +45,43 @@ enum ModelAction {
     },
 }
 
-fn main() {
+fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Hello => {
             println!("{}", gulliver::greeting());
+            ExitCode::SUCCESS
         }
-        Command::Schema { path } => {
-            println!("(stub) would load schema: {path}");
+        Command::Schema { path } => run_schema(&path),
+        Command::Model { action } => {
+            match action {
+                Some(ModelAction::Check { path, schemas }) => {
+                    println!("(stub) would check {path} against schemas: {schemas:?}");
+                }
+                Some(ModelAction::Test { path, model }) => {
+                    println!("(stub) would run tests {path} against model: {model:?}");
+                }
+                None => println!("(stub) model subcommands land in Phase 2+"),
+            }
+            ExitCode::SUCCESS
         }
-        Command::Model { action } => match action {
-            Some(ModelAction::Check { path, schemas }) => {
-                println!("(stub) would check {path} against schemas: {schemas:?}");
-            }
-            Some(ModelAction::Test { path, model }) => {
-                println!("(stub) would run tests {path} against model: {model:?}");
-            }
-            None => println!("(stub) model subcommands land in Phase 2+"),
-        },
     }
+}
+
+fn run_schema(path: &str) -> ExitCode {
+    match gulliver::run_schema_command(Path::new(path)) {
+        Ok(summary) => {
+            print!("{}", render_yaml(&summary));
+            ExitCode::SUCCESS
+        }
+        Err(diagnostics) => {
+            print!("{}", render_yaml(&diagnostics));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn render_yaml<T: serde::Serialize>(value: &T) -> String {
+    serde_saphyr::to_string(value)
+        .unwrap_or_else(|e| format!("(failed to render YAML output: {e})\n"))
 }

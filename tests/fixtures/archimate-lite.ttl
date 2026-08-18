@@ -1,0 +1,40 @@
+@prefix : <https://gulliver.dev/schema/archimate-lite#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix gul: <https://gulliver.dev/ns#> .
+
+# Hand-authored Turtle equivalent of archimate-lite.yaml, per
+# "RDF wrapping design.md" — proves the direct-Turtle ingestion path
+# accepts the same shapes the YAML compiler emits.
+
+:Capability a rdfs:Class .
+:CapabilityShape a sh:NodeShape ;
+    sh:targetClass :Capability .
+
+:BusinessActor a rdfs:Class .
+:BusinessActorShape a sh:NodeShape ;
+    sh:targetClass :BusinessActor .
+
+:BusinessService a rdfs:Class .
+:BusinessServiceShape a sh:NodeShape ;
+    sh:targetClass :BusinessService .
+
+:ApplicationComponent a rdfs:Class .
+:ApplicationComponent rdfs:subClassOf :Capability .
+:ApplicationComponentShape a sh:NodeShape ;
+    sh:targetClass :ApplicationComponent ;
+    sh:property [ sh:path :name ; sh:datatype xsd:string ; sh:minCount 1 ; sh:maxCount 1 ] .
+
+:serving a rdfs:Class, gul:RelationshipType .
+:servingShape a sh:NodeShape ;
+    sh:targetClass :serving ;
+    sh:property [ sh:path gul:source ; sh:or ( [ sh:class :BusinessService ] ) ] ;
+    sh:property [ sh:path gul:target ; sh:or ( [ sh:class :BusinessActor ] ) ] .
+
+:realization a rdfs:Class, gul:RelationshipType .
+:realizationShape a sh:NodeShape ;
+    sh:targetClass :realization ;
+    sh:property [ sh:path gul:source ; sh:or ( [ sh:class :ApplicationComponent ] ) ] ;
+    sh:property [ sh:path gul:target ; sh:or ( [ sh:class :Capability ] [ sh:class :BusinessService ] ) ] .

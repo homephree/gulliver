@@ -1,0 +1,12 @@
+id: broken-references
+version: "0.1"
+namespace: "https://gulliver.dev/schema/broken-references#"
+
+classes:
+  - name: ApplicationComponent
+    extends: Nonexistent
+
+relationships:
+  - name: serving
+    source: [ApplicationComponent]
+    target: [AlsoNonexistent]
