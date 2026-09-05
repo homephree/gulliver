@@ -12,7 +12,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-
     /// Load and validate a schema (.yaml/.yml, or .ttl/.turtle directly).
     Schema {
         /// Path to a schema file.
@@ -23,6 +22,12 @@ enum Command {
     Model {
         #[command(subcommand)]
         action: Option<ModelAction>,
+    },
+
+    /// Show built-in documentation. Omit the topic to list what's available.
+    Doc {
+        /// Topic slug, e.g. `yaml-schema` or `ttl-schema`.
+        topic: Option<String>,
     },
 }
 
@@ -59,9 +64,14 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Command::Doc { topic } => run_doc(topic.as_deref()),
     }
 }
 
+/// CLI entry point for `gulliver schema <path>`: runs the library pipeline,
+/// then prints whichever of the two outcomes came back as YAML, mapping it
+/// to a process exit code. This is the only place a `Schema`/diagnostic pair
+/// gets rendered to text.
 fn run_schema(path: &str) -> ExitCode {
     match gulliver::run_schema_command(Path::new(path)) {
         Ok(summary) => {
@@ -75,6 +85,25 @@ fn run_schema(path: &str) -> ExitCode {
     }
 }
 
+/// CLI entry point for `gulliver doc [topic]`. Doc output is Markdown meant
+/// for a human to read, not command data, so — unlike `run_schema` — the
+/// success case is printed as-is rather than through `render_yaml`; only the
+/// unknown-topic failure path goes through the shared YAML diagnostic
+/// rendering.
+fn run_doc(topic: Option<&str>) -> ExitCode {
+    match gulliver::run_doc_command(topic) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(diagnostics) => {
+            print!("{}", render_yaml(&diagnostics));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Serializes any command output type to YAML text for printing.
 fn render_yaml<T: serde::Serialize>(value: &T) -> String {
     serde_saphyr::to_string(value)
         .unwrap_or_else(|e| format!("(failed to render YAML output: {e})\n"))

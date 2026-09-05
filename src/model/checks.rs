@@ -21,12 +21,21 @@ const SH_OR: &str = "http://www.w3.org/ns/shacl#or";
 const SH_CLASS: &str = "http://www.w3.org/ns/shacl#class";
 pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
 
+/// Internal result of `check_schema`: the element/relationship names found,
+/// paired with whatever diagnostics the checks raised. Not itself a command
+/// output type — `ArchitectureGraph::finish_load` (`mod.rs`) consumes it to
+/// build a `Schema` on success, or returns the diagnostics on failure. It
+/// never reaches a command's printed output directly.
 pub struct SchemaCheck {
     pub element_types: Vec<String>,
     pub relationship_types: Vec<String>,
     pub diagnostics: DiagnosticDocument,
 }
 
+/// Entry point for the RDF-level checks: queries `graph` in `store` for its
+/// classes and relationship types, then validates SHACL shape/class
+/// references and `rdfs:subClassOf` inheritance for cycles. Runs after
+/// `ArchitectureGraph::ingest_turtle` has already put the triples in place.
 pub fn check_schema(store: &Store, graph: &NamedNode) -> SchemaCheck {
     let mut diagnostics = DiagnosticDocument::default();
 
