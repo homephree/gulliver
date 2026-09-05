@@ -3,6 +3,12 @@
 
 use serde::Serialize;
 
+/// One reported problem: a human-readable `message`, plus an optional
+/// `path` pinpointing what it's about (e.g. a class or shape name) when
+/// there's a natural one to give — omitted (not serialized, see the
+/// `skip_serializing_if` below) rather than an empty string when there
+/// isn't, so the printed YAML doesn't carry a meaningless `path: ""` on
+/// every entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
     pub message: String,
@@ -11,6 +17,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    /// A problem with no natural single location to point at.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -18,6 +25,11 @@ impl Diagnostic {
         }
     }
 
+    /// A problem tied to a specific place (not currently called anywhere —
+    /// today's checks fold the location into `message` itself, e.g. "shape
+    /// {shape} references undeclared class {class}" — but kept as the
+    /// deliberate escape hatch for once diagnostics need to be filtered or
+    /// grouped by location rather than just read as prose).
     pub fn with_path(message: impl Into<String>, path: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -26,6 +38,12 @@ impl Diagnostic {
     }
 }
 
+/// The full set of problems found by one load/validation pass — what a
+/// command actually prints (as YAML) when something's wrong. Empty means
+/// clean; checker code accumulates into this (or builds one from an
+/// iterator of `Diagnostic`s, see `FromIterator` below) rather than
+/// returning on the first problem found, so a single run reports
+/// everything wrong at once.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct DiagnosticDocument {
     pub diagnostics: Vec<Diagnostic>,
@@ -47,6 +65,11 @@ impl Extend<Diagnostic> for DiagnosticDocument {
     }
 }
 
+/// Lets a `Vec<Diagnostic>` (or any `Diagnostic` iterator) become a
+/// `DiagnosticDocument` in one call — e.g. `turtle::compile_to_turtle`'s
+/// `Err(Vec<Diagnostic>)` becomes one via
+/// `.map_err(DiagnosticDocument::from_iter)` in `model/mod.rs`, so callers
+/// outside this module never need to construct one field-by-field.
 impl FromIterator<Diagnostic> for DiagnosticDocument {
     fn from_iter<T: IntoIterator<Item = Diagnostic>>(iter: T) -> Self {
         Self {

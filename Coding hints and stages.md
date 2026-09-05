@@ -95,6 +95,21 @@ Instead:
 
 No graph library is required for this.
 
+**Open question, found while implementing Phase 2's schema-inheritance
+check:** the three-state DFS above is proven out for `rdfs:subClassOf`
+(schema element-type inheritance) — see `check_schema`/`find_subclass_cycle`
+in `src/model/checks.rs`. Composition is a relationship between *model*
+elements, not schema element types, so it isn't checkable until models load
+(Phase 3+). At that point, nothing in the schema format yet lets a schema
+author mark *which* relationship type is the acyclic kind — `RelationshipSource`
+(`src/model/schema_source.rs`) is generic; a relationship named `composition`
+is structurally identical to one named `serving`. Before implementing
+model-level cycle checks, decide how a schema declares "this relationship
+type must be acyclic" — an explicit annotation, so the same DFS machinery
+generalizes to whatever a schema calls its acyclic relationship(s) — rather
+than hardcoding the name `composition` into Gulliver's own code, which would
+tie the (metamodel-agnostic) tool to one particular metamodel's vocabulary.
+
 ## CLI
 
 Start with four commands:

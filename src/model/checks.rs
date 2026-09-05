@@ -8,6 +8,10 @@ use oxigraph::model::{NamedNode, NamedOrBlankNode, Term};
 use oxigraph::store::Store;
 use std::collections::{HashMap, HashSet};
 
+// The RDF/RDFS/SHACL vocabulary these checks recognize. This is also,
+// de facto, the required vocabulary for a hand-authored Turtle schema (see
+// "ttl-schema.md") — anything using different predicates for the same idea
+// simply won't be seen by these checks.
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
@@ -125,6 +129,12 @@ pub fn check_schema(store: &Store, graph: &NamedNode) -> SchemaCheck {
     }
 }
 
+/// Checks every `sh:class` object hanging off `subject` against `class_set`,
+/// reporting any that aren't a declared class. Shared by the two places a
+/// class reference can appear: directly on a property shape, and on each
+/// alternative inside that property shape's `sh:or` list (relationship
+/// endpoints are always written as `sh:or` even for a single permitted
+/// type — see "ttl-schema.md").
 fn check_class_refs(
     store: &Store,
     graph: &NamedNode,
@@ -145,6 +155,12 @@ fn check_class_refs(
     }
 }
 
+/// Unpacks a Turtle `( a b c )` list starting at `head` into its elements.
+/// RDF has no native list type — `( ... )` syntax is sugar for a chain of
+/// blank-node cons cells linked by `rdf:first`/`rdf:rest`, terminated by
+/// `rdf:nil` — so reading one back out means walking that chain one link at
+/// a time rather than a single query. Used to reach the individual
+/// `[ sh:class :X ]` alternatives inside an `sh:or (...)`.
 fn walk_rdf_list(store: &Store, graph: &NamedNode, head: &Term) -> Vec<Term> {
     let mut items = Vec::new();
     let mut current = head.clone();
@@ -171,8 +187,24 @@ fn walk_rdf_list(store: &Store, graph: &NamedNode, head: &Term) -> Vec<Term> {
     items
 }
 
-/// Three-state DFS over `rdfs:subClassOf` edges (child -> parent), reporting
-/// the actual cycle path — per the cycle-handling convention in `CLAUDE.md`.
+/// Three-state DFS (depth-first search) over `rdfs:subClassOf` edges (child
+/// -> parent), reporting the actual cycle path — per the cycle-handling
+/// convention in `CLAUDE.md`.
+///
+/// A plain visited-set can't tell a cycle apart from a valid diamond (`D`
+/// reachable from `A` via both `B` and `C` — legitimate, not a cycle):
+/// both look like "revisiting a seen node." Three colors disambiguate:
+/// **White** = never visited; **Gray** = an ancestor of the node currently
+/// being explored (still open, on the path from the root); **Black** =
+/// fully explored, nothing more to find there. Reaching a Gray node is a
+/// genuine back-edge — you've looped onto your own ancestor, i.e. a cycle.
+/// Reaching a Black node (the diamond's `D`, the second time it's reached)
+/// is safe: it's already been fully checked via another branch.
+///
+/// Implemented iteratively rather than as a recursive function: each stack
+/// entry is `(node, next_idx)` — "next_idx" is which of `node`'s parents to
+/// look at when this entry is next popped, standing in for where a
+/// recursive call would resume after a child call returns.
 fn find_subclass_cycle(
     store: &Store,
     graph: &NamedNode,
@@ -180,8 +212,12 @@ fn find_subclass_cycle(
 ) -> Option<Vec<String>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Color {
+        /// Not yet reached by any traversal.
         White,
+        /// An ancestor of the node currently being explored — still "open."
+        /// Reaching a Gray node again is the back-edge that means a cycle.
         Gray,
+        /// Fully explored: it and everything reachable from it is clear.
         Black,
     }
 
@@ -233,6 +269,10 @@ fn find_subclass_cycle(
     None
 }
 
+/// A query result (`Term`, which may be a literal) can only be reused as
+/// the subject of a further query if it's a `NamedNode` or `BlankNode` —
+/// literals can't head triples in RDF. `None` for the (never-expected-here)
+/// literal case just means "nothing more to walk from this value."
 fn as_subject(term: &Term) -> Option<NamedOrBlankNode> {
     match term {
         Term::NamedNode(n) => Some(NamedOrBlankNode::NamedNode(n.clone())),
@@ -241,10 +281,23 @@ fn as_subject(term: &Term) -> Option<NamedOrBlankNode> {
     }
 }
 
+/// Rebuilds a `NamedNode` from an IRI string already read back out of the
+/// store (e.g. from `subjects_of_type`). `new_unchecked` skips IRI syntax
+/// validation deliberately — the text was only ever accepted into the store
+/// as a valid IRI in the first place, so re-validating it here would be
+/// pure overhead.
 fn nn(iri: &str) -> NamedNode {
     NamedNode::new_unchecked(iri)
 }
 
+/// All subjects `?s` such that `?s rdf:type <type_iri>` holds in `graph` —
+/// e.g. every declared class, or every declared SHACL shape. `Store` keeps a
+/// hash-indexed list per term position (subject/predicate/object/graph), so
+/// this walks only the quads containing `type_iri`, not the whole store.
+/// Converts straight to owned `String`s: the RDF term types stop here and
+/// don't spread into the rest of this file's checking logic, and the result
+/// ends up as plain `Vec<String>` either way (`SchemaCheck`'s
+/// `element_types`/`relationship_types`, ultimately serialized as YAML).
 fn subjects_of_type(store: &Store, graph: &NamedNode, type_iri: &str) -> Vec<String> {
     let rdf_type = nn(RDF_TYPE);
     let target_type = nn(type_iri);
@@ -263,6 +316,11 @@ fn subjects_of_type(store: &Store, graph: &NamedNode, type_iri: &str) -> Vec<Str
         .collect()
 }
 
+/// All objects `?o` such that `subject <predicate_iri> ?o` holds in `graph`
+/// — i.e. `subject`'s outgoing edges along one predicate. The other half of
+/// the pair with `subjects_of_type`: that one finds nodes by type, this one
+/// walks edges from a node already in hand (a class's `rdfs:subClassOf`
+/// parents, a shape's `sh:targetClass`/`sh:property`, and so on).
 fn objects_for(
     store: &Store,
     graph: &NamedNode,

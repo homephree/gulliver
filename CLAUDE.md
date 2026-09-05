@@ -112,6 +112,15 @@ gulliver model check health-care.yaml --schema archimate.yaml --schema fhir.yaml
 gulliver model test test-fixture.yaml --model health-care.yaml
 ```
 
+**Open question, found while implementing Phase 2:** the second line above
+(bare `model <path> --schema ...`, no `check`/`test` action) isn't
+implemented — today `--schema` only exists on `model check`
+(`ModelAction::Check` in `main.rs`). Decide in Phase 3 whether bare
+`model <path> --schema ...` is real syntax of its own (e.g. "load and
+summarize a model against these schemas without running checks") or whether
+that example line was shorthand for `model check`, and update this doc once
+decided.
+
 ## Conventions
 
 - Errors: use `thiserror` for library error enums; return `Result`, don't panic
