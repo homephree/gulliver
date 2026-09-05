@@ -2,11 +2,14 @@
 //! "RDF wrapping design.md" for the architecture this implements.
 
 pub mod checks;
+pub mod model_compile;
+pub mod model_source;
 pub mod schema_source;
 pub mod turtle;
 
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::loader;
+use model_source::ModelSource;
 use oxigraph::io::{RdfFormat, RdfParser};
 use oxigraph::model::{IriParseError, NamedNode};
 use oxigraph::store::{LoaderError, StorageError, Store};
@@ -25,6 +28,12 @@ enum ModelError {
     InvalidGraphIri {
         id: String,
         version: String,
+        #[source]
+        source: IriParseError,
+    },
+    #[error("could not build a graph identifier for model id {id:?}: {source}")]
+    InvalidModelGraphIri {
+        id: String,
         #[source]
         source: IriParseError,
     },
@@ -76,7 +85,7 @@ impl ArchitectureGraph {
             schema_graph_iri(&source.id, &source.version).map_err(|e| single(e.to_string()))?;
         self.ingest_turtle(&graph, &turtle_text)
             .map_err(|e| single(e.to_string()))?;
-        self.finish_load(graph, source.id, source.version)
+        self.finish_load_schema(graph, source.id, source.version)
     }
 
     /// Turtle path: no `SchemaSource`/compile step — the file's text already
@@ -94,7 +103,112 @@ impl ArchitectureGraph {
         let graph = schema_graph_iri(&id, "").map_err(|e| single(e.to_string()))?;
         self.ingest_turtle(&graph, &text)
             .map_err(|e| single(e.to_string()))?;
-        self.finish_load(graph, id, String::new())
+        self.finish_load_schema(graph, id, String::new())
+    }
+
+    /// Common tail of both schema load paths, once triples are in the
+    /// store: runs the RDF-level semantic checks (`checks::check_schema`)
+    /// and turns the result into either a `Schema` (nothing to report) or
+    /// the `DiagnosticDocument` those checks collected.
+    fn finish_load_schema(
+        &self,
+        graph: NamedNode,
+        id: String,
+        version: String,
+    ) -> Result<Schema, DiagnosticDocument> {
+        let result = checks::check_schema(&self.store, &graph);
+        if !result.diagnostics.is_empty() {
+            return Err(result.diagnostics);
+        }
+        Ok(Schema {
+            graph,
+            id,
+            version,
+            element_types: result.element_types,
+            relationship_types: result.relationship_types,
+        })
+    }
+
+    /// Loads a model into its own named graph — YAML compiled to RDF, or
+    /// Turtle ingested directly — resolving element/relationship `type:`
+    /// names against `schemas`' combined vocabulary (the "import relation":
+    /// a model doesn't declare its schema in the file, it's given the
+    /// schemas it maps to here). Then runs `checks::check_model` against
+    /// those same schemas' shapes. Returns the loaded `Model` only if there
+    /// is nothing to report — mirrors `load_schema`'s shape exactly.
+    pub fn load_model(
+        &self,
+        path: &Path,
+        schemas: &[&Schema],
+    ) -> Result<Model, DiagnosticDocument> {
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("yaml") | Some("yml") => self.load_model_from_yaml(path, schemas),
+            Some("ttl") | Some("turtle") => self.load_model_from_turtle(path, schemas),
+            _ => Err(single(format!(
+                "unsupported model file extension: {}",
+                path.display()
+            ))),
+        }
+    }
+
+    fn load_model_from_yaml(
+        &self,
+        path: &Path,
+        schemas: &[&Schema],
+    ) -> Result<Model, DiagnosticDocument> {
+        let source: ModelSource = loader::load_document(path).map_err(|e| single(e.to_string()))?;
+        let turtle_text = model_compile::compile_to_turtle(&source, schemas)
+            .map_err(DiagnosticDocument::from_iter)?;
+        let graph = model_graph_iri(&source.id).map_err(|e| single(e.to_string()))?;
+        self.ingest_turtle(&graph, &turtle_text)
+            .map_err(|e| single(e.to_string()))?;
+        self.finish_load_model(graph, source.id, schemas)
+    }
+
+    /// Turtle path: no `ModelSource`/compile step, so no schema-resolution
+    /// happens up front — every model instance's `rdf:type` is checked
+    /// against `schemas`' vocabulary as part of `checks::check_model`
+    /// itself instead, same as a hand-authored Turtle schema relies on
+    /// `checks::check_schema` for everything the YAML compiler would
+    /// otherwise have caught first.
+    fn load_model_from_turtle(
+        &self,
+        path: &Path,
+        schemas: &[&Schema],
+    ) -> Result<Model, DiagnosticDocument> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| single(format!("failed to read {}: {e}", path.display())))?;
+        let id = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("model")
+            .to_string();
+        let graph = model_graph_iri(&id).map_err(|e| single(e.to_string()))?;
+        self.ingest_turtle(&graph, &text)
+            .map_err(|e| single(e.to_string()))?;
+        self.finish_load_model(graph, id, schemas)
+    }
+
+    /// Common tail of both model load paths: runs `checks::check_model`
+    /// against `schemas`' graphs and turns the result into either a `Model`
+    /// (nothing to report) or the `DiagnosticDocument` those checks
+    /// collected — the model-side mirror of `finish_load_schema`.
+    fn finish_load_model(
+        &self,
+        graph: NamedNode,
+        id: String,
+        schemas: &[&Schema],
+    ) -> Result<Model, DiagnosticDocument> {
+        let schema_graphs: Vec<&NamedNode> = schemas.iter().map(|schema| &schema.graph).collect();
+        let result = checks::check_model(&self.store, &graph, &schema_graphs);
+        if !result.diagnostics.is_empty() {
+            return Err(result.diagnostics);
+        }
+        Ok(Model {
+            id,
+            element_count: result.element_count,
+            relationship_count: result.relationship_count,
+        })
     }
 
     /// Parses `turtle` and inserts its triples into `graph` (a named graph,
@@ -107,28 +221,6 @@ impl ArchitectureGraph {
                 turtle.as_bytes(),
             )
             .map_err(ModelError::from)
-    }
-
-    /// Common tail of both load paths, once triples are in the store: runs
-    /// the RDF-level semantic checks (`checks::check_schema`) and turns the
-    /// result into either a `Schema` (nothing to report) or the
-    /// `DiagnosticDocument` those checks collected.
-    fn finish_load(
-        &self,
-        graph: NamedNode,
-        id: String,
-        version: String,
-    ) -> Result<Schema, DiagnosticDocument> {
-        let result = checks::check_schema(&self.store, &graph);
-        if !result.diagnostics.is_empty() {
-            return Err(result.diagnostics);
-        }
-        Ok(Schema {
-            id,
-            version,
-            element_types: result.element_types,
-            relationship_types: result.relationship_types,
-        })
     }
 }
 
@@ -146,12 +238,23 @@ fn schema_graph_iri(id: &str, version: &str) -> Result<NamedNode, ModelError> {
     })
 }
 
+/// The model-side equivalent of `schema_graph_iri`, e.g.
+/// `gulliver:model/hospital-baseline`. Models have no `version` field (see
+/// "yaml-model.md"), so there's nothing to disambiguate beyond `id`.
+fn model_graph_iri(id: &str) -> Result<NamedNode, ModelError> {
+    NamedNode::new(format!("gulliver:model/{id}")).map_err(|source| {
+        ModelError::InvalidModelGraphIri {
+            id: id.to_string(),
+            source,
+        }
+    })
+}
+
 fn single(message: impl Into<String>) -> DiagnosticDocument {
     DiagnosticDocument::from_iter([Diagnostic::new(message)])
 }
 
-/// The domain handle for a loaded, validated schema — enough for Phase 2.
-/// `Element`/`Relationship`/`Model` wrappers land from Phase 3 onward.
+/// The domain handle for a loaded, validated schema.
 ///
 /// Deliberately does not derive `Serialize`. Today's fields are plain data,
 /// but this type is expected to grow into something closer to a handle back
@@ -163,8 +266,24 @@ fn single(message: impl Into<String>) -> DiagnosticDocument {
 /// refactoring this struct never silently changes a command's output
 /// contract.
 pub struct Schema {
+    /// Which named graph this schema's triples live in — needed by
+    /// `load_model`/`check_model` to query its shapes, but not the kind of
+    /// thing a command ever prints, so it stays `pub(crate)` rather than
+    /// `pub`: `oxigraph::model::NamedNode` must not leak past this module.
+    pub(crate) graph: NamedNode,
     pub id: String,
     pub version: String,
     pub element_types: Vec<String>,
     pub relationship_types: Vec<String>,
+}
+
+/// The domain handle for a loaded, schema-checked model — the model-side
+/// mirror of `Schema`. No `Element`/`Relationship` handles onto individual
+/// instances yet (Phase 3 only needs counts for the command's summary); see
+/// `Schema`'s doc comment for why that's expected to change without breaking
+/// callers.
+pub struct Model {
+    pub id: String,
+    pub element_count: usize,
+    pub relationship_count: usize,
 }

@@ -44,6 +44,51 @@ pub fn run_schema_command(path: &Path) -> Result<SchemaSummary, DiagnosticDocume
     })
 }
 
+/// Summary printed by `gulliver model check <path> --schema ...` on success
+/// — the model-side equivalent of `SchemaSummary`, for the same reason (a
+/// stable, deliberately chosen output contract, independent of however
+/// `model::Model`/`model::Schema` happen to be shaped internally).
+#[derive(Debug, Serialize)]
+pub struct ModelCheckSummary {
+    pub model_id: String,
+    pub schema_ids: Vec<String>,
+    pub element_count: usize,
+    pub relationship_count: usize,
+}
+
+/// Loads every schema in `schema_paths` (the "import relation" — a model
+/// doesn't declare its schema in its own file, see "yaml-model.md"), then
+/// loads and checks the model at `model_path` against their combined
+/// vocabulary. `Err` covers every failure mode across both steps — a bad
+/// schema, a bad model file, or a model that fails to conform — as a single
+/// `DiagnosticDocument`.
+pub fn run_model_check_command(
+    model_path: &Path,
+    schema_paths: &[String],
+) -> Result<ModelCheckSummary, DiagnosticDocument> {
+    if schema_paths.is_empty() {
+        return Err(DiagnosticDocument::from_iter([Diagnostic::new(
+            "model check requires at least one --schema",
+        )]));
+    }
+
+    let graph = model::ArchitectureGraph::new_in_memory()?;
+    let mut schemas = Vec::with_capacity(schema_paths.len());
+    for schema_path in schema_paths {
+        schemas.push(graph.load_schema(Path::new(schema_path))?);
+    }
+
+    let schema_refs: Vec<&model::Schema> = schemas.iter().collect();
+    let model = graph.load_model(model_path, &schema_refs)?;
+
+    Ok(ModelCheckSummary {
+        model_id: model.id,
+        schema_ids: schemas.iter().map(|schema| schema.id.clone()).collect(),
+        element_count: model.element_count,
+        relationship_count: model.relationship_count,
+    })
+}
+
 /// Backs `gulliver doc [topic]`: the topic list with no argument, or one
 /// topic's Markdown body. `Err` (an unknown slug) lists what does exist,
 /// reusing `DiagnosticDocument` so every command's failure path prints the

@@ -1,0 +1,20 @@
+id: hospital-baseline
+namespace: "https://example.org/hospital#"
+
+elements:
+  - id: cap-integrated-record
+    type: Capability
+    properties:
+      name: ["Integrated longitudinal care record"]
+
+  - id: ambulance-clinician
+    type: BusinessActor
+
+  - id: summary-service
+    type: BusinessService
+
+relationships:
+  - id: serving-1
+    type: serving
+    source: summary-service
+    target: ambulance-clinician

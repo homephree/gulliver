@@ -18,7 +18,8 @@ enum Command {
         path: String,
     },
 
-    /// Model operations (stub — Phase 3+).
+    /// Model operations — `check` is implemented; `test` (fitness tests) is
+    /// still a stub.
     Model {
         #[command(subcommand)]
         action: Option<ModelAction>,
@@ -33,10 +34,10 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ModelAction {
-    /// Check a model against one or more schemas (stub).
+    /// Load a model and check it against one or more schemas.
     Check {
         path: String,
-        /// Schema files to check against (repeatable).
+        /// Schema files to check against (repeatable; at least one required).
         #[arg(long = "schema")]
         schemas: Vec<String>,
     },
@@ -52,18 +53,17 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Schema { path } => run_schema(&path),
-        Command::Model { action } => {
-            match action {
-                Some(ModelAction::Check { path, schemas }) => {
-                    println!("(stub) would check {path} against schemas: {schemas:?}");
-                }
-                Some(ModelAction::Test { path, model }) => {
-                    println!("(stub) would run tests {path} against model: {model:?}");
-                }
-                None => println!("(stub) model subcommands land in Phase 2+"),
+        Command::Model { action } => match action {
+            Some(ModelAction::Check { path, schemas }) => run_model_check(&path, &schemas),
+            Some(ModelAction::Test { path, model }) => {
+                println!("(stub) would run tests {path} against model: {model:?}");
+                ExitCode::SUCCESS
             }
-            ExitCode::SUCCESS
-        }
+            None => {
+                println!("(stub) run `gulliver model check <path> --schema <path>` instead");
+                ExitCode::SUCCESS
+            }
+        },
         Command::Doc { topic } => run_doc(topic.as_deref()),
     }
 }
@@ -74,6 +74,22 @@ fn main() -> ExitCode {
 /// gets rendered to text.
 fn run_schema(path: &str) -> ExitCode {
     match gulliver::run_schema_command(Path::new(path)) {
+        Ok(summary) => {
+            print!("{}", render_yaml(&summary));
+            ExitCode::SUCCESS
+        }
+        Err(diagnostics) => {
+            print!("{}", render_yaml(&diagnostics));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// CLI entry point for `gulliver model check <path> --schema <path> ...`:
+/// same pattern as `run_schema` — run the library pipeline, print whichever
+/// outcome came back as YAML, map it to an exit code.
+fn run_model_check(path: &str, schemas: &[String]) -> ExitCode {
+    match gulliver::run_model_check_command(Path::new(path), schemas) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
             ExitCode::SUCCESS

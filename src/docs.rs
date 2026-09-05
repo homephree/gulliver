@@ -24,6 +24,16 @@ pub const TOPICS: &[DocTopic] = &[
         title: "Writing a schema in Turtle",
         body: include_str!("../docs/ttl-schema.md"),
     },
+    DocTopic {
+        slug: "yaml-model",
+        title: "Writing a model in YAML",
+        body: include_str!("../docs/yaml-model.md"),
+    },
+    DocTopic {
+        slug: "ttl-model",
+        title: "Writing a model in Turtle",
+        body: include_str!("../docs/ttl-model.md"),
+    },
 ];
 
 pub fn find_topic(slug: &str) -> Option<&'static DocTopic> {

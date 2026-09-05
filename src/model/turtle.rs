@@ -238,7 +238,7 @@ fn is_builtin_range(range: &str) -> bool {
     matches!(range, "string" | "integer" | "boolean")
 }
 
-fn is_valid_local_name(name: &str) -> bool {
+pub(crate) fn is_valid_local_name(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
         Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
@@ -247,7 +247,7 @@ fn is_valid_local_name(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn turtle_string_literal(value: &str) -> String {
+pub(crate) fn turtle_string_literal(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for c in value.chars() {

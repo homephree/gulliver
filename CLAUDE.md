@@ -18,7 +18,12 @@ arbitrarily mapped schemas. See the design docs for the full vision:
 - `Coding hints and stages.md` — implementation approach, types, CLI shape
 - `Example of design.md` — a concrete ArchiMate/FHIR vertical slice
 - `Roadmap.md` — ordered delivery phases
-- `PHASE-1.md` — the current phase's concrete build instructions
+- `PHASE-1.md` — retro log of the hello-world scaffold (done)
+- `PHASE-2.md` — the Option 1 vs. Option 2 decision record for schema
+  representation (done; Option 2 — RDF/SHACL — was chosen)
+- `RDF wrapping design.md` — the resulting cross-phase architecture: named
+  graphs, the schema/model-as-RDF mapping, the wrapper types, model
+  arithmetic
 
 **Read the design docs before making non-trivial changes.** They are
 authoritative for intent; this file is authoritative for how we build.
@@ -58,11 +63,19 @@ Minimal dependency set — do **not** add more without reason:
 | `oxigraph`     | RDF store + SPARQL (`default-features = false` — in-memory only, no rocksdb) |
 
 Gulliver wraps an RDF toolset rather than defining a native metamodel format
-— see "RDF wrapping design.md". `oxigraph` has no built-in SHACL; Phase 2's
-checks are hand-written against the store (`quads_for_pattern`, no live
-SPARQL text yet). A SHACL crate (`rudof`'s `shacl_validation`) or SPARQL, and
-later `arrow` for simulation, are added when the phase that needs them
-arrives — each still earns its place, per the minimal-dependency rule.
+— see "RDF wrapping design.md". `oxigraph` has no built-in SHACL, and model
+checking (Phases 3–4) deliberately does **not** pull in a SHACL engine:
+`rudof`'s published crate was spiked and rejected — it's a `cdylib`/PyO3
+Python binding, not a usable Rust library dependency, and doesn't even
+compile against its own workspace siblings (`shacl_ast`/`shacl_validation`
+at 0.1.149 vs. `rudof` itself stuck at 0.1.12); its underlying crates *do*
+compile but bring ~300 transitive deps and their own separate RDF store,
+requiring a serialize/re-parse round trip against our `oxigraph::Store`. So
+`checks::check_schema`/`check_model` hand-evaluate, via `quads_for_pattern`
+(no live SPARQL text), exactly the SHACL constructs `turtle.rs`/
+`model_compile.rs` actually emit — not general SHACL. Revisit only if the
+Rust SHACL ecosystem matures. `arrow` for simulation is still added only
+when that phase arrives.
 
 Use Rust's **standard test framework** (`#[test]`, `cargo test`). No graph
 library, async runtime, external schema validator, or codegen at this stage.
@@ -80,12 +93,18 @@ swapping the parser later is a one-file change. `noyalib` (with its
 
 ```
 src/
-  main.rs      # thin CLI adapter: parse args, dispatch, print, set exit code
-  lib.rs       # library root; re-exports the modules below
-  loader.rs    # load_document<T>(path) -> Result<T, LoadError>; picks decoder by extension
-  schema.rs    # SchemaDocument and schema types
-  model.rs     # ModelDocument and model types
-  diagnostic.rs# DiagnosticDocument, diagnostics/result objects
+  main.rs               # thin CLI adapter: parse args, dispatch, print, set exit code
+  lib.rs                # library root; the run_*_command functions main.rs calls
+  loader.rs             # load_document<T>(path) -> Result<T, LoadError>; picks decoder by extension
+  diagnostic.rs          # Diagnostic, DiagnosticDocument — every command's failure shape
+  docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
+  model/
+    mod.rs                 # ArchitectureGraph, Schema, Model — oxigraph::* stops here
+    schema_source.rs        # SchemaSource: YAML-facing schema shape
+    turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
+    model_source.rs          # ModelSource: YAML-facing model shape
+    model_compile.rs          # ModelSource -> Turtle, resolving types against loaded Schemas
+    checks.rs                 # RDF-level checks: check_schema, check_model (hand-rolled SHACL)
 ```
 
 Keep `main.rs` thin so the library stays unit-testable. Prefer small modules
@@ -93,33 +112,32 @@ over one large file.
 
 ## Document / output types
 
-Three top-level document types anchor the data model:
-
-- `SchemaDocument`  — a loaded metamodel (schema-of-schemas is fixed in Rust)
-- `ModelDocument`   — a loaded model that maps to one or more schemas
-- `DiagnosticDocument` — structured check/test results
+- `model::Schema` / `model::Model` — the domain handles for a loaded,
+  checked schema/model (fields are plain data today; expected to grow into
+  store-backed handles, per their doc comments in `model/mod.rs`).
+- `SchemaSummary` / `ModelCheckSummary` (`lib.rs`) — the `Serialize` *views*
+  each command actually prints, kept deliberately separate from
+  `Schema`/`Model` themselves (CLAUDE.md: "models are authoritative, views
+  are derived").
+- `Diagnostic` / `DiagnosticDocument` — structured check/test results; every
+  command's failure path is one of these.
 
 Command output is **YAML by default** (subject to flags).
 
 ## Target CLI shape
 
-The commands the CLI grows toward (not all implemented yet — see the roadmap):
-
 ```
 gulliver schema archimate.yaml
-gulliver model health-care.yaml   --schema archimate.yaml --schema fhir.yaml
 gulliver model check health-care.yaml --schema archimate.yaml --schema fhir.yaml
 gulliver model test test-fixture.yaml --model health-care.yaml
+gulliver doc [topic]
 ```
 
-**Open question, found while implementing Phase 2:** the second line above
-(bare `model <path> --schema ...`, no `check`/`test` action) isn't
-implemented — today `--schema` only exists on `model check`
-(`ModelAction::Check` in `main.rs`). Decide in Phase 3 whether bare
-`model <path> --schema ...` is real syntax of its own (e.g. "load and
-summarize a model against these schemas without running checks") or whether
-that example line was shorthand for `model check`, and update this doc once
-decided.
+**Resolved (Phase 3):** there is no bare `model <path> --schema ...` command
+— `model check` is the real, only command for loading a model against
+schemas (it does both the "import relation" load and the conformance check
+in one step, mirroring `gulliver schema`'s load-and-check shape).
+`model test` (Roadmap item 9, fitness tests) is still a stub.
 
 ## Conventions
 
@@ -137,11 +155,12 @@ identity is set locally to `homephree <github@homephree.org>`.
 
 ## Delivery roadmap (from `Roadmap.md`)
 
-1. **Hello world CLI**  ← current phase (see `PHASE-1.md`)
-2. Read a simple schema
-3. Read a model file mapping to a schema (with import relation)
-4. Test model against schema
-5. Compose schemas with `add`
+1. Hello world CLI — done (`PHASE-1.md`)
+2. Read a simple schema — done (`PHASE-2.md`, RDF wrapping design.md)
+3. Read a model file mapping to a schema (with import relation) — done
+4. Test model against schema — done (hand-rolled shape evaluation,
+   `checks::check_model`)
+5. **Compose schemas with `add`**  ← current phase
 6. Change set definition
 7. Interactive mode
 8. Views — text, then `.dot`/graphviz

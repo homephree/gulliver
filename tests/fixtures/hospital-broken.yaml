@@ -1,0 +1,18 @@
+id: hospital-broken
+namespace: "https://example.org/hospital-broken#"
+
+elements:
+  - id: app-ehr
+    type: ApplicationComponent
+    # missing the required `name` property
+
+  - id: cap-integrated-record
+    type: Capability
+
+relationships:
+  - id: realization-1
+    type: realization
+    # wrong direction: realization goes ApplicationComponent -> Capability,
+    # not the other way around
+    source: cap-integrated-record
+    target: app-ehr
