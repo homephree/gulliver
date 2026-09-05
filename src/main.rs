@@ -12,8 +12,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print a greeting (Phase 1 smoke test).
-    Hello,
 
     /// Load and validate a schema (.yaml/.yml, or .ttl/.turtle directly).
     Schema {
@@ -48,10 +46,6 @@ enum ModelAction {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Hello => {
-            println!("{}", gulliver::greeting());
-            ExitCode::SUCCESS
-        }
         Command::Schema { path } => run_schema(&path),
         Command::Model { action } => {
             match action {
