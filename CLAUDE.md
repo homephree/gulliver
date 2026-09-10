@@ -41,6 +41,16 @@ authoritative for intent; this file is authoritative for how we build.
 - **Format handling stays at the edge.** All YAML/JSON decoding goes through a
   single `load_document` boundary. The rest of the codebase works with Rust
   types only and never touches a parser directly.
+- **One validation path, not two.** `turtle.rs`/`model_compile.rs` do the
+  least work needed to produce valid RDF — not to judge whether a schema or
+  model is *correct*. Type/endpoint resolution that can't succeed falls
+  back to a value guaranteed not to match anything real, rather than
+  rejecting compilation; `checks::check_schema`/`check_model` are the only
+  place conformance is decided, so a compiled YAML document and a
+  hand-authored Turtle one are validated identically. Duplicate-id and
+  identifier-safety checks are the one exception — kept at compile time
+  because RDF is a set and would silently destroy that information, not
+  because they're "validation."
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -103,7 +113,7 @@ src/
     schema_source.rs        # SchemaSource: YAML-facing schema shape
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
     model_source.rs          # ModelSource: YAML-facing model shape
-    model_compile.rs          # ModelSource -> Turtle, resolving types against loaded Schemas
+    model_compile.rs          # ModelSource -> Turtle; best-effort type resolution, never rejects
     checks.rs                 # RDF-level checks: check_schema, check_model (hand-rolled SHACL)
 ```
 

@@ -53,10 +53,11 @@ elements:
   unique across every element *and* relationship id in the file; an element
   and a relationship can't share an id either.
 - **`type`** — the local name of a class declared in one of the schemas
-  given via `--schema`. It's resolved by name only: if more than one given
-  schema declares a class with that name, it's rejected as ambiguous (there
-  is no syntax yet to say which schema was meant); if none does, it's
-  rejected as undeclared.
+  given via `--schema`, resolved by name only. If exactly one given schema
+  declares a class with that name, it resolves normally. If none does, or
+  more than one does (no syntax exists yet to say which schema was meant),
+  compiling still *succeeds* — but `model check` then reports the element's
+  type as undeclared (see "What gets checked, and when" below).
 - **`properties`** — a map from property name to a list of string values.
   **Every property value is a list, even a single-valued property** —
   `name: ["Some value"]`, not `name: "Some value"`. This keeps the on-disk
@@ -89,28 +90,31 @@ relationships:
 - **`type`** — the local name of a relationship type declared in one of the
   given schemas, resolved the same way as an element's `type`.
 - **`source`** / **`target`** — the `id` of an element declared *in this
-  same model file* (not the schema). Referencing an id that isn't one of
-  this file's own elements is rejected. Whether that element's actual type
-  is one of the relationship's permitted source/target types (per the
-  schema's `source`/`target` lists) isn't checked at this stage — that's a
-  `model check` question, not a compile-time one (see below).
+  same model file* (not the schema), though this too isn't enforced at
+  compile time: an id that doesn't match any element still compiles, and
+  `model check` reports it downstream (as an endpoint with no matching
+  type — see below), the same way it reports a wrong-*typed* endpoint.
 
 ## What gets checked, and when
 
-Compiling the YAML (before any RDF exists) checks only what's
-self-contained — the same "RDF is a set, so duplicates must be caught
-before they vanish" reasoning as schema compilation:
+**Compiling the YAML does the least work necessary to produce valid RDF,
+and nothing more — it is a translator, not a validator.** The only things
+it rejects are syntax-safety concerns, not business-logic ones: an
+identifier that isn't validly formed (it has to be embeddable in an IRI
+without corrupting the output), and a duplicate element/relationship id
+(RDF is a set, so a second declaration with the same id wouldn't be
+*rejected*, it would silently *merge* into the first — the authoring
+mistake would vanish rather than being caught). Both are about producing
+correct RDF at all, not about whether the model is right.
 
-- every element/relationship id is validly formed and unique across both;
-- every element/relationship `type` resolves to exactly one class or
-  relationship type across the given schemas;
-- every relationship's `source`/`target` names an element declared in this
-  file.
-
-Everything else — the actual question of whether this model *conforms* to
-the given schemas — is answered once the model's triples are in the store,
-by evaluating each schema's SHACL shapes against the matching model
-instances:
+Everything else — `type:` resolution, relationship endpoints, and the
+actual question of whether this model *conforms* to the given schemas — is
+answered in one place, once the model's triples are in the store, by
+evaluating each schema's SHACL shapes against the matching model instances.
+This is deliberate: it's the same single validation path that's the *only*
+thing checking a hand-authored Turtle model (which has no compile step at
+all to catch anything up front), so there's one place that decides whether
+a model is correct, not two:
 
 - **cardinality** — a property with fewer values than `sh:minCount`, or more
   than `sh:maxCount`, is reported;
@@ -130,9 +134,9 @@ instances:
   targeting a class also targets its subclasses' instances). A subclass
   shape only needs to add what's genuinely new for that subclass.
 - **undeclared types** — a model instance whose type isn't declared in *any*
-  given schema is reported, independent of the compile-time check above
-  (this is what catches the same mistake in a hand-authored Turtle model,
-  which skips YAML compilation entirely).
+  given schema is reported here — this is the *only* place a mistyped or
+  ambiguous `type:` name, or a dangling relationship endpoint, is ever
+  caught, for both a compiled YAML model and a hand-authored Turtle one.
 
 As with schema checking, problems are **collected, not stopped at the
 first one** — one run of `model check` reports everything wrong at once.

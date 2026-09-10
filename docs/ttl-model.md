@@ -54,13 +54,17 @@ fixed vocabulary, always `https://gulliver.dev/ns#`.
 ## What gets checked
 
 A Turtle model skips the YAML compiler's up-front checks entirely (id
-uniqueness, `type` resolution, relationship endpoints referencing a
-declared element) — there's no compile step to run them in. Everything
-rests on `check_model`, the same pass a compiled YAML model goes through:
+uniqueness, identifier validity) — there's no compile step to run them in;
+duplicate or malformed ids are simply a hand-authoring mistake to avoid
+yourself, same as a hand-authored Turtle schema. That gap is smaller than
+it might sound, though: **`type:` resolution and relationship endpoints
+were never compile-time checks for a YAML model either** — the YAML
+compiler resolves `type:` names on a best-effort basis and never rejects
+an unresolved one (see "yaml-model.md"'s "What gets checked" section). So a
+Turtle model and a compiled YAML model are validated by exactly the same
+single pass, `check_model`:
 
-- every instance's `rdf:type` must be declared in one of the given schemas
-  (this is the *only* thing catching a typo'd or nonexistent type, since
-  there's no compile-time resolution step here);
+- every instance's `rdf:type` must be declared in one of the given schemas;
 - every SHACL shape from the given schemas is evaluated against the
   matching instances — cardinality, datatype, enum membership, relationship
   endpoint types, and subclass instances inheriting their parent's shape —

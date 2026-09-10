@@ -62,11 +62,12 @@ fn non_conforming_model_is_reported_as_diagnostics() {
 }
 
 #[test]
-fn model_with_undeclared_type_reference_is_reported_at_compile_time() {
-    // A model referencing a type no given schema declares should fail
-    // during YAML compilation (model_compile::resolve_type), before it
-    // ever reaches the store — not just show up later as a shape-checking
-    // diagnostic.
+fn model_with_undeclared_type_reference_is_reported_by_check_model() {
+    // model_compile.rs deliberately does *not* reject this at compile
+    // time — it emits a placeholder type IRI and lets check_model catch it
+    // downstream, the same mechanism that's the only thing catching this
+    // mistake in a hand-authored Turtle model. See model_compile.rs's
+    // module doc comment ("least work converting, let check_model test").
     let temp_dir = std::env::temp_dir();
     let path = temp_dir.join("gulliver_model_command_test_undeclared_type.yaml");
     std::fs::write(
@@ -83,6 +84,39 @@ fn model_with_undeclared_type_reference_is_reported_at_compile_time() {
             .diagnostics
             .iter()
             .any(|d| d.message.contains("undeclared type"))
+    );
+}
+
+#[test]
+fn model_with_dangling_relationship_endpoint_is_reported_by_check_model() {
+    // Same story as the undeclared-type case: an endpoint id that doesn't
+    // match any element in this model isn't rejected at compile time — it
+    // becomes an IRI with no rdf:type triple, and check_model's
+    // endpoint-class check reports it via an empty/mismatched type set.
+    let temp_dir = std::env::temp_dir();
+    let path = temp_dir.join("gulliver_model_command_test_dangling_endpoint.yaml");
+    let yaml = concat!(
+        "id: dangling-model\n",
+        "namespace: \"https://example.org/dangling#\"\n",
+        "elements:\n",
+        "  - id: summary-service\n",
+        "    type: BusinessService\n",
+        "relationships:\n",
+        "  - id: r1\n",
+        "    type: serving\n",
+        "    source: summary-service\n",
+        "    target: nonexistent-actor\n",
+    );
+    std::fs::write(&path, yaml).unwrap();
+
+    let diagnostics =
+        gulliver::run_model_check_command(&path, &[fixture_str("archimate-lite.yaml")])
+            .expect_err("a dangling relationship endpoint should fail");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("expected one of"))
     );
 }
 

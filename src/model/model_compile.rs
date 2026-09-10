@@ -1,23 +1,27 @@
-//! Compiles a `ModelSource` (YAML-facing) into Turtle text, resolving each
-//! element/relationship's `type:` name against the vocabulary of one or more
-//! already-loaded `Schema`s — this is the "import relation" from the
-//! roadmap: a model doesn't carry its own schema reference in the file, it's
-//! given the schemas it maps to on the command line (`--schema`, repeatable)
-//! and resolved against their combined vocabulary. See "yaml-model.md".
+//! Compiles a `ModelSource` (YAML-facing) into Turtle text.
 //!
-//! Unlike `turtle::compile_to_turtle`, this can't be fully self-contained:
-//! whether a `type:` name is even valid depends on schemas this file knows
-//! nothing about by itself. Checks that *are* self-contained (id uniqueness,
-//! identifier validity, relationship endpoints referencing a declared
-//! element) still run before any RDF is emitted, for the same reason as the
-//! schema compiler: RDF is a set, so a duplicate declaration must be caught
-//! before it silently vanishes into one triple.
+//! Deliberately does the *least* work necessary to produce valid RDF, and
+//! nothing more — it is a translator, not a validator. Type resolution
+//! (`resolve_type`) and relationship endpoints are **not** checked against
+//! the given schemas here; they're resolved on a best-effort basis, falling
+//! back to a placeholder that's guaranteed not to match anything real, and
+//! left for `checks::check_model` to judge once the triples are in the
+//! store — the same pass that's the *only* thing validating a hand-authored
+//! Turtle model (which has no compile step at all). One validation path,
+//! not two: see the "let SHACL do the tests" note in project history.
+//!
+//! What *does* stay here is narrower than that: checks needed so the output
+//! is even valid, safe RDF — not business-logic checks. RDF is a set, so a
+//! duplicate id would silently vanish into one triple rather than being
+//! caught as the authoring mistake it is; an id or property name containing
+//! characters that break Turtle syntax would corrupt the output outright.
+//! Both are translation-correctness concerns, not schema conformance ones.
 
 use crate::diagnostic::Diagnostic;
 use crate::model::Schema;
 use crate::model::model_source::ModelSource;
 use crate::model::turtle::{is_valid_local_name, turtle_string_literal};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 pub const GULLIVER_NS: &str = "https://gulliver.dev/ns#";
@@ -39,15 +43,15 @@ fn is_valid_model_id(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Compiles a model source into Turtle, resolving types against `schemas`.
-/// Returns all problems found, if any, instead of emitting Turtle.
+/// Compiles a model source into Turtle. The only things checked up front
+/// are syntax-safety concerns (see the module doc comment) — not whether
+/// `type:` names or relationship endpoints are actually meaningful.
 pub fn compile_to_turtle(
     source: &ModelSource,
     schemas: &[&Schema],
 ) -> Result<String, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
     let mut ids: HashSet<&str> = HashSet::new();
-    let mut element_ids: HashSet<&str> = HashSet::new();
 
     for element in &source.elements {
         if !is_valid_model_id(&element.id) {
@@ -60,7 +64,20 @@ pub fn compile_to_turtle(
         if !ids.insert(element.id.as_str()) {
             diagnostics.push(Diagnostic::new(format!("duplicate id: {}", element.id)));
         }
-        element_ids.insert(element.id.as_str());
+        if !is_valid_local_name(&element.type_name) {
+            diagnostics.push(Diagnostic::new(format!(
+                "type name {:?} on element {:?} is not a valid identifier",
+                element.type_name, element.id
+            )));
+        }
+        for property_name in element.properties.keys() {
+            if !is_valid_local_name(property_name) {
+                diagnostics.push(Diagnostic::new(format!(
+                    "property name {property_name:?} on element {:?} is not a valid identifier",
+                    element.id
+                )));
+            }
+        }
     }
 
     for relationship in &source.relationships {
@@ -77,50 +94,10 @@ pub fn compile_to_turtle(
                 relationship.id
             )));
         }
-    }
-
-    let mut element_type_iri: HashMap<&str, &str> = HashMap::new();
-    for element in &source.elements {
-        match resolve_type(&element.type_name, schemas, |s| &s.element_types) {
-            Ok(iri) => {
-                element_type_iri.insert(element.id.as_str(), iri);
-            }
-            Err(message) => diagnostics.push(Diagnostic::new(format!(
-                "element {:?}: {message}",
-                element.id
-            ))),
-        }
-        for property_name in element.properties.keys() {
-            if !is_valid_local_name(property_name) {
-                diagnostics.push(Diagnostic::new(format!(
-                    "property name {property_name:?} on element {:?} is not a valid identifier",
-                    element.id
-                )));
-            }
-        }
-    }
-
-    let mut relationship_type_iri: HashMap<&str, &str> = HashMap::new();
-    for relationship in &source.relationships {
-        match resolve_type(&relationship.type_name, schemas, |s| &s.relationship_types) {
-            Ok(iri) => {
-                relationship_type_iri.insert(relationship.id.as_str(), iri);
-            }
-            Err(message) => diagnostics.push(Diagnostic::new(format!(
-                "relationship {:?}: {message}",
-                relationship.id
-            ))),
-        }
-        if !element_ids.contains(relationship.source.as_str()) {
+        if !is_valid_local_name(&relationship.type_name) {
             diagnostics.push(Diagnostic::new(format!(
-                "relationship {:?} references undeclared source element {:?}",
-                relationship.id, relationship.source
-            )));
-        }
-        if !element_ids.contains(relationship.target.as_str()) {
-            diagnostics.push(Diagnostic::new(format!(
-                "relationship {:?} references undeclared target element {:?}",
-                relationship.id, relationship.target
+                "type name {:?} on relationship {:?} is not a valid identifier",
+                relationship.type_name, relationship.id
             )));
         }
     }
@@ -129,54 +106,26 @@ pub fn compile_to_turtle(
         return Err(diagnostics);
     }
 
-    Ok(emit_turtle(
-        source,
-        &element_type_iri,
-        &relationship_type_iri,
-    ))
+    Ok(emit_turtle(source, schemas))
 }
 
-/// Finds the one schema (among `schemas`) declaring a type whose local name
-/// (the part after `#`) matches `type_name`, returning its full IRI. `Err`
-/// covers both failure modes: no schema declares it, or more than one does
-/// (ambiguous — Phase 3 has no syntax to qualify which schema was meant).
-fn resolve_type<'a>(
-    type_name: &str,
-    schemas: &[&'a Schema],
-    types: fn(&Schema) -> &Vec<String>,
-) -> Result<&'a str, String> {
-    let mut matches = schemas
-        .iter()
-        .flat_map(|schema| types(schema).iter())
-        .filter(|iri| local_name(iri) == type_name);
-
-    match (matches.next(), matches.next()) {
-        (None, _) => Err(format!(
-            "undeclared type {type_name:?} (not found in any given schema)"
-        )),
-        (Some(iri), None) => Ok(iri.as_str()),
-        (Some(_), Some(_)) => Err(format!(
-            "ambiguous type {type_name:?} — declared in more than one given schema"
-        )),
-    }
-}
-
-fn emit_turtle(
-    source: &ModelSource,
-    element_type_iri: &HashMap<&str, &str>,
-    relationship_type_iri: &HashMap<&str, &str>,
-) -> String {
+fn emit_turtle(source: &ModelSource, schemas: &[&Schema]) -> String {
     let mut out = String::new();
 
     for element in &source.elements {
         let subject = full_iri(&source.namespace, &element.id);
-        let class_iri = element_type_iri[element.id.as_str()];
+        let class_iri = resolve_type(&element.type_name, schemas, |s| &s.element_types);
         writeln!(out, "<{subject}> a <{class_iri}> .").unwrap();
 
         // Property predicates live in the *class's* namespace, not the
         // model's — they must match the exact IRI the schema's `sh:path`
-        // uses, or `checks::check_model` would never find them.
-        let class_namespace = namespace_of(class_iri);
+        // uses, or `checks::check_model` would never find them. If
+        // `class_iri` is itself an unresolved placeholder (see
+        // `resolve_type`), this still produces a well-formed — just
+        // unmatchable-by-any-shape — namespace, which is fine: an element
+        // whose type didn't resolve isn't covered by any schema's shapes
+        // anyway, so no property of its would be checked regardless.
+        let class_namespace = namespace_of(&class_iri);
         for (property_name, values) in &element.properties {
             for value in values {
                 writeln!(
@@ -191,7 +140,13 @@ fn emit_turtle(
 
     for relationship in &source.relationships {
         let subject = full_iri(&source.namespace, &relationship.id);
-        let rel_iri = relationship_type_iri[relationship.id.as_str()];
+        let rel_iri = resolve_type(&relationship.type_name, schemas, |s| &s.relationship_types);
+        // Endpoints are emitted verbatim from whatever id was written, with
+        // no check that it names a declared element in this model — a
+        // dangling or nonexistent endpoint just becomes an IRI with no
+        // `rdf:type` triple, which `checks::check_model`'s endpoint-class
+        // check already reports (an empty/wrong type set fails the same
+        // way a wrong-type one does).
         let source_iri = full_iri(&source.namespace, &relationship.source);
         let target_iri = full_iri(&source.namespace, &relationship.target);
         writeln!(
@@ -202,6 +157,33 @@ fn emit_turtle(
     }
 
     out
+}
+
+/// Resolves `type_name` against `schemas`' combined vocabulary, but never
+/// fails — the compiler's job is to emit valid RDF, not to judge whether
+/// the model is correct. Exactly one matching schema resolves normally
+/// (ordinary, unavoidable name -> IRI translation: there's no judgment
+/// call when there's only one candidate). Zero matches, or more than one
+/// (two given schemas both declaring the name — no syntax exists yet to
+/// say which was meant), fall back to a `gulliver:` placeholder IRI that,
+/// by construction, cannot equal any schema's declared class or
+/// relationship type — so `checks::check_model`'s "instance type not
+/// declared in any given schema" check reports it downstream, uniformly
+/// with how the same mistake is caught in a hand-authored Turtle model.
+fn resolve_type(
+    type_name: &str,
+    schemas: &[&Schema],
+    types: fn(&Schema) -> &Vec<String>,
+) -> String {
+    let mut matches = schemas
+        .iter()
+        .flat_map(|schema| types(schema).iter())
+        .filter(|iri| local_name(iri) == type_name);
+
+    match (matches.next(), matches.next()) {
+        (Some(iri), None) => iri.clone(),
+        _ => format!("gulliver:unresolved-type/{type_name}"),
+    }
 }
 
 fn full_iri(namespace: &str, local_name: &str) -> String {
@@ -298,7 +280,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_undeclared_type() {
+    fn undeclared_type_still_compiles_to_an_unresolved_placeholder() {
+        // Deferred to checks::check_model, not rejected here — see the
+        // module doc comment. `model::checks::tests::reports_undeclared_type_in_model`
+        // and `tests/model_command.rs` prove it's still caught downstream.
         let schema = schema("https://example.org/schema#", &["Capability"], &[]);
         let mut source = base_source();
         source.elements = vec![ElementSource {
@@ -306,16 +291,12 @@ mod tests {
             type_name: "Nonexistent".to_string(),
             properties: Default::default(),
         }];
-        let diagnostics = compile_to_turtle(&source, &[&schema]).unwrap_err();
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message.contains("undeclared type"))
-        );
+        let turtle = compile_to_turtle(&source, &[&schema]).expect("should still compile");
+        assert!(turtle.contains("a <gulliver:unresolved-type/Nonexistent>"));
     }
 
     #[test]
-    fn rejects_ambiguous_type_across_schemas() {
+    fn ambiguous_type_across_schemas_still_compiles_to_an_unresolved_placeholder() {
         let schema_a = schema("https://example.org/a#", &["Capability"], &[]);
         let schema_b = schema("https://example.org/b#", &["Capability"], &[]);
         let mut source = base_source();
@@ -324,12 +305,18 @@ mod tests {
             type_name: "Capability".to_string(),
             properties: Default::default(),
         }];
-        let diagnostics = compile_to_turtle(&source, &[&schema_a, &schema_b]).unwrap_err();
-        assert!(diagnostics.iter().any(|d| d.message.contains("ambiguous")));
+        let turtle =
+            compile_to_turtle(&source, &[&schema_a, &schema_b]).expect("should still compile");
+        assert!(turtle.contains("a <gulliver:unresolved-type/Capability>"));
     }
 
     #[test]
     fn rejects_duplicate_id_across_elements_and_relationships() {
+        // Unlike type/endpoint resolution, this one *does* stay a hard
+        // compile-time error: RDF is a set, so two elements sharing an id
+        // would silently merge into one triple — the distinct declaration
+        // is gone, and there is no later RDF-level check that could ever
+        // recover "this id was written twice" from the merged result.
         let schema = schema("https://example.org/schema#", &["Capability"], &["serving"]);
         let mut source = base_source();
         source.elements = vec![
@@ -349,7 +336,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_relationship_endpoint_not_in_this_model() {
+    fn relationship_endpoint_not_in_this_model_still_compiles() {
+        // Deferred to checks::check_model — an endpoint id with no matching
+        // element just becomes an IRI with no rdf:type triple, which the
+        // endpoint-class check already reports (empty actual types fails
+        // the same way a wrong type does). See
+        // tests/model_command.rs::non_conforming_model_is_reported_as_diagnostics.
         let schema = schema("https://example.org/schema#", &["Capability"], &["serving"]);
         let mut source = base_source();
         source.elements = vec![ElementSource {
@@ -363,11 +355,26 @@ mod tests {
             source: "e1".to_string(),
             target: "ghost".to_string(),
         }];
+        let turtle = compile_to_turtle(&source, &[&schema]).expect("should still compile");
+        assert!(
+            turtle.contains("<https://gulliver.dev/ns#target> <https://example.org/model#ghost>")
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_type_name() {
+        let schema = schema("https://example.org/schema#", &[], &[]);
+        let mut source = base_source();
+        source.elements = vec![ElementSource {
+            id: "e1".to_string(),
+            type_name: "not a valid name".to_string(),
+            properties: Default::default(),
+        }];
         let diagnostics = compile_to_turtle(&source, &[&schema]).unwrap_err();
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.message.contains("undeclared target element"))
+                .any(|d| d.message.contains("not a valid identifier"))
         );
     }
 }
