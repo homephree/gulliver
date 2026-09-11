@@ -9,6 +9,14 @@
 //! property whose `range` is another class) aren't populated this way in
 //! Phase 3 — connect two elements with a `relationships:` entry instead. See
 //! "yaml-model.md" for the on-disk shape and this limitation in context.
+//!
+//! `namespace` and `prefixes`/`default` are two genuinely different things,
+//! kept separate deliberately: `namespace` is this model's own *identity*
+//! space (where element/relationship ids live — nothing else uses it),
+//! while `prefixes`/`default` name *vocabulary* — the schema(s) a `type:`
+//! reference resolves against. Conflating them would make the common case
+//! *more* verbose, not less: whichever one wasn't `default` would need every
+//! reference qualified. See "yaml-model.md" for the full explanation.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -17,24 +25,29 @@ use std::collections::BTreeMap;
 #[derive(Debug, Deserialize)]
 pub struct ModelSource {
     pub id: String,
-    /// Base IRI this model's element/relationship ids are appended to —
-    /// the model-side equivalent of `SchemaSource::namespace`.
+    /// Base IRI this model's own element/relationship ids are appended to.
     pub namespace: String,
+    /// Named namespaces a `type:` reference may be qualified against
+    /// (`prefix:LocalName`); an unqualified `LocalName` implies `default`.
+    pub prefixes: BTreeMap<String, String>,
+    /// Which key in `prefixes` is implicit for an unqualified `type:` name.
+    pub default: String,
     #[serde(default)]
     pub elements: Vec<ElementSource>,
     #[serde(default)]
     pub relationships: Vec<RelationshipSource>,
 }
 
-/// One `elements:` entry — an instance of a class declared in one of the
-/// schemas this model is checked against (via `--schema`, not a field here;
-/// see "yaml-model.md" on why the mapping is a command-line concern).
+/// One `elements:` entry — an instance of a class declared under one of
+/// this file's `prefixes`.
 #[derive(Debug, Deserialize)]
 pub struct ElementSource {
     pub id: String,
-    /// The local name of a class declared in one of the given schemas —
-    /// resolved (and disambiguated, if more than one schema declares the
-    /// same local name) in `model_compile::compile_to_turtle`.
+    /// A class name, optionally qualified (`prefix:LocalName`); bare names
+    /// resolve against `ModelSource::default`. Resolved to a full IRI in
+    /// `model_compile::compile_to_turtle` — see that module's doc comment
+    /// for what "resolved" means here (never rejected, always produces
+    /// *some* IRI).
     #[serde(rename = "type")]
     pub type_name: String,
     #[serde(default)]
@@ -42,8 +55,8 @@ pub struct ElementSource {
 }
 
 /// One `relationships:` entry — an instance of a relationship type declared
-/// in one of the given schemas, connecting two elements declared elsewhere
-/// in *this* model file (not the schema).
+/// under one of this file's `prefixes`, connecting two elements declared
+/// elsewhere in *this* model file (not the schema).
 #[derive(Debug, Deserialize)]
 pub struct RelationshipSource {
     pub id: String,

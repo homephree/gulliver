@@ -1,6 +1,8 @@
 id: broken-references
 version: "0.1"
-namespace: "https://gulliver.dev/schema/broken-references#"
+prefixes:
+  br: "https://gulliver.dev/schema/broken-references#"
+default: br
 
 classes:
   - name: ApplicationComponent

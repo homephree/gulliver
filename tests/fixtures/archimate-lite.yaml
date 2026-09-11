@@ -1,6 +1,8 @@
 id: archimate-lite
 version: "0.1"
-namespace: "https://gulliver.dev/schema/archimate-lite#"
+prefixes:
+  arch: "https://gulliver.dev/schema/archimate-lite#"
+default: arch
 
 classes:
   - name: Capability

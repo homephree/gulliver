@@ -89,6 +89,46 @@ pub fn run_model_check_command(
     })
 }
 
+/// Compiles a schema YAML/JSON file straight to Turtle text — `gulliver
+/// convert schema <path>` — without ingesting it into a store or running
+/// `checks::check_schema` at all. Useful for inspecting exactly what
+/// `turtle::compile_to_turtle` produces (e.g. to see the effect of
+/// `prefixes`/`default`), independent of whether the result would actually
+/// validate.
+pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocument> {
+    require_convertible_extension(path)?;
+    let source: model::schema_source::SchemaSource =
+        loader::load_document(path).map_err(|e| single(e.to_string()))?;
+    model::turtle::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
+}
+
+/// The model-side equivalent of `run_convert_schema_command` — `gulliver
+/// convert model <path>`. Needs no `--schema` at all: since
+/// `model_compile::compile_to_turtle` resolves `type:` references purely
+/// against the model's own declared `prefixes` (see that module's doc
+/// comment), conversion has no dependency on any schema being loaded —
+/// only `model check` does.
+pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocument> {
+    require_convertible_extension(path)?;
+    let source: model::model_source::ModelSource =
+        loader::load_document(path).map_err(|e| single(e.to_string()))?;
+    model::model_compile::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
+}
+
+fn require_convertible_extension(path: &Path) -> Result<(), DiagnosticDocument> {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("yaml") | Some("yml") | Some("json") => Ok(()),
+        _ => Err(single(format!(
+            "cannot convert {}: already Turtle, or an unsupported extension",
+            path.display()
+        ))),
+    }
+}
+
+fn single(message: impl Into<String>) -> DiagnosticDocument {
+    DiagnosticDocument::from_iter([Diagnostic::new(message)])
+}
+
 /// Backs `gulliver doc [topic]`: the topic list with no argument, or one
 /// topic's Markdown body. `Err` (an unknown slug) lists what does exist,
 /// reusing `DiagnosticDocument` so every command's failure path prints the
@@ -137,5 +177,46 @@ mod tests {
     fn doc_command_reports_unknown_topic() {
         let diagnostics = run_doc_command(Some("nonexistent")).unwrap_err();
         assert!(!diagnostics.is_empty());
+    }
+
+    fn write_temp(filename: &str, contents: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(filename);
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn convert_schema_command_needs_no_ingestion_to_produce_turtle() {
+        let path = write_temp(
+            "gulliver_lib_test_convert_schema.yaml",
+            "id: t\nversion: \"0\"\nprefixes:\n  t: \"https://example.org/t#\"\ndefault: t\nclasses:\n  - name: Widget\n",
+        );
+        let turtle = run_convert_schema_command(&path).expect("should convert");
+        assert!(turtle.contains("@prefix t: <https://example.org/t#> ."));
+        assert!(turtle.contains("t:Widget a rdfs:Class ."));
+    }
+
+    #[test]
+    fn convert_model_command_needs_no_schema_argument() {
+        let path = write_temp(
+            "gulliver_lib_test_convert_model.yaml",
+            "id: m\nnamespace: \"https://example.org/m#\"\nprefixes:\n  t: \"https://example.org/t#\"\ndefault: t\nelements:\n  - id: w1\n    type: Widget\n",
+        );
+        let turtle = run_convert_model_command(&path).expect("should convert");
+        assert!(turtle.contains("@prefix : <https://example.org/m#> ."));
+        assert!(turtle.contains("@prefix t: <https://example.org/t#> ."));
+        assert!(turtle.contains(":w1 a t:Widget ."));
+    }
+
+    #[test]
+    fn convert_rejects_a_turtle_input() {
+        let path = write_temp("gulliver_lib_test_convert.ttl", "");
+        let diagnostics = run_convert_schema_command(&path).unwrap_err();
+        assert!(
+            diagnostics
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("already Turtle"))
+        );
     }
 }

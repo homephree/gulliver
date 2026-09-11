@@ -51,6 +51,18 @@ authoritative for intent; this file is authoritative for how we build.
   identifier-safety checks are the one exception — kept at compile time
   because RDF is a set and would silently destroy that information, not
   because they're "validation."
+- **Namespaces are explicit `prefixes`/`default`, resolved mechanically.**
+  Both `SchemaSource` and `ModelSource` declare `prefixes: {label: IRI}` +
+  `default: label` at the file root (a model additionally keeps a separate
+  `namespace:` for its own element/relationship identity — see
+  `model_source.rs`'s doc comment for why that's not folded in too). A bare
+  name resolves under `default`; `prefix:Name` resolves under that prefix
+  instead. Resolution is pure string concatenation, never a search — a
+  model's `type:` references are no longer matched by name against loaded
+  `Schema`s at all, which is also why compiling a model needs no `--schema`.
+  This is also what lets `gulliver convert` emit clean, `@prefix`-qualified
+  Turtle using the author's own chosen labels, rather than full bracketed
+  IRIs everywhere.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -140,6 +152,8 @@ Command output is **YAML by default** (subject to flags).
 gulliver schema archimate.yaml
 gulliver model check health-care.yaml --schema archimate.yaml --schema fhir.yaml
 gulliver model test test-fixture.yaml --model health-care.yaml
+gulliver convert schema archimate.yaml   # prints compiled Turtle, no ingestion/checks
+gulliver convert model health-care.yaml  # same, for a model — no --schema needed
 gulliver doc [topic]
 ```
 

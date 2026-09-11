@@ -18,7 +18,10 @@ and are checked the same way once loaded.
 ```yaml
 id: <string>
 version: <string>
-namespace: <IRI>
+prefixes:
+  <label>: <IRI>          # one or more named namespaces
+  ...
+default: <label>           # which one is implicit for a bare name
 classes: [...]         # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 enums: [...]            # optional, defaults to []
@@ -29,9 +32,32 @@ enums: [...]            # optional, defaults to []
   be stable and unique among the schemas you load side by side.
 - **`version`** — a free-form version string (e.g. `"0.1"`). Quote it if it
   could be read as a YAML number.
-- **`namespace`** — the base IRI every class, relationship, and property name
-  in this file is appended to when compiled to RDF (e.g. `MyClass` under
-  `https://example.org/schema#` becomes `https://example.org/schema#MyClass`).
+- **`prefixes`** — a map from short label to base IRI. Every class,
+  relationship, and property name you *declare* in this file (below) is
+  appended to `prefixes[default]` when compiled to RDF (e.g. `MyClass` under
+  `arch: "https://example.org/schema#"` with `default: arch` becomes
+  `https://example.org/schema#MyClass`) — this replaces what used to be a
+  single `namespace:` field, since a schema has no separate "identity"
+  concept the way a model does (it has no instances of its own). Extra
+  entries beyond `default` are forward-looking, for referencing another
+  schema's vocabulary once composition lands (Roadmap item 5) — see
+  "What gets checked, and when" below.
+- **`default`** — which key in `prefixes` is implicit for a bare (unqualified)
+  name anywhere in this file. Must name a key that's actually declared in
+  `prefixes`, or the whole file is rejected.
+
+## Qualified references
+
+Anywhere this doc says "names a class" (`extends`, a property `range`, a
+relationship `source`/`target` entry), the reference may be written two ways:
+
+- **bare** — `Capability` — resolves under `prefixes[default]`, i.e. a class
+  declared in this same file;
+- **qualified** — `otherprefix:Capability` — resolves under
+  `prefixes[otherprefix]` instead, for referencing a *different* namespace.
+
+Declared names (`name:` on a class/relationship/enum/property) are always
+bare — you only ever declare new vocabulary under your own `default`.
 
 ## Element types — `classes`
 
@@ -51,17 +77,21 @@ classes:
   unique — not just among other classes, but across *all* class,
   relationship, and enum names in the file; reusing a name across kinds is
   rejected the same as reusing it within one kind.
-- **`extends`** — optional, names one other class declared in this same file.
-  Single inheritance only (no list). The named parent must exist; extending
-  an undeclared class is rejected, as is any inheritance cycle (direct or
-  through a longer chain) — reported with the full path.
+- **`extends`** — optional, names one other class (single inheritance only —
+  no list). A *bare* name must be declared in this same file — extending an
+  undeclared local class is rejected, as is any inheritance cycle (direct or
+  through a longer chain), reported with the full path. A *qualified* name
+  (`other:Name`) is accepted without being checked here at all (see
+  "What gets checked" below).
 - **`properties`** — each entry has:
   - **`name`** — a valid identifier (same rule as above).
   - **`range`** — one of the built-in scalars `"string"`, `"integer"`,
-    `"boolean"`; or the name of another class declared in this file (making
-    this a reference-typed property); or the name of an enum declared in this
-    file (see below). Anything else — a typo, a class from a different
-    schema — is rejected as an unresolved range.
+    `"boolean"`; a bare name of another class or enum declared in this file
+    (making this a reference-typed or enum-typed property); or a qualified
+    `other:Name`, treated as a reference-typed property (there's no way yet
+    to know a foreign name is an enum rather than a class — see below). A
+    bare name resolving to neither a class nor an enum in this file is
+    rejected as an unresolved range.
   - **`required`** — `bool`, defaults to `false`. When `true`, the property
     must be present (compiles to a SHACL `sh:minCount 1`).
   - **`multivalued`** — `bool`, defaults to `false`. When `false` (the
@@ -80,12 +110,11 @@ relationships:
 - **`name`** — same identifier and uniqueness rule as classes (and shares the
   same name space as classes and enums — a relationship can't be named the
   same as a class either).
-- **`source`** / **`target`** — each a *list* of element-type names: the
-  permitted types at that end of the relationship. Neither list may be
-  empty, and every named type must be a class declared in this file. Listing
-  more than one type means "any one of these" (compiled to a SHACL `sh:or`
-  with one alternative per entry) — it is not a way to require several types
-  simultaneously.
+- **`source`** / **`target`** — each a *list* of element-type names (bare or
+  qualified, same rule as `extends`): the permitted types at that end of the
+  relationship. Neither list may be empty. Listing more than one type means
+  "any one of these" (compiled to a SHACL `sh:or` with one alternative per
+  entry) — it is not a way to require several types simultaneously.
 
 ## Enumerations — `enums`
 
@@ -103,19 +132,30 @@ enums:
 
 ## What gets checked, and when
 
-All of the above is checked *before* any RDF is produced — not after, and
-this matters: RDF is a set, so if a genuine duplicate declaration were let
-through to become triples, it would silently vanish (two identical triples
-are one triple) rather than being caught as the authoring mistake it is.
-So the compiler checks, up front:
+Two different things happen, at two different times, and it's worth being
+precise about which is which.
 
-- every name is a valid identifier;
-- no name is reused across classes, relationships, and enums combined;
-- every `extends` names a class declared in this file;
-- every property `range` resolves to a scalar, a declared class, or a
-  declared enum;
-- every relationship's `source`/`target` lists are non-empty and every
-  type they name is a declared class.
+**Compiling the YAML does the least work necessary to produce valid RDF.**
+The compiler checks, up front — before any RDF is produced, because RDF is
+a set and a genuine duplicate declaration let through would silently vanish
+(two identical triples are one triple) rather than being caught as the
+authoring mistake it is:
+
+- `default` names a key that's actually declared in `prefixes`;
+- every declared name (class/relationship/enum/property) is a valid
+  identifier, and no name is reused across classes, relationships, and
+  enums combined;
+- every *bare* reference (`extends`, `range`, a `source`/`target` entry)
+  resolves to something declared in this same file.
+
+A *qualified* reference (`other:Name`) is accepted without any existence
+check at compile time — there's nothing in this file that could confirm or
+deny it. It's still validated, just later and elsewhere: once the schema's
+triples are in the store, `checks::check_schema` looks for the referenced
+class the same way it checks anything else, and — for now, until schema
+composition (Roadmap item 5) exists — a qualified reference will correctly
+report as an undeclared class, since no second schema has been loaded to
+satisfy it yet.
 
 Problems are **collected, not stopped at the first one** — a single run
 reports everything wrong with the file at once as one diagnostics document,
@@ -126,7 +166,9 @@ so you can fix a schema in one pass rather than one error at a time.
 ```yaml
 id: archimate-lite
 version: "0.1"
-namespace: "https://gulliver.dev/schema/archimate-lite#"
+prefixes:
+  arch: "https://gulliver.dev/schema/archimate-lite#"
+default: arch
 
 classes:
   - name: Capability
@@ -165,3 +207,9 @@ gulliver schema archimate-lite.yaml
 prints a summary of the element and relationship types found on success, or
 the collected diagnostics (and a non-zero exit code) if something's wrong.
 Use it to sanity-check a schema as you write it.
+
+To see the actual compiled Turtle+SHACL — e.g. to check how `prefixes`
+turned out, or to save a `.ttl` copy — use `gulliver convert schema
+archimate-lite.yaml` instead. `convert` only runs the up-front checks
+above (it never ingests or runs `check_schema`), so it can show you the RDF
+even for a file that wouldn't actually validate.

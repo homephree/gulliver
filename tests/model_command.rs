@@ -70,11 +70,17 @@ fn model_with_undeclared_type_reference_is_reported_by_check_model() {
     // module doc comment ("least work converting, let check_model test").
     let temp_dir = std::env::temp_dir();
     let path = temp_dir.join("gulliver_model_command_test_undeclared_type.yaml");
-    std::fs::write(
-        &path,
-        "id: bad-model\nnamespace: \"https://example.org/bad#\"\nelements:\n  - id: x\n    type: Nonexistent\n",
-    )
-    .unwrap();
+    let yaml = concat!(
+        "id: bad-model\n",
+        "namespace: \"https://example.org/bad#\"\n",
+        "prefixes:\n",
+        "  arch: \"https://gulliver.dev/schema/archimate-lite#\"\n",
+        "default: arch\n",
+        "elements:\n",
+        "  - id: x\n",
+        "    type: Nonexistent\n",
+    );
+    std::fs::write(&path, yaml).unwrap();
 
     let diagnostics =
         gulliver::run_model_check_command(&path, &[fixture_str("archimate-lite.yaml")])
@@ -98,6 +104,9 @@ fn model_with_dangling_relationship_endpoint_is_reported_by_check_model() {
     let yaml = concat!(
         "id: dangling-model\n",
         "namespace: \"https://example.org/dangling#\"\n",
+        "prefixes:\n",
+        "  arch: \"https://gulliver.dev/schema/archimate-lite#\"\n",
+        "default: arch\n",
         "elements:\n",
         "  - id: summary-service\n",
         "    type: BusinessService\n",

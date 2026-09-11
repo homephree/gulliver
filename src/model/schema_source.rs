@@ -7,14 +7,26 @@
 //! into the *post-validation domain handle*, `Schema` in `mod.rs`.
 
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// Top-level deserialization target for one schema YAML/JSON file.
 #[derive(Debug, Deserialize)]
 pub struct SchemaSource {
     pub id: String,
     pub version: String,
-    /// Base IRI for this schema's vocabulary; local names below are appended to it.
-    pub namespace: String,
+    /// Named namespaces this schema's vocabulary may reference — a schema
+    /// has no separate "identity" concept the way a model does (it has no
+    /// instances of its own), so this fully replaces what used to be a
+    /// single `namespace:` field. Every class/relationship/enum this file
+    /// *declares* lives under `prefixes[default]`; a `prefix:LocalName`
+    /// reference anywhere below (e.g. `extends:`) uses a different entry —
+    /// forward-looking for schema composition (Roadmap item 5), though
+    /// nothing resolves such a cross-schema reference yet (`check_schema`
+    /// correctly reports it as an undeclared class in the meantime).
+    pub prefixes: BTreeMap<String, String>,
+    /// Which key in `prefixes` is implicit for any name written without a
+    /// `prefix:` qualifier. Must be a key that actually exists in `prefixes`.
+    pub default: String,
     #[serde(default)]
     pub classes: Vec<ClassSource>,
     #[serde(default)]

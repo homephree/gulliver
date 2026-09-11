@@ -30,6 +30,23 @@ enum Command {
         /// Topic slug, e.g. `yaml-schema` or `ttl-schema`.
         topic: Option<String>,
     },
+
+    /// Compile a YAML/JSON schema or model straight to Turtle text, without
+    /// ingesting or validating it. Prints the Turtle itself, not a YAML
+    /// summary — pipe or redirect it to save as a `.ttl` file.
+    Convert {
+        #[command(subcommand)]
+        kind: ConvertKind,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConvertKind {
+    /// Convert a schema YAML/JSON file.
+    Schema { path: String },
+    /// Convert a model YAML/JSON file. Needs no `--schema` — conversion
+    /// resolves `type:` references against the model's own `prefixes`.
+    Model { path: String },
 }
 
 #[derive(Subcommand)]
@@ -65,6 +82,7 @@ fn main() -> ExitCode {
             }
         },
         Command::Doc { topic } => run_doc(topic.as_deref()),
+        Command::Convert { kind } => run_convert(kind),
     }
 }
 
@@ -110,6 +128,28 @@ fn run_doc(topic: Option<&str>) -> ExitCode {
     match gulliver::run_doc_command(topic) {
         Ok(text) => {
             print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(diagnostics) => {
+            print!("{}", render_yaml(&diagnostics));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// CLI entry point for `gulliver convert schema|model <path>`. Unlike every
+/// other command, the success case is the Turtle text itself, printed
+/// as-is — not a YAML summary — since the whole point is to see (or save)
+/// exactly what got compiled. Only the failure path goes through the
+/// shared YAML diagnostic rendering, same as everywhere else.
+fn run_convert(kind: ConvertKind) -> ExitCode {
+    let result = match kind {
+        ConvertKind::Schema { path } => gulliver::run_convert_schema_command(Path::new(&path)),
+        ConvertKind::Model { path } => gulliver::run_convert_model_command(Path::new(&path)),
+    };
+    match result {
+        Ok(turtle) => {
+            print!("{turtle}");
             ExitCode::SUCCESS
         }
         Err(diagnostics) => {

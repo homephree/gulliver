@@ -129,13 +129,14 @@ impl ArchitectureGraph {
         })
     }
 
-    /// Loads a model into its own named graph — YAML compiled to RDF, or
-    /// Turtle ingested directly — resolving element/relationship `type:`
-    /// names against `schemas`' combined vocabulary (the "import relation":
-    /// a model doesn't declare its schema in the file, it's given the
-    /// schemas it maps to here). Then runs `checks::check_model` against
-    /// those same schemas' shapes. Returns the loaded `Model` only if there
-    /// is nothing to report — mirrors `load_schema`'s shape exactly.
+    /// Loads a model into its own named graph — YAML compiled to RDF (`type:`
+    /// references resolved against the model's *own* declared `prefixes`,
+    /// not `schemas` — see `model_compile`'s doc comment), or Turtle
+    /// ingested directly. Then runs `checks::check_model` against `schemas`'
+    /// shapes (the "import relation": a model doesn't declare which schema
+    /// it conforms to in the file, it's given the schemas to check against
+    /// here). Returns the loaded `Model` only if there is nothing to report
+    /// — mirrors `load_schema`'s shape exactly.
     pub fn load_model(
         &self,
         path: &Path,
@@ -157,8 +158,8 @@ impl ArchitectureGraph {
         schemas: &[&Schema],
     ) -> Result<Model, DiagnosticDocument> {
         let source: ModelSource = loader::load_document(path).map_err(|e| single(e.to_string()))?;
-        let turtle_text = model_compile::compile_to_turtle(&source, schemas)
-            .map_err(DiagnosticDocument::from_iter)?;
+        let turtle_text =
+            model_compile::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)?;
         let graph = model_graph_iri(&source.id).map_err(|e| single(e.to_string()))?;
         self.ingest_turtle(&graph, &turtle_text)
             .map_err(|e| single(e.to_string()))?;

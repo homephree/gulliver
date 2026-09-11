@@ -2,29 +2,35 @@
 //!
 //! Deliberately does the *least* work necessary to produce valid RDF, and
 //! nothing more — it is a translator, not a validator. Type resolution
-//! (`resolve_type`) and relationship endpoints are **not** checked against
-//! the given schemas here; they're resolved on a best-effort basis, falling
-//! back to a placeholder that's guaranteed not to match anything real, and
-//! left for `checks::check_model` to judge once the triples are in the
-//! store — the same pass that's the *only* thing validating a hand-authored
-//! Turtle model (which has no compile step at all). One validation path,
-//! not two: see the "let SHACL do the tests" note in project history.
+//! (`resolved_reference`) is pure string concatenation against this file's
+//! own declared `prefixes` — no lookup against any loaded `Schema` at all.
+//! Whether a resolved type actually exists in whatever `--schema` files are
+//! given at `model check` time is entirely `checks::check_model`'s
+//! question, the same pass that's the *only* thing validating a
+//! hand-authored Turtle model (which has no compile step at all). One
+//! validation path, not two: see the "one validation path, not two"
+//! principle in `CLAUDE.md`.
 //!
-//! What *does* stay here is narrower than that: checks needed so the output
-//! is even valid, safe RDF — not business-logic checks. RDF is a set, so a
-//! duplicate id would silently vanish into one triple rather than being
-//! caught as the authoring mistake it is; an id or property name containing
-//! characters that break Turtle syntax would corrupt the output outright.
-//! Both are translation-correctness concerns, not schema conformance ones.
+//! Output uses `@prefix`-qualified CURIEs (`arch:Capability`), not full
+//! bracketed IRIs, using the exact labels the model's own `prefixes:` map
+//! declares — this is purely a readability choice for the emitted Turtle
+//! text: a CURIE and the full IRI it expands to parse to the identical RDF
+//! term, so nothing downstream (`checks::check_model`) can tell the
+//! difference. See "RDF wrapping design.md".
+//!
+//! What *does* stay a hard compile-time check is narrower than any of that:
+//! checks needed so the output is even valid, safe RDF — not business-logic
+//! checks. RDF is a set, so a duplicate id would silently vanish into one
+//! triple rather than being caught as the authoring mistake it is; an id,
+//! property name, or `type:` reference containing characters that break
+//! Turtle syntax would corrupt the output outright. Both are
+//! translation-correctness concerns, not schema conformance ones.
 
 use crate::diagnostic::Diagnostic;
-use crate::model::Schema;
 use crate::model::model_source::ModelSource;
 use crate::model::turtle::{is_valid_local_name, turtle_string_literal};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
-
-pub const GULLIVER_NS: &str = "https://gulliver.dev/ns#";
 
 /// Element/relationship *ids* are instance identifiers, not type names —
 /// unlike a schema's class/relationship/property names (`is_valid_local_name`,
@@ -45,12 +51,17 @@ fn is_valid_model_id(name: &str) -> bool {
 
 /// Compiles a model source into Turtle. The only things checked up front
 /// are syntax-safety concerns (see the module doc comment) — not whether
-/// `type:` names or relationship endpoints are actually meaningful.
-pub fn compile_to_turtle(
-    source: &ModelSource,
-    schemas: &[&Schema],
-) -> Result<String, Vec<Diagnostic>> {
+/// `type:` references are actually meaningful.
+pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
+
+    if !source.prefixes.contains_key(source.default.as_str()) {
+        diagnostics.push(Diagnostic::new(format!(
+            "default prefix {:?} is not declared in `prefixes`",
+            source.default
+        )));
+    }
+
     let mut ids: HashSet<&str> = HashSet::new();
 
     for element in &source.elements {
@@ -64,12 +75,12 @@ pub fn compile_to_turtle(
         if !ids.insert(element.id.as_str()) {
             diagnostics.push(Diagnostic::new(format!("duplicate id: {}", element.id)));
         }
-        if !is_valid_local_name(&element.type_name) {
-            diagnostics.push(Diagnostic::new(format!(
-                "type name {:?} on element {:?} is not a valid identifier",
-                element.type_name, element.id
-            )));
-        }
+        check_reference_is_safe(
+            &element.type_name,
+            &source.default,
+            &mut diagnostics,
+            || format!("type {:?} on element {:?}", element.type_name, element.id),
+        );
         for property_name in element.properties.keys() {
             if !is_valid_local_name(property_name) {
                 diagnostics.push(Diagnostic::new(format!(
@@ -94,43 +105,73 @@ pub fn compile_to_turtle(
                 relationship.id
             )));
         }
-        if !is_valid_local_name(&relationship.type_name) {
-            diagnostics.push(Diagnostic::new(format!(
-                "type name {:?} on relationship {:?} is not a valid identifier",
-                relationship.type_name, relationship.id
-            )));
-        }
+        check_reference_is_safe(
+            &relationship.type_name,
+            &source.default,
+            &mut diagnostics,
+            || {
+                format!(
+                    "type {:?} on relationship {:?}",
+                    relationship.type_name, relationship.id
+                )
+            },
+        );
     }
 
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
 
-    Ok(emit_turtle(source, schemas))
+    Ok(emit_turtle(source))
 }
 
-fn emit_turtle(source: &ModelSource, schemas: &[&Schema]) -> String {
+/// A `type:` reference may be qualified (`prefix:LocalName`); this only
+/// checks that both parts are safe to embed in Turtle — *not* that the
+/// prefix is declared or the name exists anywhere. See the module doc
+/// comment: that judgment is deferred to `checks::check_model` entirely.
+fn check_reference_is_safe(
+    reference: &str,
+    default: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+    describe: impl FnOnce() -> String,
+) {
+    let (prefix, local) = split_qualified(reference, default);
+    if !is_valid_local_name(prefix) || !is_valid_local_name(local) {
+        diagnostics.push(Diagnostic::new(format!(
+            "{} is not a valid identifier",
+            describe()
+        )));
+    }
+}
+
+fn emit_turtle(source: &ModelSource) -> String {
     let mut out = String::new();
+    writeln!(out, "@prefix : <{}> .", source.namespace).unwrap();
+    for (prefix, namespace) in &source.prefixes {
+        writeln!(out, "@prefix {prefix}: <{namespace}> .").unwrap();
+    }
+    writeln!(out, "@prefix gul: <{GULLIVER_NS}> .").unwrap();
+    out.push('\n');
 
     for element in &source.elements {
-        let subject = full_iri(&source.namespace, &element.id);
-        let class_iri = resolve_type(&element.type_name, schemas, |s| &s.element_types);
-        writeln!(out, "<{subject}> a <{class_iri}> .").unwrap();
+        let subject = format!(":{}", element.id);
+        let resolved = resolved_reference(&element.type_name, &source.prefixes, &source.default);
+        writeln!(out, "{subject} a {} .", resolved.type_ref).unwrap();
 
-        // Property predicates live in the *class's* namespace, not the
+        // Property predicates live in the *class's* own prefix, not the
         // model's — they must match the exact IRI the schema's `sh:path`
-        // uses, or `checks::check_model` would never find them. If
-        // `class_iri` is itself an unresolved placeholder (see
-        // `resolve_type`), this still produces a well-formed — just
-        // unmatchable-by-any-shape — namespace, which is fine: an element
-        // whose type didn't resolve isn't covered by any schema's shapes
-        // anyway, so no property of its would be checked regardless.
-        let class_namespace = namespace_of(&class_iri);
+        // uses, or `checks::check_model` would never find them. If the type
+        // didn't resolve to a known prefix, this still produces a
+        // well-formed — just unmatchable-by-any-shape — predicate, which is
+        // fine: an element whose type didn't resolve isn't covered by any
+        // schema's shapes anyway, so no property of its would be checked
+        // regardless.
         for (property_name, values) in &element.properties {
+            let predicate = resolved.property_predicate(property_name);
             for value in values {
                 writeln!(
                     out,
-                    "<{subject}> <{class_namespace}{property_name}> {} .",
+                    "{subject} {predicate} {} .",
                     turtle_string_literal(value)
                 )
                 .unwrap();
@@ -139,19 +180,19 @@ fn emit_turtle(source: &ModelSource, schemas: &[&Schema]) -> String {
     }
 
     for relationship in &source.relationships {
-        let subject = full_iri(&source.namespace, &relationship.id);
-        let rel_iri = resolve_type(&relationship.type_name, schemas, |s| &s.relationship_types);
+        let subject = format!(":{}", relationship.id);
+        let resolved =
+            resolved_reference(&relationship.type_name, &source.prefixes, &source.default);
         // Endpoints are emitted verbatim from whatever id was written, with
         // no check that it names a declared element in this model — a
         // dangling or nonexistent endpoint just becomes an IRI with no
         // `rdf:type` triple, which `checks::check_model`'s endpoint-class
         // check already reports (an empty/wrong type set fails the same
         // way a wrong-type one does).
-        let source_iri = full_iri(&source.namespace, &relationship.source);
-        let target_iri = full_iri(&source.namespace, &relationship.target);
         writeln!(
             out,
-            "<{subject}> a <{rel_iri}> ;\n    <{GULLIVER_NS}source> <{source_iri}> ;\n    <{GULLIVER_NS}target> <{target_iri}> ."
+            "{subject} a {} ;\n    gul:source :{} ;\n    gul:target :{} .",
+            resolved.type_ref, relationship.source, relationship.target
         )
         .unwrap();
     }
@@ -159,51 +200,75 @@ fn emit_turtle(source: &ModelSource, schemas: &[&Schema]) -> String {
     out
 }
 
-/// Resolves `type_name` against `schemas`' combined vocabulary, but never
-/// fails — the compiler's job is to emit valid RDF, not to judge whether
-/// the model is correct. Exactly one matching schema resolves normally
-/// (ordinary, unavoidable name -> IRI translation: there's no judgment
-/// call when there's only one candidate). Zero matches, or more than one
-/// (two given schemas both declaring the name — no syntax exists yet to
-/// say which was meant), fall back to a `gulliver:` placeholder IRI that,
-/// by construction, cannot equal any schema's declared class or
-/// relationship type — so `checks::check_model`'s "instance type not
-/// declared in any given schema" check reports it downstream, uniformly
-/// with how the same mistake is caught in a hand-authored Turtle model.
-fn resolve_type(
-    type_name: &str,
-    schemas: &[&Schema],
-    types: fn(&Schema) -> &Vec<String>,
-) -> String {
-    let mut matches = schemas
-        .iter()
-        .flat_map(|schema| types(schema).iter())
-        .filter(|iri| local_name(iri) == type_name);
+const GULLIVER_NS: &str = "https://gulliver.dev/ns#";
 
-    match (matches.next(), matches.next()) {
-        (Some(iri), None) => iri.clone(),
-        _ => format!("gulliver:unresolved-type/{type_name}"),
+/// A `type:` reference resolved for emission: the Turtle text to write for
+/// `a <this>`, plus enough to build a property predicate in the same
+/// namespace.
+struct ResolvedReference {
+    /// Turtle text for the type itself: `prefix:LocalName` when `prefix` is
+    /// a declared entry in this file's `prefixes`; a bracketed
+    /// `<gulliver:unresolved-type/...>` placeholder otherwise (deferred to
+    /// `checks::check_model` — see the module doc comment).
+    type_ref: String,
+    base: PredicateBase,
+}
+
+enum PredicateBase {
+    /// A declared prefix — a property predicate is just `{prefix}:{name}`,
+    /// landing in the same namespace as the type itself.
+    Prefixed(String),
+    /// The placeholder's own IRI text (no angle brackets) — a property
+    /// predicate is `<{base}/{name}>`, kept inside the same made-up IRI
+    /// space as the placeholder type so it's at least well-formed.
+    Placeholder(String),
+}
+
+impl ResolvedReference {
+    fn property_predicate(&self, property_name: &str) -> String {
+        match &self.base {
+            PredicateBase::Prefixed(prefix) => format!("{prefix}:{property_name}"),
+            PredicateBase::Placeholder(base) => format!("<{base}/{property_name}>"),
+        }
     }
 }
 
-fn full_iri(namespace: &str, local_name: &str) -> String {
-    format!("{namespace}{local_name}")
+/// Resolves a `type:` reference against this file's own `prefixes` — pure
+/// string concatenation, never a lookup against any schema, and never
+/// fails: the compiler's job is to emit valid RDF, not to judge whether the
+/// model is correct. A known prefix resolves normally; an unqualified name
+/// resolves against `default`; anything else (an unknown prefix — no
+/// schema-matching search happens here at all) falls back to a `gulliver:`
+/// placeholder that, by construction, cannot equal any real schema's
+/// declared type — so `checks::check_model`'s "instance type not declared
+/// in any given schema" check reports it downstream.
+fn resolved_reference(
+    type_name: &str,
+    prefixes: &BTreeMap<String, String>,
+    default: &str,
+) -> ResolvedReference {
+    let (prefix, local) = split_qualified(type_name, default);
+    if prefixes.contains_key(prefix) {
+        ResolvedReference {
+            type_ref: format!("{prefix}:{local}"),
+            base: PredicateBase::Prefixed(prefix.to_string()),
+        }
+    } else {
+        let placeholder = format!("gulliver:unresolved-type/{prefix}:{local}");
+        ResolvedReference {
+            type_ref: format!("<{placeholder}>"),
+            base: PredicateBase::Placeholder(placeholder),
+        }
+    }
 }
 
-/// The part of an IRI after the last `#` — schema namespaces always end in
-/// `#` (see "yaml-schema.md"), so this recovers the identifier a model's
-/// `type:` field names.
-fn local_name(iri: &str) -> &str {
-    iri.rsplit('#').next().unwrap_or(iri)
-}
-
-/// The part of a class IRI up to and including its last `#` — the inverse of
-/// `local_name`, recovering the namespace a property predicate must be
-/// built in to match the class's own schema.
-fn namespace_of(class_iri: &str) -> &str {
-    match class_iri.rsplit_once('#') {
-        Some((namespace, _local)) => &class_iri[..=namespace.len()],
-        None => class_iri,
+/// Splits a possibly-qualified reference into `(prefix, local)`:
+/// `prefix:LocalName` uses that prefix explicitly; a bare `LocalName`
+/// implies `default`.
+fn split_qualified<'a>(reference: &'a str, default: &'a str) -> (&'a str, &'a str) {
+    match reference.split_once(':') {
+        Some((prefix, local)) => (prefix, local),
+        None => (default, reference),
     }
 }
 
@@ -212,26 +277,14 @@ mod tests {
     use super::*;
     use crate::model::model_source::{ElementSource, RelationshipSource};
 
-    fn schema(namespace: &str, element_types: &[&str], relationship_types: &[&str]) -> Schema {
-        Schema {
-            graph: oxigraph::model::NamedNode::new_unchecked("gulliver:schema/test/0.1"),
-            id: "test-schema".to_string(),
-            version: "0.1".to_string(),
-            element_types: element_types
-                .iter()
-                .map(|name| format!("{namespace}{name}"))
-                .collect(),
-            relationship_types: relationship_types
-                .iter()
-                .map(|name| format!("{namespace}{name}"))
-                .collect(),
-        }
-    }
-
     fn base_source() -> ModelSource {
         ModelSource {
             id: "test-model".to_string(),
             namespace: "https://example.org/model#".to_string(),
+            prefixes: [("sch".to_string(), "https://example.org/schema#".to_string())]
+                .into_iter()
+                .collect(),
+            default: "sch".to_string(),
             elements: vec![],
             relationships: vec![],
         }
@@ -239,11 +292,6 @@ mod tests {
 
     #[test]
     fn compiles_well_formed_model() {
-        let schema = schema(
-            "https://example.org/schema#",
-            &["Capability", "BusinessActor"],
-            &["serving"],
-        );
         let mut source = base_source();
         source.elements = vec![
             ElementSource {
@@ -266,48 +314,43 @@ mod tests {
             target: "cap1".to_string(),
         }];
 
-        let turtle = compile_to_turtle(&source, &[&schema]).expect("should compile");
-        assert!(turtle.contains(
-            "<https://example.org/model#cap1> a <https://example.org/schema#Capability> ."
-        ));
-        assert!(turtle.contains("<https://example.org/schema#name> \"Do the thing\""));
-        assert!(
-            turtle.contains("<https://gulliver.dev/ns#source> <https://example.org/model#actor1>")
-        );
-        assert!(
-            turtle.contains("<https://gulliver.dev/ns#target> <https://example.org/model#cap1>")
-        );
+        let turtle = compile_to_turtle(&source).expect("should compile");
+        assert!(turtle.contains("@prefix : <https://example.org/model#> ."));
+        assert!(turtle.contains("@prefix sch: <https://example.org/schema#> ."));
+        assert!(turtle.contains(":cap1 a sch:Capability ."));
+        assert!(turtle.contains("sch:name \"Do the thing\""));
+        assert!(turtle.contains(":r1 a sch:serving ;"));
+        assert!(turtle.contains("gul:source :actor1"));
+        assert!(turtle.contains("gul:target :cap1"));
     }
 
     #[test]
-    fn undeclared_type_still_compiles_to_an_unresolved_placeholder() {
+    fn qualified_type_reference_resolves_against_the_named_prefix() {
+        let mut source = base_source();
+        source
+            .prefixes
+            .insert("fhir".to_string(), "https://example.org/fhir#".to_string());
+        source.elements = vec![ElementSource {
+            id: "patient1".to_string(),
+            type_name: "fhir:Patient".to_string(),
+            properties: Default::default(),
+        }];
+        let turtle = compile_to_turtle(&source).expect("should compile");
+        assert!(turtle.contains(":patient1 a fhir:Patient ."));
+    }
+
+    #[test]
+    fn undeclared_prefix_still_compiles_to_an_unresolved_placeholder() {
         // Deferred to checks::check_model, not rejected here — see the
-        // module doc comment. `model::checks::tests::reports_undeclared_type_in_model`
-        // and `tests/model_command.rs` prove it's still caught downstream.
-        let schema = schema("https://example.org/schema#", &["Capability"], &[]);
+        // module doc comment.
         let mut source = base_source();
         source.elements = vec![ElementSource {
             id: "e1".to_string(),
-            type_name: "Nonexistent".to_string(),
+            type_name: "ghost:Nonexistent".to_string(),
             properties: Default::default(),
         }];
-        let turtle = compile_to_turtle(&source, &[&schema]).expect("should still compile");
-        assert!(turtle.contains("a <gulliver:unresolved-type/Nonexistent>"));
-    }
-
-    #[test]
-    fn ambiguous_type_across_schemas_still_compiles_to_an_unresolved_placeholder() {
-        let schema_a = schema("https://example.org/a#", &["Capability"], &[]);
-        let schema_b = schema("https://example.org/b#", &["Capability"], &[]);
-        let mut source = base_source();
-        source.elements = vec![ElementSource {
-            id: "e1".to_string(),
-            type_name: "Capability".to_string(),
-            properties: Default::default(),
-        }];
-        let turtle =
-            compile_to_turtle(&source, &[&schema_a, &schema_b]).expect("should still compile");
-        assert!(turtle.contains("a <gulliver:unresolved-type/Capability>"));
+        let turtle = compile_to_turtle(&source).expect("should still compile");
+        assert!(turtle.contains(":e1 a <gulliver:unresolved-type/ghost:Nonexistent> ."));
     }
 
     #[test]
@@ -317,7 +360,6 @@ mod tests {
         // would silently merge into one triple — the distinct declaration
         // is gone, and there is no later RDF-level check that could ever
         // recover "this id was written twice" from the merged result.
-        let schema = schema("https://example.org/schema#", &["Capability"], &["serving"]);
         let mut source = base_source();
         source.elements = vec![
             ElementSource {
@@ -331,7 +373,7 @@ mod tests {
                 properties: Default::default(),
             },
         ];
-        let diagnostics = compile_to_turtle(&source, &[&schema]).unwrap_err();
+        let diagnostics = compile_to_turtle(&source).unwrap_err();
         assert!(diagnostics.iter().any(|d| d.message.contains("duplicate")));
     }
 
@@ -342,7 +384,6 @@ mod tests {
         // endpoint-class check already reports (empty actual types fails
         // the same way a wrong type does). See
         // tests/model_command.rs::non_conforming_model_is_reported_as_diagnostics.
-        let schema = schema("https://example.org/schema#", &["Capability"], &["serving"]);
         let mut source = base_source();
         source.elements = vec![ElementSource {
             id: "e1".to_string(),
@@ -355,26 +396,35 @@ mod tests {
             source: "e1".to_string(),
             target: "ghost".to_string(),
         }];
-        let turtle = compile_to_turtle(&source, &[&schema]).expect("should still compile");
-        assert!(
-            turtle.contains("<https://gulliver.dev/ns#target> <https://example.org/model#ghost>")
-        );
+        let turtle = compile_to_turtle(&source).expect("should still compile");
+        assert!(turtle.contains("gul:target :ghost"));
     }
 
     #[test]
-    fn rejects_unsafe_type_name() {
-        let schema = schema("https://example.org/schema#", &[], &[]);
+    fn rejects_unsafe_type_reference() {
         let mut source = base_source();
         source.elements = vec![ElementSource {
             id: "e1".to_string(),
             type_name: "not a valid name".to_string(),
             properties: Default::default(),
         }];
-        let diagnostics = compile_to_turtle(&source, &[&schema]).unwrap_err();
+        let diagnostics = compile_to_turtle(&source).unwrap_err();
         assert!(
             diagnostics
                 .iter()
                 .any(|d| d.message.contains("not a valid identifier"))
+        );
+    }
+
+    #[test]
+    fn rejects_undeclared_default_prefix() {
+        let mut source = base_source();
+        source.default = "ghost".to_string();
+        let diagnostics = compile_to_turtle(&source).unwrap_err();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("default prefix"))
         );
     }
 }
