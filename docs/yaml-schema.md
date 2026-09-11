@@ -4,7 +4,7 @@ A Gulliver schema declares the vocabulary a model is checked against: the
 element types it may contain, the relationship types that connect them, the
 properties each element type carries, and any enumerations those properties
 draw their values from. You author this in YAML (JSON works too — same
-shape), and `gulliver schema <path>` compiles it to RDF+SHACL internally. If
+shape), and `gulliver schema check <path>` compiles it to RDF+SHACL internally. If
 it compiles cleanly, it's a valid schema — the checks described below are
 exactly what stands between your YAML and a working schema.
 
@@ -201,7 +201,7 @@ alongside it as `archimate-lite.ttl` and in `ttl-schema.md`'s worked example.)
 ## Seeing the result
 
 ```
-gulliver schema archimate-lite.yaml
+gulliver schema check archimate-lite.yaml
 ```
 
 prints a summary of the element and relationship types found on success, or
@@ -209,7 +209,7 @@ the collected diagnostics (and a non-zero exit code) if something's wrong.
 Use it to sanity-check a schema as you write it.
 
 To see the actual compiled Turtle+SHACL — e.g. to check how `prefixes`
-turned out, or to save a `.ttl` copy — use `gulliver convert schema
+turned out, or to save a `.ttl` copy — use `gulliver schema convert
 archimate-lite.yaml` instead. `convert` only runs the up-front checks
 above (it never ingests or runs `check_schema`), so it can show you the RDF
 even for a file that wouldn't actually validate.

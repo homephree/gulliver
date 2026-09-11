@@ -212,7 +212,7 @@ required — checking against none is rejected outright, since there would be
 nothing to check conformance against.
 
 To see the actual compiled Turtle instead — e.g. to check how `type:`
-references resolved via `prefixes` — use `gulliver convert model
+references resolved via `prefixes` — use `gulliver model convert
 hospital-baseline.yaml`. Unlike `model check`, `convert` needs no
 `--schema` at all: compiling a model never depends on one (see "What gets
 checked, and when" above).

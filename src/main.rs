@@ -12,17 +12,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Load and validate a schema (.yaml/.yml, or .ttl/.turtle directly).
+    /// Schema operations.
     Schema {
-        /// Path to a schema file.
-        path: String,
+        #[command(subcommand)]
+        action: SchemaAction,
     },
 
     /// Model operations — `check` is implemented; `test` (fitness tests) is
     /// still a stub.
     Model {
         #[command(subcommand)]
-        action: Option<ModelAction>,
+        action: ModelAction,
     },
 
     /// Show built-in documentation. Omit the topic to list what's available.
@@ -30,23 +30,23 @@ enum Command {
         /// Topic slug, e.g. `yaml-schema` or `ttl-schema`.
         topic: Option<String>,
     },
-
-    /// Compile a YAML/JSON schema or model straight to Turtle text, without
-    /// ingesting or validating it. Prints the Turtle itself, not a YAML
-    /// summary — pipe or redirect it to save as a `.ttl` file.
-    Convert {
-        #[command(subcommand)]
-        kind: ConvertKind,
-    },
 }
 
 #[derive(Subcommand)]
-enum ConvertKind {
-    /// Convert a schema YAML/JSON file.
-    Schema { path: String },
-    /// Convert a model YAML/JSON file. Needs no `--schema` — conversion
-    /// resolves `type:` references against the model's own `prefixes`.
-    Model { path: String },
+enum SchemaAction {
+    /// Load and validate a schema (.yaml/.yml, or .ttl/.turtle directly).
+    Check {
+        /// Path to a schema file.
+        path: String,
+    },
+    /// Compile a schema straight to Turtle text, without ingesting or
+    /// validating it. Prints the Turtle itself, not a YAML summary — pipe
+    /// or redirect it to save as a `.ttl` file.
+    Convert {
+        /// Path to a schema file (.yaml/.yml/.json — already-Turtle input
+        /// is rejected, there's nothing to convert).
+        path: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -64,33 +64,43 @@ enum ModelAction {
         #[arg(long = "model")]
         model: Option<String>,
     },
+    /// Compile a model straight to Turtle text, without ingesting or
+    /// validating it. Needs no `--schema` — conversion resolves `type:`
+    /// references against the model's own `prefixes`, not a loaded schema.
+    Convert {
+        /// Path to a model file (.yaml/.yml/.json).
+        path: String,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Schema { path } => run_schema(&path),
+        Command::Schema { action } => match action {
+            SchemaAction::Check { path } => run_schema_check(&path),
+            SchemaAction::Convert { path } => {
+                run_convert(gulliver::run_convert_schema_command(Path::new(&path)))
+            }
+        },
         Command::Model { action } => match action {
-            Some(ModelAction::Check { path, schemas }) => run_model_check(&path, &schemas),
-            Some(ModelAction::Test { path, model }) => {
+            ModelAction::Check { path, schemas } => run_model_check(&path, &schemas),
+            ModelAction::Test { path, model } => {
                 println!("(stub) would run tests {path} against model: {model:?}");
                 ExitCode::SUCCESS
             }
-            None => {
-                println!("(stub) run `gulliver model check <path> --schema <path>` instead");
-                ExitCode::SUCCESS
+            ModelAction::Convert { path } => {
+                run_convert(gulliver::run_convert_model_command(Path::new(&path)))
             }
         },
         Command::Doc { topic } => run_doc(topic.as_deref()),
-        Command::Convert { kind } => run_convert(kind),
     }
 }
 
-/// CLI entry point for `gulliver schema <path>`: runs the library pipeline,
-/// then prints whichever of the two outcomes came back as YAML, mapping it
-/// to a process exit code. This is the only place a `Schema`/diagnostic pair
-/// gets rendered to text.
-fn run_schema(path: &str) -> ExitCode {
+/// CLI entry point for `gulliver schema check <path>`: runs the library
+/// pipeline, then prints whichever of the two outcomes came back as YAML,
+/// mapping it to a process exit code. This is the only place a
+/// `Schema`/diagnostic pair gets rendered to text.
+fn run_schema_check(path: &str) -> ExitCode {
     match gulliver::run_schema_command(Path::new(path)) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
@@ -104,8 +114,8 @@ fn run_schema(path: &str) -> ExitCode {
 }
 
 /// CLI entry point for `gulliver model check <path> --schema <path> ...`:
-/// same pattern as `run_schema` — run the library pipeline, print whichever
-/// outcome came back as YAML, map it to an exit code.
+/// same pattern as `run_schema_check` — run the library pipeline, print
+/// whichever outcome came back as YAML, map it to an exit code.
 fn run_model_check(path: &str, schemas: &[String]) -> ExitCode {
     match gulliver::run_model_check_command(Path::new(path), schemas) {
         Ok(summary) => {
@@ -120,10 +130,10 @@ fn run_model_check(path: &str, schemas: &[String]) -> ExitCode {
 }
 
 /// CLI entry point for `gulliver doc [topic]`. Doc output is Markdown meant
-/// for a human to read, not command data, so — unlike `run_schema` — the
-/// success case is printed as-is rather than through `render_yaml`; only the
-/// unknown-topic failure path goes through the shared YAML diagnostic
-/// rendering.
+/// for a human to read, not command data, so — unlike the other commands —
+/// the success case is printed as-is rather than through `render_yaml`;
+/// only the unknown-topic failure path goes through the shared YAML
+/// diagnostic rendering.
 fn run_doc(topic: Option<&str>) -> ExitCode {
     match gulliver::run_doc_command(topic) {
         Ok(text) => {
@@ -137,16 +147,12 @@ fn run_doc(topic: Option<&str>) -> ExitCode {
     }
 }
 
-/// CLI entry point for `gulliver convert schema|model <path>`. Unlike every
-/// other command, the success case is the Turtle text itself, printed
-/// as-is — not a YAML summary — since the whole point is to see (or save)
-/// exactly what got compiled. Only the failure path goes through the
-/// shared YAML diagnostic rendering, same as everywhere else.
-fn run_convert(kind: ConvertKind) -> ExitCode {
-    let result = match kind {
-        ConvertKind::Schema { path } => gulliver::run_convert_schema_command(Path::new(&path)),
-        ConvertKind::Model { path } => gulliver::run_convert_model_command(Path::new(&path)),
-    };
+/// Shared tail for `gulliver schema convert`/`gulliver model convert`.
+/// Unlike every other command, the success case is the Turtle text itself,
+/// printed as-is — not a YAML summary — since the whole point is to see
+/// (or save) exactly what got compiled. Only the failure path goes through
+/// the shared YAML diagnostic rendering, same as everywhere else.
+fn run_convert(result: Result<String, gulliver::diagnostic::DiagnosticDocument>) -> ExitCode {
     match result {
         Ok(turtle) => {
             print!("{turtle}");

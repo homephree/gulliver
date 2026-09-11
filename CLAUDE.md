@@ -149,18 +149,26 @@ Command output is **YAML by default** (subject to flags).
 ## Target CLI shape
 
 ```
-gulliver schema archimate.yaml
+gulliver schema check archimate.yaml
+gulliver schema convert archimate.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver model check health-care.yaml --schema archimate.yaml --schema fhir.yaml
 gulliver model test test-fixture.yaml --model health-care.yaml
-gulliver convert schema archimate.yaml   # prints compiled Turtle, no ingestion/checks
-gulliver convert model health-care.yaml  # same, for a model — no --schema needed
+gulliver model convert health-care.yaml  # same as schema convert — no --schema needed
 gulliver doc [topic]
 ```
+
+Both `schema` and `model` are subcommand-nested ("noun verb", matching
+`model check`/`model test`'s existing convention) — `convert` is a sibling
+action alongside `check`/`test`, not a separate top-level command, even
+though `model convert` needs no `--schema` and `schema convert`/`check`
+take the same single `path` argument: clap's per-subcommand argument sets
+aren't affected by nesting depth, so there was never a technical reason to
+keep it flat.
 
 **Resolved (Phase 3):** there is no bare `model <path> --schema ...` command
 — `model check` is the real, only command for loading a model against
 schemas (it does both the "import relation" load and the conformance check
-in one step, mirroring `gulliver schema`'s load-and-check shape).
+in one step, mirroring `gulliver schema check`'s load-and-check shape).
 `model test` (Roadmap item 9, fitness tests) is still a stub.
 
 ## Conventions
