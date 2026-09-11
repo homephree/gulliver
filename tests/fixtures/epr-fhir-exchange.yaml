@@ -1,0 +1,74 @@
+# A model spanning two independently-authored schemas at once: the
+# application layer in ArchiMate (archimate-epr.yaml), the clinical data
+# behind it in FHIR (fhir-lite.yaml). `default` picks ArchiMate, so its
+# element/relationship types are bare (`type: ApplicationComponent`); FHIR
+# ones are qualified (`type: fhir:Patient`). Check against both at once:
+#
+#   gulliver model check epr-fhir-exchange.yaml \
+#       --schema archimate-epr.yaml --schema fhir-lite.yaml
+#
+# Note what this deliberately does *not* do: no relationship crosses the
+# ArchiMate/FHIR boundary directly (e.g. the interface "serving" the FHIR
+# data itself). A relationship type's permitted endpoint classes must be
+# declared in the *same* schema graph the relationship type belongs to, and
+# schema composition (Roadmap item 5, "compose schemas with add") doesn't
+# exist yet — so today, two schemas' elements can coexist correctly in one
+# model, but a checked edge between them can't, yet.
+
+id: epr-fhir-exchange
+namespace: "https://example.org/epr-exchange#"
+prefixes:
+  arch: "https://gulliver.dev/schema/archimate-epr#"
+  fhir: "https://gulliver.dev/schema/fhir-lite#"
+default: arch
+
+elements:
+  - id: epr-system
+    type: ApplicationComponent
+    properties:
+      name: ["Electronic Patient Record"]
+
+  - id: epr-interface
+    type: ApplicationInterface
+    properties:
+      name: ["Patient Summary API"]
+
+  - id: ambulance-clinician
+    type: BusinessActor
+
+  - id: patient-jones
+    type: fhir:Patient
+    properties:
+      name: ["Jones, Alice"]
+
+  - id: encounter-1
+    type: fhir:Encounter
+    properties:
+      status: ["in-progress"]
+
+  - id: obs-bp
+    type: fhir:Observation
+    properties:
+      status: ["final"]
+      value: ["128/82 mmHg"]
+
+relationships:
+  - id: assignment-1
+    type: assignment
+    source: epr-system
+    target: epr-interface
+
+  - id: serving-1
+    type: serving
+    source: epr-interface
+    target: ambulance-clinician
+
+  - id: encounter-subject
+    type: fhir:subject
+    source: encounter-1
+    target: patient-jones
+
+  - id: observation-subject
+    type: fhir:subject
+    source: obs-bp
+    target: patient-jones

@@ -23,8 +23,13 @@ at all — it's resolved entirely from this file's own `prefixes`, exactly
 like a schema resolves its own class names. Whether the resulting IRI
 happens to be something a given `--schema` actually declares is what
 `model check` (not compilation) determines. Repeat `--schema` to check
-against several schemas at once (e.g. two schemas plus a joining
-metamodel, once schema composition lands).
+against several schemas at once — `tests/fixtures/epr-fhir-exchange.yaml`
+is a worked example, an EPR's ArchiMate application layer alongside the
+FHIR clinical data behind it, checked with `--schema archimate-epr.yaml
+--schema fhir-lite.yaml` together. Its own header comment notes the one
+thing that combination *doesn't* yet support — a relationship directly
+crossing between the two schemas' vocabularies — until schema composition
+(Roadmap item 5) lands.
 
 ## Top-level shape
 

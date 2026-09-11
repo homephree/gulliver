@@ -1,0 +1,37 @@
+id: archimate-epr
+version: "0.1"
+prefixes:
+  arch: "https://gulliver.dev/schema/archimate-epr#"
+default: arch
+
+classes:
+  - name: Capability
+
+  - name: BusinessActor
+
+  - name: BusinessService
+
+  - name: ApplicationComponent
+    properties:
+      - name: name
+        range: string
+        required: true
+
+  - name: ApplicationInterface
+    properties:
+      - name: name
+        range: string
+        required: true
+
+relationships:
+  - name: serving
+    source: [BusinessService, ApplicationInterface]
+    target: [BusinessActor]
+
+  - name: assignment
+    source: [ApplicationComponent]
+    target: [ApplicationInterface]
+
+  - name: realization
+    source: [ApplicationComponent]
+    target: [Capability, BusinessService]

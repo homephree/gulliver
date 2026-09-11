@@ -1,0 +1,39 @@
+id: fhir-lite
+version: "0.1"
+prefixes:
+  fhir: "https://gulliver.dev/schema/fhir-lite#"
+default: fhir
+
+classes:
+  - name: Patient
+    properties:
+      - name: name
+        range: string
+        required: true
+
+  - name: Encounter
+    properties:
+      - name: status
+        range: EncounterStatus
+        required: true
+
+  - name: Observation
+    properties:
+      - name: status
+        range: ObservationStatus
+        required: true
+      - name: value
+        range: string
+        required: false
+
+relationships:
+  - name: subject
+    source: [Encounter, Observation]
+    target: [Patient]
+
+enums:
+  - name: EncounterStatus
+    values: [planned, in-progress, finished]
+
+  - name: ObservationStatus
+    values: [preliminary, final, cancelled]
