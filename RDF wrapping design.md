@@ -182,21 +182,34 @@ graph.
 
 ## Model arithmetic
 
-**Approach (agreed): materialise a new aggregate model per change-set
-combination.** Never mutate in place; build the whole combined graph and
-validate that. RDF makes this tractable because a graph *is a set of triples*:
+**Superseded by Phase 5 (`PHASE-5.md`) — kept here for history.** The
+"materialise a new aggregate model per combination" approach below was the
+pre-Phase-5 plan; it's replaced by resolving a `GraphView` over an import
+closure plus retraction, computed fresh whenever a check/diff/export needs
+it, never persisted as a new graph in the store. Never mutate in place
+still holds; what changed is that "aggregate" no longer means "copy":
 
-- **add / merge** — set **union** of the change-set graphs. Identical triples
-  collapse automatically; resources with the same IRI in two change sets merge
-  by IRI with no extra work. This is why the intuition "won't be as hard as we
-  think" holds. The only real work is a **conflict policy** for a single-valued
-  property given two different values — resolved by change-set precedence
-  (order in the scenario).
-- **subtract** — set **difference**: remove the subtrahend's triples from the
-  minuend. The genuinely hard case is *cascade*: deleting an element should
-  also drop its dangling relationships and property triples. Exact closure
-  semantics are deferred, per the plan — but the shape (difference over triple
-  sets, then re-validate) is settled.
+- **add / merge** — set **union** of the graphs a model's `imports:`
+  (Phase 5) names, transitively — the same union a schema's own import
+  closure already performs, applied to model data instead of vocabulary.
+  Identical triples collapse automatically; resources with the same IRI in
+  two operands merge by IRI with no extra work.
+- **subtract / retract** — not change-set precedence over whole graphs, but
+  **triple-level** retraction: a retraction graph asserts the literal triple
+  being removed (same subject/predicate/object, ordinary vocabulary, no
+  bespoke retraction predicate), and view resolution is
+  `(∪ data graphs) − (∪ retraction graphs)`. Targeting the full triple
+  rather than just a `(subject, predicate)` slot is what makes this
+  commutative across sibling change sets: two change sets each retracting
+  and replacing the same property leave both replacements present, and an
+  actual conflict surfaces as an ordinary `sh:maxCount` violation on
+  `check_model` rather than a precedence rule silently picking a winner.
+  Whole-element retraction is sugar: it expands, at resolve time, to every
+  triple currently asserted with that subject. Cascade (dangling
+  relationships after an element is retracted) is **reported, not
+  automatic** — `check_model`'s existing endpoint-resolution diagnostic
+  already covers it; an author who wants the cascade retracts those
+  relationships explicitly.
 
 A change set is itself a graph: an **additions** graph, and optionally a
 **deletions** set (triples, or SPARQL `DELETE` patterns). Building an aggregate

@@ -18,11 +18,11 @@ and are checked the same way once loaded.
 ```yaml
 id: <string>
 version: <string>
-prefixes:
-  <label>: <IRI>          # one or more named namespaces
-  ...
-default: <label>           # which one is implicit for a bare name
-imports: [<schema-id>]     # optional, defaults to []
+namespace: <IRI>            # this schema's own base IRI
+prefix: <label>             # the short label this schema calls itself by
+references:                 # optional, defaults to {} — see "Referencing another schema" below
+  <label>: <IRI>
+imports: [<schema-id>]      # optional, defaults to []
 classes: [...]         # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 enums: [...]            # optional, defaults to []
@@ -33,38 +33,45 @@ enums: [...]            # optional, defaults to []
   be stable and unique among the schemas you load side by side.
 - **`version`** — a free-form version string (e.g. `"0.1"`). Quote it if it
   could be read as a YAML number.
-- **`prefixes`** — a map from short label to base IRI. Every class,
-  relationship, and property name you *declare* in this file (below) is
-  appended to `prefixes[default]` when compiled to RDF (e.g. `MyClass` under
-  `arch: "https://example.org/schema#"` with `default: arch` becomes
-  `https://example.org/schema#MyClass`) — this replaces what used to be a
-  single `namespace:` field, since a schema has no separate "identity"
-  concept the way a model does (it has no instances of its own). Extra
-  entries beyond `default` are forward-looking, for referencing another
-  schema's vocabulary once composition lands (Roadmap item 5) — see
-  "What gets checked, and when" below.
-- **`default`** — which key in `prefixes` is implicit for a bare (unqualified)
-  name anywhere in this file. Must name a key that's actually declared in
-  `prefixes`, or the whole file is rejected.
+- **`namespace`** — this schema's own base IRI. Every class, relationship,
+  and property name you *declare* in this file (below) is appended to it
+  when compiled to RDF (e.g. `MyClass` under
+  `namespace: "https://example.org/schema#"` becomes
+  `https://example.org/schema#MyClass`). A schema has no separate
+  "identity" concept the way a model does — it has no instances of its
+  own — so there's exactly one namespace to declare, never several: this
+  replaced an earlier design (`prefixes: {label: IRI}` + `default: label`)
+  that let a schema declare more than one, for no reason a schema ever
+  actually needed to.
+- **`prefix`** — the short label this schema calls itself by. Every bare
+  name in this file resolves under it; another file quoting this schema's
+  vocabulary (a model's `schemas:`, or another schema's `references:` —
+  see below) uses this exact label.
+- **`references`** — optional, defaults to `{}`. Extra prefix labels for
+  *quoting* another schema's vocabulary in a qualified `extends:`/
+  `source:`/`target:`/property `range:` (see "Referencing another schema").
+  Most schemas declare nothing here — only ones that constrain or extend
+  another schema's classes need it.
 - **`imports`** — other schemas' `id`s whose vocabulary this schema's own
   declarations may reference. A schema that imports `archimate-epr` may
   give `arch:ApplicationInterface` as a relationship endpoint, or extend
   one of its classes. Imports are **transitive**: importing a schema also
   brings in whatever it imports.
 
-  `prefixes` and `imports` do different jobs and are usually both needed:
-  a prefix says how to *write* a name in this file, an import says whose
-  vocabulary is in *scope* when checking it. Declaring a prefix without
-  importing the schema leaves references to it unresolved; importing
-  without a prefix leaves you no way to write them.
+  `references` and `imports` do different jobs and are usually both
+  needed: a reference-prefix says how to *write* a name in this file, an
+  import says whose vocabulary is in *scope* when checking it (and is what
+  the reference is actually validated against). Declaring a reference
+  prefix without importing the schema leaves references to it unresolved;
+  importing without a prefix leaves you no way to write them.
 
   Imports are resolved **by `id`, against the schemas loaded alongside this
   one** — they are never fetched, over the network or otherwise, even
   though a namespace IRI often looks like a URL. So supply them:
 
   ```
-  gulliver schema check interface-profile.yaml \
-      --schema archimate-epr.yaml --schema fhir-lite.yaml
+  gulliver schema check interface-profile.schema.yaml \
+      --schema archimate-epr.schema.yaml --schema fhir-lite.schema.yaml
   ```
 
   A declared import that wasn't supplied is reported as such, rather than
@@ -73,18 +80,53 @@ enums: [...]            # optional, defaults to []
   A schema that declares rules about *other* schemas' vocabularies is a
   profile — see [`profiles.md`](profiles.md) (`gulliver doc profiles`).
 
+## Referencing another schema
+
+A schema that only ever declares its own vocabulary needs nothing beyond
+`namespace`/`prefix`. One that constrains or extends *another* schema's
+classes — a profile, most often — needs a label for that schema's
+vocabulary too, declared in `references`:
+
+```yaml
+id: interface-profile
+version: "0.1"
+namespace: "https://gulliver.dev/schema/interface-profile#"
+prefix: prof
+references:
+  arch: "https://gulliver.dev/schema/archimate-epr#"
+imports: [archimate-epr]
+
+relationships:
+  - name: usesProtocol
+    source: [arch:ApplicationInterface]
+    target: [Protocol]
+```
+
+**This IRI has to match archimate-epr's own `namespace:` exactly**, and
+today that match is only as good as your typing — `references` doesn't
+read archimate-epr's file to check, the same way a model's `schemas:`
+reads a schema's header automatically (see "yaml-model.md"). Deriving a
+schema's reference prefixes from `imports:` the same way is a deliberate,
+tracked gap, not an oversight — see `PHASE-5.md` for why it's harder for
+schemas than it was for models (a model's `schemas:` names files, readable
+independently in any order; a schema's `imports:` names *ids*, resolvable
+only once every schema in a batch is known, which today happens only after
+Turtle has already been compiled). Until that lands, get the IRI right by
+copying it from the referenced schema's own `namespace:` line.
+
 ## Qualified references
 
 Anywhere this doc says "names a class" (`extends`, a property `range`, a
 relationship `source`/`target` entry), the reference may be written two ways:
 
-- **bare** — `Capability` — resolves under `prefixes[default]`, i.e. a class
-  declared in this same file;
-- **qualified** — `otherprefix:Capability` — resolves under
-  `prefixes[otherprefix]` instead, for referencing a *different* namespace.
+- **bare** — `Capability` — resolves under this schema's own `prefix`, i.e.
+  a class declared in this same file;
+- **qualified** — `otherprefix:Capability` — resolves under whichever
+  entry in `references` uses that label instead, for referencing a
+  *different* schema's namespace (see "Referencing another schema" above).
 
 Declared names (`name:` on a class/relationship/enum/property) are always
-bare — you only ever declare new vocabulary under your own `default`.
+bare — you only ever declare new vocabulary under your own `prefix`.
 
 ## Element types — `classes`
 
@@ -168,7 +210,6 @@ a set and a genuine duplicate declaration let through would silently vanish
 (two identical triples are one triple) rather than being caught as the
 authoring mistake it is:
 
-- `default` names a key that's actually declared in `prefixes`;
 - every declared name (class/relationship/enum/property) is a valid
   identifier, and no name is reused across classes, relationships, and
   enums combined;
@@ -193,9 +234,8 @@ so you can fix a schema in one pass rather than one error at a time.
 ```yaml
 id: archimate-lite
 version: "0.1"
-prefixes:
-  arch: "https://gulliver.dev/schema/archimate-lite#"
-default: arch
+namespace: "https://gulliver.dev/schema/archimate-lite#"
+prefix: arch
 
 classes:
   - name: Capability
@@ -221,22 +261,24 @@ relationships:
     target: [Capability, BusinessService]
 ```
 
-(This is `tests/fixtures/archimate-lite.yaml` — its direct Turtle equivalent,
-demonstrating the same schema hand-authored instead of compiled, lives
-alongside it as `archimate-lite.ttl` and in `ttl-schema.md`'s worked example.)
+(This is `tests/fixtures/archimate-lite.schema.yaml` — schema fixtures carry
+a `.schema.` infix in their filename precisely so you can tell them apart
+from model fixtures at a glance. Its direct Turtle equivalent, demonstrating
+the same schema hand-authored instead of compiled, lives alongside it as
+`archimate-lite.schema.ttl` and in `ttl-schema.md`'s worked example.)
 
 ## Seeing the result
 
 ```
-gulliver schema check archimate-lite.yaml
+gulliver schema check archimate-lite.schema.yaml
 ```
 
 prints a summary of the element and relationship types found on success, or
 the collected diagnostics (and a non-zero exit code) if something's wrong.
 Use it to sanity-check a schema as you write it.
 
-To see the actual compiled Turtle+SHACL — e.g. to check how `prefixes`
-turned out, or to save a `.ttl` copy — use `gulliver schema convert
-archimate-lite.yaml` instead. `convert` only runs the up-front checks
+To see the actual compiled Turtle+SHACL — e.g. to check how `namespace`/
+`prefix` turned out, or to save a `.ttl` copy — use `gulliver schema convert
+archimate-lite.schema.yaml` instead. `convert` only runs the up-front checks
 above (it never ingests or runs `check_schema`), so it can show you the RDF
 even for a file that wouldn't actually validate.

@@ -1,12 +1,20 @@
 # An implementation model: one hospital's EPR exposing an International
 # Patient Summary (IPS) API to ambulance clinicians.
 #
-# It imports only `interface-profile` — ArchiMate and FHIR arrive
-# transitively, because the profile imports them. That's the layering:
-# base vocabularies are self-contained, the profile imports them and
-# declares rules, and each implementation model imports the profile and
-# holds its own *bindings*. Many EPR/PAS/portal models can reuse this one
-# profile; none of them appear in it.
+# It names all three schemas it actually writes types from directly in
+# `schemas:` below — archimate-epr (its own elements/relationships),
+# fhir-lite (the payload), and interface-profile (the stereotype). A
+# model must name every schema whose prefix it writes a `type:` under —
+# unlike the old `imports:`, `schemas:` doesn't walk a *schema's own*
+# transitive imports for you (see "yaml-model.md"); interface-profile's
+# own `imports: [archimate-epr, fhir-lite]` is still what's checked at
+# the schema level, and would still be reported if either base vocabulary
+# were left out of `schemas:` here. Needs no `--schema` flag at all.
+#
+# That's the layering documented in `docs/profiles.md`: base vocabularies
+# are self-contained, the profile imports them and declares rules, and
+# each implementation model holds its own *bindings*. Many EPR/PAS/portal
+# models can reuse this one profile; none of them appear in it.
 #
 # The binding the profile makes possible is `ips-uses-protocol` below:
 # this specific interface uses this specific protocol. The profile only
@@ -19,12 +27,7 @@
 
 id: hospital-epr
 namespace: "https://example.org/hospital-epr#"
-prefixes:
-  arch: "https://gulliver.dev/schema/archimate-epr#"
-  fhir: "https://gulliver.dev/schema/fhir-lite#"
-  prof: "https://gulliver.dev/schema/interface-profile#"
-default: arch
-imports: [interface-profile]
+schemas: [archimate-epr.schema.yaml, fhir-lite.schema.yaml, interface-profile.schema.yaml]
 
 elements:
   # --- Application layer (ArchiMate) ---

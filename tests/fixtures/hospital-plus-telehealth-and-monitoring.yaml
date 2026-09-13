@@ -1,0 +1,27 @@
+# A second change set stacked on top of `hospital-plus-telehealth.yaml`,
+# which itself imports `hospital-baseline.yaml` — proving `imports:`
+# composition is transitive at the *model* level, the same way it already
+# was for schemas: `remote-monitoring`'s relationship targets
+# `summary-service`, an element declared only in `hospital-baseline.yaml`,
+# two import-hops away from this file. Checked with both
+# `--model hospital-plus-telehealth.yaml --model hospital-baseline.yaml`
+# supplied.
+id: hospital-plus-telehealth-and-monitoring
+namespace: "https://example.org/hospital#"
+schemas: [archimate-lite.schema.yaml]
+imports: [hospital-plus-telehealth]
+log:
+  - "imported hospital-plus-telehealth"
+  - "added remote-monitoring, realising summary-service"
+
+elements:
+  - id: remote-monitoring
+    type: ApplicationComponent
+    properties:
+      name: ["Remote Monitoring"]
+
+relationships:
+  - id: monitoring-realises-service
+    type: realization
+    source: remote-monitoring
+    target: summary-service

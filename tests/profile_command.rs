@@ -2,9 +2,9 @@
 //! enables — a schema that declares rules about *other* schemas'
 //! vocabularies, the RDF answer to UML profiles.
 //!
-//! The fixtures under test layer as: `archimate-epr.yaml` and
-//! `fhir-lite.yaml` are self-contained base vocabularies;
-//! `interface-profile.yaml` imports both and declares only rules;
+//! The fixtures under test layer as: `archimate-epr.schema.yaml` and
+//! `fhir-lite.schema.yaml` are self-contained base vocabularies;
+//! `interface-profile.schema.yaml` imports both and declares only rules;
 //! `hospital-epr.yaml` imports the profile and holds the bindings.
 
 use std::path::{Path, PathBuf};
@@ -22,23 +22,27 @@ fn fixture_str(name: &str) -> String {
 /// The profile's two imports, for the many tests that need them.
 fn base_schemas() -> Vec<String> {
     vec![
-        fixture_str("archimate-epr.yaml"),
-        fixture_str("fhir-lite.yaml"),
+        fixture_str("archimate-epr.schema.yaml"),
+        fixture_str("fhir-lite.schema.yaml"),
     ]
 }
 
 /// Profile plus the vocabularies it imports — what a model importing the
 /// profile transitively requires.
 fn all_schemas() -> Vec<String> {
-    let mut schemas = vec![fixture_str("interface-profile.yaml")];
+    let mut schemas = vec![fixture_str("interface-profile.schema.yaml")];
     schemas.extend(base_schemas());
     schemas
 }
 
 #[test]
 fn profile_checks_cleanly_when_its_imports_are_supplied() {
-    let summary = gulliver::run_schema_command(&fixture("interface-profile.yaml"), &base_schemas())
-        .expect("a profile should check cleanly against the schemas it imports");
+    let summary = gulliver::run_schema_command(
+        &fixture("interface-profile.schema.yaml"),
+        &base_schemas(),
+        &[],
+    )
+    .expect("a profile should check cleanly against the schemas it imports");
     assert_eq!(summary.id, "interface-profile");
 }
 
@@ -46,8 +50,12 @@ fn profile_checks_cleanly_when_its_imports_are_supplied() {
 fn profile_reports_only_its_own_declarations_not_its_imports() {
     // The `own` vs `vocab` split in check_schema: importing ArchiMate and
     // FHIR must not make their classes look like the profile's own.
-    let summary =
-        gulliver::run_schema_command(&fixture("interface-profile.yaml"), &base_schemas()).unwrap();
+    let summary = gulliver::run_schema_command(
+        &fixture("interface-profile.schema.yaml"),
+        &base_schemas(),
+        &[],
+    )
+    .unwrap();
     assert_eq!(summary.element_types.len(), 1);
     assert!(summary.element_types[0].ends_with("#Protocol"));
 
@@ -62,8 +70,9 @@ fn profile_reports_only_its_own_declarations_not_its_imports() {
 
 #[test]
 fn profile_without_its_imports_is_reported() {
-    let diagnostics = gulliver::run_schema_command(&fixture("interface-profile.yaml"), &[])
-        .expect_err("a profile whose imports aren't supplied should fail");
+    let diagnostics =
+        gulliver::run_schema_command(&fixture("interface-profile.schema.yaml"), &[], &[])
+            .expect_err("a profile whose imports aren't supplied should fail");
     assert!(
         diagnostics
             .diagnostics
@@ -78,7 +87,11 @@ fn cross_schema_relationship_endpoints_resolve_through_imports() {
     // `carriesPayload` a FHIR class as its target — neither declared in
     // the profile's own graph. Before imports, check_schema reported both
     // as undeclared; the import closure is what makes them resolve.
-    let summary = gulliver::run_schema_command(&fixture("interface-profile.yaml"), &base_schemas());
+    let summary = gulliver::run_schema_command(
+        &fixture("interface-profile.schema.yaml"),
+        &base_schemas(),
+        &[],
+    );
     assert!(
         summary.is_ok(),
         "foreign endpoint classes should resolve via imports: {:?}",
@@ -88,8 +101,9 @@ fn cross_schema_relationship_endpoints_resolve_through_imports() {
 
 #[test]
 fn implementation_model_checks_cleanly_against_the_profile() {
-    let summary = gulliver::run_model_check_command(&fixture("hospital-epr.yaml"), &all_schemas())
-        .expect("the EPR model should conform to the profile and both base schemas");
+    let summary =
+        gulliver::run_model_check_command(&fixture("hospital-epr.yaml"), &all_schemas(), &[], &[])
+            .expect("the EPR model should conform to the profile and both base schemas");
     assert_eq!(summary.model_id, "hospital-epr");
     assert_eq!(summary.element_count, 8);
     assert_eq!(summary.relationship_count, 9);
@@ -97,16 +111,27 @@ fn implementation_model_checks_cleanly_against_the_profile() {
 
 #[test]
 fn model_reports_a_transitively_required_schema_that_was_not_supplied() {
-    // hospital-epr imports only interface-profile; fhir-lite is required
-    // transitively, because the profile imports it.
-    let diagnostics = gulliver::run_model_check_command(
-        &fixture("hospital-epr.yaml"),
-        &[
-            fixture_str("interface-profile.yaml"),
-            fixture_str("archimate-epr.yaml"),
-        ],
+    // hospital-epr.yaml now names every schema it needs directly (Phase 5),
+    // so it no longer demonstrates a *missing* transitive import — this
+    // instead uses a minimal model naming only interface-profile.schema.yaml
+    // (needing no arch:/fhir: prefix itself, so no elements at all): the
+    // profile's own schema-level `imports: [archimate-epr, fhir-lite]` is
+    // still required and still checked, entirely independent of whatever
+    // the model itself uses a prefix for. Neither is supplied here, so
+    // both are reported missing — the same `load_schemas` closure check
+    // this always was, unaffected by anything Phase 5 changed.
+    let path = std::env::temp_dir().join("gulliver_profile_test_names_only_profile.yaml");
+    std::fs::write(
+        &path,
+        format!(
+            "id: names-only-the-profile\nnamespace: \"https://example.org/names-only-the-profile#\"\nschemas: [{:?}]\n",
+            fixture_str("interface-profile.schema.yaml")
+        ),
     )
-    .expect_err("a missing transitive import should be reported");
+    .unwrap();
+
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+        .expect_err("a missing transitive schema import should be reported");
     assert!(
         diagnostics
             .diagnostics
@@ -123,31 +148,32 @@ fn stereotype_attached_to_the_wrong_metaclass_is_reported() {
     // model merely tried to violate it.
     let dir = std::env::temp_dir();
     let path = dir.join("gulliver_profile_test_wrong_metaclass.yaml");
-    let yaml = concat!(
-        "id: bad-profile-use\n",
-        "namespace: \"https://example.org/bad#\"\n",
-        "prefixes:\n",
-        "  arch: \"https://gulliver.dev/schema/archimate-epr#\"\n",
-        "  prof: \"https://gulliver.dev/schema/interface-profile#\"\n",
-        "default: arch\n",
-        "imports: [interface-profile]\n",
-        "elements:\n",
-        "  - id: some-actor\n",
-        "    type: BusinessActor\n",
-        "  - id: a-protocol\n",
-        "    type: prof:Protocol\n",
-        "    properties:\n",
-        "      technology: [JSON]\n",
-        "relationships:\n",
-        "  - id: wrong-attachment\n",
-        "    type: prof:usesProtocol\n",
-        "    source: some-actor\n",
-        "    target: a-protocol\n",
+    let yaml = format!(
+        "\
+id: bad-profile-use
+namespace: \"https://example.org/bad#\"
+schemas: [{:?}, {:?}]
+elements:
+  - id: some-actor
+    type: BusinessActor
+  - id: a-protocol
+    type: prof:Protocol
+    properties:
+      technology: [JSON]
+relationships:
+  - id: wrong-attachment
+    type: prof:usesProtocol
+    source: some-actor
+    target: a-protocol
+",
+        fixture_str("archimate-epr.schema.yaml"),
+        fixture_str("interface-profile.schema.yaml")
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &all_schemas())
-        .expect_err("attaching the stereotype to the wrong metaclass should fail");
+    let diagnostics =
+        gulliver::run_model_check_command(&path, &[fixture_str("fhir-lite.schema.yaml")], &[], &[])
+            .expect_err("attaching the stereotype to the wrong metaclass should fail");
     assert!(
         diagnostics
             .diagnostics
@@ -163,22 +189,26 @@ fn tagged_values_on_a_stereotype_are_checked() {
     // ordinary property checks.
     let dir = std::env::temp_dir();
     let path = dir.join("gulliver_profile_test_bad_tagged_value.yaml");
-    let yaml = concat!(
-        "id: bad-tagged-value\n",
-        "namespace: \"https://example.org/bad2#\"\n",
-        "prefixes:\n",
-        "  prof: \"https://gulliver.dev/schema/interface-profile#\"\n",
-        "default: prof\n",
-        "imports: [interface-profile]\n",
-        "elements:\n",
-        "  - id: a-protocol\n",
-        "    type: Protocol\n",
-        "    properties:\n",
-        "      technology: [CARRIER_PIGEON]\n",
+    let yaml = format!(
+        "\
+id: bad-tagged-value
+namespace: \"https://example.org/bad2#\"
+schemas: [{:?}]
+elements:
+  - id: a-protocol
+    type: Protocol
+    properties:
+      technology: [CARRIER_PIGEON]
+",
+        fixture_str("interface-profile.schema.yaml")
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &all_schemas())
+    // interface-profile's own closure still needs archimate-epr/fhir-lite,
+    // even though this model itself only ever writes a `Protocol` (prof:)
+    // element — schemas: supplies the model's own prefix, --schema fills
+    // in the rest of the closure `load_schemas` checks regardless.
+    let diagnostics = gulliver::run_model_check_command(&path, &base_schemas(), &[], &[])
         .expect_err("a tagged value outside its enum should fail");
     assert!(
         diagnostics

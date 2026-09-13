@@ -1,0 +1,18 @@
+# imports both branches, which both import diamond-shared-baseline — a
+# diamond: two paths through the import graph reach the same baseline.
+# top-serves-shared's target (shared-widget) lives only in the baseline,
+# proving the diamond resolves to data, not just that it doesn't crash.
+id: diamond-top
+namespace: "https://example.org/diamond#"
+schemas: [archimate-lite.schema.yaml]
+imports: [diamond-branch-b, diamond-branch-c]
+
+elements:
+  - id: top-widget
+    type: BusinessService
+
+relationships:
+  - id: top-serves-shared
+    type: serving
+    source: top-widget
+    target: shared-widget

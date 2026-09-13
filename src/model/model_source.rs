@@ -10,13 +10,11 @@
 //! Phase 3 — connect two elements with a `relationships:` entry instead. See
 //! "yaml-model.md" for the on-disk shape and this limitation in context.
 //!
-//! `namespace` and `prefixes`/`default` are two genuinely different things,
-//! kept separate deliberately: `namespace` is this model's own *identity*
-//! space (where element/relationship ids live — nothing else uses it),
-//! while `prefixes`/`default` name *vocabulary* — the schema(s) a `type:`
-//! reference resolves against. Conflating them would make the common case
-//! *more* verbose, not less: whichever one wasn't `default` would need every
-//! reference qualified. See "yaml-model.md" for the full explanation.
+//! `namespace` is this model's own *identity* space (where element/
+//! relationship ids live — nothing else uses it) — a genuinely different
+//! thing from `schemas`, which names *vocabulary*: the schema files a
+//! `type:` reference resolves against. See "yaml-model.md" for the full
+//! explanation and worked examples.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -27,20 +25,58 @@ pub struct ModelSource {
     pub id: String,
     /// Base IRI this model's own element/relationship ids are appended to.
     pub namespace: String,
-    /// Named namespaces a `type:` reference may be qualified against
-    /// (`prefix:LocalName`); an unqualified `LocalName` implies `default`.
+    /// Schema file paths this model is based on, resolved relative to
+    /// *this file's own directory* (portable regardless of `model check`'s
+    /// working directory) — in order, since the **first** one is this
+    /// model's implicit default (a bare `type:` resolves against it; every
+    /// other listed schema's own prefix label qualifies a reference to it,
+    /// e.g. `type: fhir:Patient`). `ArchitectureGraph::derive_prefixes_from_schemas`
+    /// reads each one's own `id`/`prefixes`/`default` header — not a full
+    /// compile or check — and populates `prefixes`/`default` below from
+    /// them; this field itself is never read by `model_compile.rs`. Two
+    /// schemas that happen to use the same internal label can't both be
+    /// named here (reported, not silently shadowed) — see "yaml-model.md".
+    /// These schemas are also what `model check` validates this model
+    /// against, without needing `--schema` at all — see that flag's own
+    /// doc comment for how it still adds to (or, with `--noimport`,
+    /// narrows) this list.
+    #[serde(default)]
+    pub schemas: Vec<String>,
+    /// Derived from `schemas` immediately after this file is loaded (see
+    /// `ArchitectureGraph::ingest_model_yaml`), never read directly from
+    /// YAML — `#[serde(skip)]` so a model file that still tried to declare
+    /// `prefixes`/`default` itself would simply have them ignored rather
+    /// than erroring, and so `model_compile.rs`'s own resolution logic
+    /// (`resolved_reference`, `split_qualified`) needs no change at all:
+    /// it only ever reads these two fields, indifferent to how they came
+    /// to be populated.
+    #[serde(skip)]
     pub prefixes: BTreeMap<String, String>,
-    /// Which key in `prefixes` is implicit for an unqualified `type:` name.
+    #[serde(skip)]
     pub default: String,
-    /// Schema `id`s this model declares it needs. Unlike a schema's
-    /// `imports` (which widens what that schema's own shapes may
-    /// reference), a model's imports are a *presence check*: `model check`
-    /// verifies each named schema — and everything it transitively imports
-    /// — was actually supplied via `--schema`, so forgetting one is a clear
-    /// diagnostic rather than a pile of "undeclared type" errors. The model
-    /// is still checked against every schema given.
+    /// Other model ids this model composes *data* from (Phase 5): that
+    /// model's elements and relationships — and everything it in turn
+    /// imports — join this model's own view before checking. Resolved
+    /// against whatever was supplied via `--model` (see
+    /// `ArchitectureGraph::load_models`); a schema need is declared via
+    /// `schemas` above instead — the two lists are no longer the same
+    /// field, so an id here that doesn't resolve to a supplied model is
+    /// unambiguously "a model wasn't supplied", never "maybe a schema".
+    /// This is what makes a plain model and a change set the same kind of
+    /// file: a model whose only content is `imports: [baseline]` is a
+    /// change set with nothing added or retracted yet.
     #[serde(default)]
     pub imports: Vec<String>,
+    /// Free-text provenance notes — a record of the commands or reasoning
+    /// that produced this model/change set from whatever it imports (e.g.
+    /// `["retracted epic-epr (cascade)", "added cerner-epr-a"]`). Not
+    /// interpreted or replayed by anything today: purely carried through to
+    /// `Model::log` and printed in `ModelCheckSummary`, so a change set
+    /// built by hand or by a future REPL export can say how it came to be,
+    /// alongside the `imports`/`retract` that say what it actually is. See
+    /// `PHASE-5.md`.
+    #[serde(default)]
+    pub log: Vec<String>,
     #[serde(default)]
     pub elements: Vec<ElementSource>,
     #[serde(default)]

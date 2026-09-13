@@ -1,0 +1,29 @@
+# A change set on top of `hospital-baseline.yaml` (Phase 5): imports it by
+# id — not by re-declaring any of its elements — and adds one new
+# `ApplicationComponent`, `telehealth-portal`, whose `realization`
+# relationship targets `cap-integrated-record`. That target element is
+# declared only in `hospital-baseline.yaml`'s own graph: it exists here
+# purely because `imports:` composes the baseline's *data* into this
+# model's view before checking, not merely its presence (contrast a
+# model's `imports:` of a *schema*, which is presence-only — see
+# `docs/yaml-model.md` and `PHASE-5.md`). Checked with
+# `--model hospital-baseline.yaml` supplied alongside this file.
+id: hospital-plus-telehealth
+namespace: "https://example.org/hospital#"
+schemas: [archimate-lite.schema.yaml]
+imports: [hospital-baseline]
+log:
+  - "imported hospital-baseline"
+  - "added telehealth-portal, realising cap-integrated-record"
+
+elements:
+  - id: telehealth-portal
+    type: ApplicationComponent
+    properties:
+      name: ["Telehealth Portal"]
+
+relationships:
+  - id: telehealth-realises-record
+    type: realization
+    source: telehealth-portal
+    target: cap-integrated-record

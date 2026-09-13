@@ -20,8 +20,8 @@ fn fixture_str(name: &str) -> String {
 
 #[test]
 fn archimate_epr_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("archimate-epr.yaml"), &[])
-        .expect("archimate-epr.yaml should be a valid schema");
+    let summary = gulliver::run_schema_command(&fixture("archimate-epr.schema.yaml"), &[], &[])
+        .expect("archimate-epr.schema.yaml should be a valid schema");
     assert_eq!(summary.element_types.len(), 5);
     assert_eq!(summary.relationship_types.len(), 3);
     assert!(
@@ -34,8 +34,8 @@ fn archimate_epr_schema_loads_cleanly_on_its_own() {
 
 #[test]
 fn fhir_lite_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("fhir-lite.yaml"), &[])
-        .expect("fhir-lite.yaml should be a valid schema");
+    let summary = gulliver::run_schema_command(&fixture("fhir-lite.schema.yaml"), &[], &[])
+        .expect("fhir-lite.schema.yaml should be a valid schema");
     // Patient, Encounter, Observation, Bundle, Composition — the last two
     // added for the IPS document structure the interface profile carries.
     assert_eq!(summary.element_types.len(), 5);
@@ -47,9 +47,11 @@ fn model_spanning_two_schemas_checks_cleanly_against_both() {
     let summary = gulliver::run_model_check_command(
         &fixture("epr-fhir-exchange.yaml"),
         &[
-            fixture_str("archimate-epr.yaml"),
-            fixture_str("fhir-lite.yaml"),
+            fixture_str("archimate-epr.schema.yaml"),
+            fixture_str("fhir-lite.schema.yaml"),
         ],
+        &[],
+        &[],
     )
     .expect("a model spanning two independently-loaded schemas should check cleanly");
     assert_eq!(summary.model_id, "epr-fhir-exchange");
@@ -69,9 +71,11 @@ fn schema_order_on_the_command_line_does_not_matter() {
     let summary = gulliver::run_model_check_command(
         &fixture("epr-fhir-exchange.yaml"),
         &[
-            fixture_str("fhir-lite.yaml"),
-            fixture_str("archimate-epr.yaml"),
+            fixture_str("fhir-lite.schema.yaml"),
+            fixture_str("archimate-epr.schema.yaml"),
         ],
+        &[],
+        &[],
     )
     .expect("schema order should not matter");
     assert_eq!(summary.element_count, 6);
@@ -79,19 +83,41 @@ fn schema_order_on_the_command_line_does_not_matter() {
 }
 
 #[test]
-fn missing_one_of_the_two_schemas_is_reported() {
-    // Checking against only the ArchiMate schema leaves every fhir:-typed
-    // element and relationship undeclared.
-    let diagnostics = gulliver::run_model_check_command(
-        &fixture("epr-fhir-exchange.yaml"),
-        &[fixture_str("archimate-epr.yaml")],
-    )
-    .expect_err("FHIR-typed instances should be reported as undeclared");
+fn using_a_prefix_from_a_schema_this_model_never_named_is_reported() {
+    // Phase 5 changed what "forgot a schema" looks like: epr-fhir-exchange
+    // itself now names both archimate-epr and fhir-lite in its own
+    // `schemas:`, so there's no longer a way to *use* the "fhir" prefix
+    // without fhir-lite also being loaded and checked — supplying the
+    // prefix and supplying the schema are the same act now. The remaining
+    // failure mode is a model that names only archimate-epr and still
+    // writes a `fhir:`-qualified type: since "fhir" was never declared as
+    // a prefix here, it resolves to the ordinary unresolved-placeholder
+    // path (see model_compile.rs), reported downstream the same way any
+    // undeclared type is.
+    let temp_dir = std::env::temp_dir();
+    let path = temp_dir.join("gulliver_multi_schema_test_undeclared_prefix.yaml");
+    let yaml = format!(
+        "\
+id: undeclared-fhir-prefix
+namespace: \"https://example.org/undeclared-fhir-prefix#\"
+schemas: [{:?}]
+elements:
+  - id: patient-jones
+    type: fhir:Patient
+    properties:
+      name: [\"Jones\"]
+",
+        fixture_str("archimate-epr.schema.yaml")
+    );
+    std::fs::write(&path, yaml).unwrap();
+
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+        .expect_err("a type qualified under a prefix this model never declared should fail");
     assert!(
         diagnostics
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("fhir-lite#Patient"))
+            .any(|d| d.message.contains("undeclared type"))
     );
 }
 
@@ -107,38 +133,33 @@ fn endpoint_typed_under_the_wrong_schema_is_reported() {
     // it so — see `tests/profile_command.rs`.
     let temp_dir = std::env::temp_dir();
     let path = temp_dir.join("gulliver_multi_schema_test_cross_boundary.yaml");
-    let yaml = concat!(
-        "id: cross-boundary\n",
-        "namespace: \"https://example.org/cross-boundary#\"\n",
-        "prefixes:\n",
-        "  arch: \"https://gulliver.dev/schema/archimate-epr#\"\n",
-        "  fhir: \"https://gulliver.dev/schema/fhir-lite#\"\n",
-        "default: arch\n",
-        "elements:\n",
-        "  - id: epr-system\n",
-        "    type: ApplicationComponent\n",
-        "    properties:\n",
-        "      name: [\"EPR\"]\n",
-        "  - id: patient-jones\n",
-        "    type: fhir:Patient\n",
-        "    properties:\n",
-        "      name: [\"Jones\"]\n",
-        "relationships:\n",
-        "  - id: bad-subject\n",
-        "    type: fhir:subject\n",
-        "    source: epr-system\n",
-        "    target: patient-jones\n",
+    let yaml = format!(
+        "\
+id: cross-boundary
+namespace: \"https://example.org/cross-boundary#\"
+schemas: [{:?}, {:?}]
+elements:
+  - id: epr-system
+    type: ApplicationComponent
+    properties:
+      name: [\"EPR\"]
+  - id: patient-jones
+    type: fhir:Patient
+    properties:
+      name: [\"Jones\"]
+relationships:
+  - id: bad-subject
+    type: fhir:subject
+    source: epr-system
+    target: patient-jones
+",
+        fixture_str("archimate-epr.schema.yaml"),
+        fixture_str("fhir-lite.schema.yaml")
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(
-        &path,
-        &[
-            fixture_str("archimate-epr.yaml"),
-            fixture_str("fhir-lite.yaml"),
-        ],
-    )
-    .expect_err("a relationship endpoint typed under the wrong schema should fail");
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+        .expect_err("a relationship endpoint typed under the wrong schema should fail");
     assert!(
         diagnostics
             .diagnostics

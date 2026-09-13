@@ -55,7 +55,16 @@ fn is_valid_model_id(name: &str) -> bool {
 pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>> {
     let mut diagnostics = Vec::new();
 
-    if !source.prefixes.contains_key(source.default.as_str()) {
+    // A non-empty `default` that isn't in `prefixes` is a genuine
+    // authoring mistake — every bare reference in the file would be
+    // meaningless — so it's still a hard compile-time error. An *empty*
+    // `default` (and empty `prefixes`) means `schemas:` named nothing at
+    // all: not necessarily a mistake (a model can be empty and legitimately
+    // schema-less, e.g. one under construction), so it's not rejected here
+    // — any bare `type:` in that case just falls through to the ordinary
+    // unresolved-placeholder path in `resolved_reference`, exactly like an
+    // unrecognized prefix, deferred to `checks::check_model` downstream.
+    if !source.default.is_empty() && !source.prefixes.contains_key(source.default.as_str()) {
         diagnostics.push(Diagnostic::new(format!(
             "default prefix {:?} is not declared in `prefixes`",
             source.default
@@ -281,11 +290,19 @@ mod tests {
         ModelSource {
             id: "test-model".to_string(),
             namespace: "https://example.org/model#".to_string(),
+            // `model_compile::compile_to_turtle` reads `prefixes`/`default`
+            // directly and doesn't care how they were populated — real
+            // callers derive them from `schemas` (see `mod.rs`'s
+            // `derive_prefixes_from_schemas`), but these unit tests exercise
+            // the compiler in isolation, so they're set directly here and
+            // `schemas` itself is left empty.
+            schemas: vec![],
             prefixes: [("sch".to_string(), "https://example.org/schema#".to_string())]
                 .into_iter()
                 .collect(),
             default: "sch".to_string(),
             imports: vec![],
+            log: vec![],
             elements: vec![],
             relationships: vec![],
         }

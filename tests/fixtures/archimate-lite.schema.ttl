@@ -5,7 +5,7 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix gul: <https://gulliver.dev/ns#> .
 
-# Hand-authored Turtle equivalent of archimate-lite.yaml, per
+# Hand-authored Turtle equivalent of archimate-lite.schema.yaml, per
 # "RDF wrapping design.md" — proves the direct-Turtle ingestion path
 # accepts the same shapes the YAML compiler emits.
 

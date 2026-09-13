@@ -51,18 +51,29 @@ authoritative for intent; this file is authoritative for how we build.
   identifier-safety checks are the one exception — kept at compile time
   because RDF is a set and would silently destroy that information, not
   because they're "validation."
-- **Namespaces are explicit `prefixes`/`default`, resolved mechanically.**
-  Both `SchemaSource` and `ModelSource` declare `prefixes: {label: IRI}` +
-  `default: label` at the file root (a model additionally keeps a separate
-  `namespace:` for its own element/relationship identity — see
-  `model_source.rs`'s doc comment for why that's not folded in too). A bare
-  name resolves under `default`; `prefix:Name` resolves under that prefix
-  instead. Resolution is pure string concatenation, never a search — a
+- **Namespaces are authored minimally, resolved mechanically, never as a
+  free-form map on either side.** A schema declares exactly one namespace —
+  `namespace: <IRI>` + `prefix: <label>` (`SchemaSource`) — since it has no
+  instances of its own and so never needed more than one; an optional
+  `references: {label: IRI}` names any *other* schema's vocabulary it
+  quotes in a qualified `extends:`/`source:`/`target:`/`range:` (a profile,
+  mostly — see `docs/profiles.md`). A model declares no prefix map at all
+  any more: `schemas: [<path>, ...]` (`ModelSource`) names the schema
+  *files* it's based on, and `ArchitectureGraph::derive_prefixes_from_schemas`
+  reads each one's own `namespace`/`prefix` header to derive the model's
+  prefixes — the first schema listed becomes the model's implicit default.
+  A model additionally keeps a separate `namespace:` for its own
+  element/relationship identity (see `model_source.rs`'s doc comment for
+  why that's not folded into `schemas:` too). Whichever side, a bare name
+  resolves under the default; `prefix:Name` resolves under that prefix
+  instead; resolution is pure string concatenation, never a search — a
   model's `type:` references are no longer matched by name against loaded
-  `Schema`s at all, which is also why compiling a model needs no `--schema`.
-  This is also what lets `gulliver convert` emit clean, `@prefix`-qualified
-  Turtle using the author's own chosen labels, rather than full bracketed
-  IRIs everywhere.
+  `Schema`s at all, which is also why compiling a model needs no `--schema`
+  **flag** (it does read, never validate, whatever `schemas:` names — a
+  real, deliberate narrowing of what "no dependency on a schema" used to
+  mean, see `PHASE-5.md`). This is also what lets `gulliver convert` emit
+  clean, `@prefix`-qualified Turtle using the author's own chosen labels,
+  rather than full bracketed IRIs everywhere.
 - **Checks read a `GraphView`, never a named graph.** `checks::check_schema`
   /`check_model` take views — *sets* of the store's named graphs queried as
   one RDF graph — mirroring SHACL's own `validate(data, shapes)` contract.
@@ -72,16 +83,32 @@ authoritative for intent; this file is authoritative for how we build.
   assembles the views. This is what makes cross-schema references work at
   all — a shape in one schema resolving a class in another is just both
   graphs being in one view.
-- **`imports` is scope; `prefixes` is syntax.** A schema's `imports:` lists
-  other schema *ids* whose vocabulary its own declarations may reference
-  (transitively — the closure). `check_schema` therefore takes *two* views:
-  `own` (what it reports, whose shapes it runs) and `vocab` (own plus the
-  closure, what references resolve against). Without that split, importing
-  a schema would make its classes look like the importer's own. A model's
-  `imports:` is only a presence check that the named schemas were supplied.
-  Imports resolve by id against schemas loaded alongside — never fetched.
-  A schema that imports others purely to declare rules about their
-  vocabulary is a *profile*; see `docs/profiles.md`.
+- **`imports` is scope; `prefixes` is syntax — for schemas.** A schema's
+  `imports:` lists other schema *ids* whose vocabulary its own declarations
+  may reference (transitively — the closure). `check_schema` therefore
+  takes *two* views: `own` (what it reports, whose shapes it runs) and
+  `vocab` (own plus the closure, what references resolve against). Without
+  that split, importing a schema would make its classes look like the
+  importer's own. Imports resolve by id against schemas loaded alongside —
+  never fetched. A schema that imports others purely to declare rules about
+  their vocabulary is a *profile*; see `docs/profiles.md`.
+- **A model's `schemas:` names files, not ids — and supplies both its
+  prefix and its check target.** `schemas:` (which replaced a model's own
+  hand-authored `prefixes`/`default`) lists schema *files*, resolved
+  relative to the model's own directory: `ArchitectureGraph::
+  derive_prefixes_from_schemas` reads each one's header (`id`/`prefixes`/
+  `default`) to derive this model's prefixes, and those same files are
+  folded into the schema set `model check` validates against — so
+  `--schema` is no longer mandatory, only additive (or, with `--noimport`,
+  subtractive from a directory). This does **not** walk a named schema's
+  own `imports:` for you: a model must name every schema whose prefix it
+  actually writes a `type:` under, directly (see "yaml-model.md"'s "What
+  `schemas:` does, precisely"). `imports:` (Phase 5, `PHASE-5.md`) is a
+  separate field doing a separate job: it composes *data* from other
+  *models* — the named model's graph, and everything it transitively
+  imports, join the view being checked. Since a schema need and a model
+  need are now different fields entirely, an `imports:` id that doesn't
+  resolve is unambiguously a missing `--model`, never a maybe-schema.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -168,19 +195,20 @@ Command output is **YAML by default** (subject to flags).
 ## Target CLI shape
 
 ```
-gulliver schema check archimate.yaml
-gulliver schema check interface-profile.yaml --schema archimate.yaml --schema fhir.yaml
-gulliver schema convert archimate.yaml   # prints compiled Turtle, no ingestion/checks
-gulliver model check health-care.yaml --schema archimate.yaml --schema fhir.yaml
+gulliver schema check archimate.schema.yaml
+gulliver schema check interface-profile.schema.yaml --schema archimate.schema.yaml --schema fhir.schema.yaml
+gulliver schema convert archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
+gulliver model check health-care.yaml     # schemas named in health-care.yaml's own `schemas:`
+gulliver model check health-care.yaml --schema extra.yaml --model other-change-set.yaml
 gulliver model test test-fixture.yaml --model health-care.yaml
-gulliver model convert health-care.yaml  # same as schema convert — no --schema needed
+gulliver model convert health-care.yaml  # same idea as schema convert — no --schema flag needed
 gulliver doc [topic]
 ```
 
 Both `schema` and `model` are subcommand-nested ("noun verb", matching
 `model check`/`model test`'s existing convention) — `convert` is a sibling
 action alongside `check`/`test`, not a separate top-level command, even
-though `model convert` needs no `--schema` and `schema convert`/`check`
+though `model convert` needs no `--schema` flag and `schema convert`/`check`
 take the same single `path` argument: clap's per-subcommand argument sets
 aren't affected by nesting depth, so there was never a technical reason to
 keep it flat.
@@ -190,6 +218,14 @@ keep it flat.
 schemas (it does both the "import relation" load and the conformance check
 in one step, mirroring `gulliver schema check`'s load-and-check shape).
 `model test` (Roadmap item 9, fitness tests) is still a stub.
+
+**Since Phase 5:** `--schema` and `--model` are no longer mandatory on
+`model check` — a model names its own schema needs via `schemas:` (see
+`docs/yaml-model.md`), and both flags additionally accept a directory
+(non-recursive, `.yaml`/`.yml`/`.ttl`/`.turtle`), plus a `--noimport <id>`
+that excludes an id *only* if it came from expanding such a directory,
+never one named explicitly (including inside a model's own `schemas:`) —
+the escape hatch for overriding one file out of a directory with your own.
 
 ## Conventions
 

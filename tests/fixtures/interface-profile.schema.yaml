@@ -16,16 +16,20 @@
 #
 # `imports` is why this file can mention `arch:` and `fhir:` classes at
 # all: it puts those schemas' vocabulary in scope so the references
-# resolve. A `prefix` says how to *write* a name; an `import` says whose
-# vocabulary is in *scope*. Both are needed together.
+# resolve. `references` (below) says how to *write* those names; `imports`
+# says whose vocabulary is in *scope*. Both are needed together — and
+# `references`' two IRIs are hand-copied from archimate-epr.schema.yaml
+# and fhir-lite.schema.yaml's own `namespace:` today, a duplication that's
+# meant to go away once a schema's `imports:` can derive them automatically
+# (deferred — see PHASE-5.md).
 
 id: interface-profile
 version: "0.1"
-prefixes:
-  prof: "https://gulliver.dev/schema/interface-profile#"
+namespace: "https://gulliver.dev/schema/interface-profile#"
+prefix: prof
+references:
   arch: "https://gulliver.dev/schema/archimate-epr#"
   fhir: "https://gulliver.dev/schema/fhir-lite#"
-default: prof
 imports: [archimate-epr, fhir-lite]
 
 classes:

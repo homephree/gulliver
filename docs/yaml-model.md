@@ -3,46 +3,58 @@
 A Gulliver model instantiates the vocabulary declared by one or more schemas:
 elements of the schemas' classes, relationships of the schemas' relationship
 types, connecting elements declared in this same file. You author it in
-YAML, and `gulliver model check <model> --schema <schema>...` compiles it to
-RDF and checks it against those schemas' SHACL shapes.
+YAML, and `gulliver model check <model>` compiles it to RDF and checks it
+against the schemas the model itself names.
 
-Unlike a schema, **a model does not declare which schema it maps to inside
-the file** in the sense of naming a specific schema *file* — but it does
-declare, via `prefixes`, which *namespace(s)* its `type:` references belong
-to, independently of whatever you happen to pass on the command line:
+**A model names the schema files it's based on, directly, in `schemas:`.**
+This replaced an earlier design where a model instead wrote its own
+`prefixes`/`default` map by hand and relied on `--schema` to supply the
+actual schema files separately — that meant re-deriving, from memory, which
+schema files a model needed every time you ran a command. Now the model
+says so once, in the file:
+
+```yaml
+schemas: [archimate-epr.schema.yaml, fhir-lite.schema.yaml]
+```
 
 ```
-gulliver model check hospital-baseline.yaml --schema archimate-lite.yaml
+gulliver model check epr-fhir-exchange.yaml
 ```
 
-This is the roadmap's "import relation": at `model check` time, every
-model instance's type must be declared by *some* given `--schema`, checked
-against their combined vocabulary. But *compiling* the model YAML to RDF
-(turning `type: Capability` into an actual IRI) never looks at `--schema`
-at all — it's resolved entirely from this file's own `prefixes`, exactly
-like a schema resolves its own class names. Whether the resulting IRI
-happens to be something a given `--schema` actually declares is what
-`model check` (not compilation) determines. Repeat `--schema` to check
-against several schemas at once — `tests/fixtures/epr-fhir-exchange.yaml`
-is a worked example, an EPR's ArchiMate application layer alongside the
-FHIR clinical data behind it, checked with `--schema archimate-epr.yaml
---schema fhir-lite.yaml` together. Its own header comment notes the one
-thing that combination *doesn't* yet support — a relationship directly
-crossing between the two schemas' vocabularies — until schema composition
-(Roadmap item 5) lands.
+No `--schema` needed at all — `tests/fixtures/epr-fhir-exchange.yaml` is a
+worked example, an EPR's ArchiMate application layer alongside the FHIR
+clinical data behind it, checking cleanly with nothing but its own path on
+the command line. Its own header comment notes the one thing this
+combination doesn't support directly — a relationship crossing between the
+two schemas' vocabularies with neither schema importing the other — for
+which see [`profiles.md`](profiles.md): a third schema that imports both
+and declares the crossing relationship, rather than two schemas importing
+each other.
+
+`--schema` still exists, but its job changed: it's now **additive**, not
+mandatory — a way to supply a schema *besides* what a model names for
+itself (see "What `schemas:` does, precisely" below for exactly which
+schemas that needs to cover), or, together with `--noimport`, a way to
+override one schema a directory supplies with a file of your own. See
+`gulliver model check --help`.
+
+A *model* importing another model (Phase 5, [`PHASE-5.md`](../PHASE-5.md))
+is a different kind of composition: its elements and relationships join
+the importing model's own data before checking, which is what makes model
+arithmetic and change sets possible without a separate mechanism. That's
+`imports:`, below — a genuinely different field from `schemas:`, doing a
+genuinely different job.
 
 ## Top-level shape
 
 ```yaml
 id: <string>
 namespace: <IRI>
-prefixes:
-  <label>: <IRI>          # one or more named namespaces for type: references
-  ...
-default: <label>           # which one is implicit for a bare type: name
-imports: [<schema-id>]     # optional, defaults to []
+schemas: [<path>, ...]      # schema files this model is based on
+imports: [<model-id>, ...]  # optional, defaults to [] — other models to compose with
 elements: [...]        # optional, defaults to []
 relationships: [...]   # optional, defaults to []
+retract: [<id>, ...]   # optional, defaults to [] — Phase 5
 ```
 
 - **`id`** — this model's identifier, and (unlike a schema) all it needs:
@@ -51,30 +63,96 @@ relationships: [...]   # optional, defaults to []
   models you load side by side.
 - **`namespace`** — the base IRI every element and relationship *id* in this
   file is appended to when compiled to RDF. This is deliberately a
-  *separate* concept from `prefixes`/`default` below: `namespace` is this
-  model's own identity space (where the things it describes live), while
-  `prefixes` names vocabulary (what schema classes/relationship types those
-  things are instances of). Conflating them would make the common case more
-  verbose, not less — see "RDF wrapping design.md" for the reasoning.
-- **`prefixes`** / **`default`** — same mechanism as a schema's own
-  `prefixes`/`default` (see [`yaml-schema.md`](yaml-schema.md)), but scoped
-  to `type:` references here: a bare `Capability` resolves under
-  `prefixes[default]`; a qualified `fhir:Patient` resolves under
-  `prefixes[fhir]` instead — useful once a model needs to reference more
-  than one schema's vocabulary by type. `default` must name a key that's
-  actually declared in `prefixes`.
-- **`imports`** — schema `id`s this model declares it needs. Unlike a
-  schema's `imports` (which widens what that schema's shapes may
-  reference), a model's are a **presence check**: `model check` verifies
-  each declared id — and everything it transitively imports — was actually
-  supplied via `--schema`, so a forgotten one is a single clear diagnostic
-  instead of an avalanche of "undeclared type". The model is still checked
-  against every schema given.
+  *separate* concept from `schemas` below: `namespace` is this model's own
+  identity space (where the things it describes live), while `schemas`
+  names vocabulary (what classes/relationship types those things are
+  instances of). Conflating them would make the common case more verbose,
+  not less — see "RDF wrapping design.md" for the reasoning.
+- **`schemas`** — file paths naming the schemas this model is based on,
+  resolved relative to *this file's own directory* (so the list is
+  portable regardless of what directory you run `gulliver` from), in
+  order. Each schema contributes a prefix for `type:` references to use:
+  the schema's *own* `default` label (from its own `prefixes`/`default` —
+  see [`yaml-schema.md`](yaml-schema.md)), mapped to its own IRI — not a
+  name this model invents. The **first** schema listed becomes this
+  model's own implicit default (a bare `type: Patient` resolves under it);
+  every other one is reached by its own label (`type: fhir:Patient`).
 
-  A model importing a profile need only name the profile; the vocabularies
-  the profile imports come along transitively. It still needs `prefixes:`
-  entries for any of them it writes names from — scope and syntax are
-  separate. See [`profiles.md`](profiles.md).
+  Two schemas that happen to use the same label internally (two
+  independently-authored schemas both calling themselves `arch`, say)
+  can't both be named by one model — reported as a diagnostic rather than
+  one silently shadowing the other.
+
+  These are also exactly what `model check` validates the model against —
+  see "What `schemas:` does, precisely" below for the one thing it
+  *doesn't* automatically cover.
+
+- **`imports`** — other model ids this model composes *data* from (Phase
+  5): that model's elements and relationships — and everything it in turn
+  imports — join this model's own view before checking, the same union a
+  schema's own import closure performs, just applied to instances instead
+  of vocabulary. This is what makes a change set and a plain model the
+  same kind of file: a model importing another model with nothing else is
+  a change set with nothing added or retracted. Resolved against whatever
+  is supplied via `--model`; an id that doesn't resolve to a supplied model
+  is a clear diagnostic, not an avalanche of "undeclared type" — see
+  `gulliver model check --help`.
+
+  **A change set that references an imported model's elements must share
+  its `namespace`.** A relationship's `source`/`target` (and a `retract`
+  entry) is resolved by concatenating this file's own `namespace` with the
+  bare id written — never by searching what an imported model declared —
+  so `target: cap-integrated-record` only reaches the baseline's element of
+  that id if this file's `namespace` is the *same* IRI the baseline used,
+  not a new one of the change set's own. Composing data through `imports:`
+  and resolving a *reference* to that data are two separate mechanisms;
+  giving a change set a fresh `namespace` is right when it introduces new
+  elements with their own identity, wrong when it needs to point back at
+  ones the baseline already owns. See `tests/fixtures/hospital-baseline.yaml`
+  and `tests/fixtures/hospital-plus-telehealth.yaml` for a worked pair
+  sharing one namespace.
+
+- **`retract`** — optional, defaults to `[]`. A list of element or
+  relationship ids from this model's resolved import closure whose triples
+  should be excluded from the view before checking. Retracting an id
+  expands, at resolve time, to every triple currently asserted with that
+  subject across the imports it names — so `retract: [epic-epr]` removes
+  the whole element, but any relationship still pointing at it will now
+  have a dangling endpoint, reported the same way a mistyped `type:` is (see
+  "What gets checked, and when" below). List the relationship ids alongside
+  it to retract them too. There is deliberately no query-style retraction
+  (e.g. "retract everything of type X") — an id you write down is an id you
+  can read back later. See [`PHASE-5.md`](../PHASE-5.md) for why this needs
+  no new constraint kind: it's resolved before `check_model` ever runs.
+
+## What `schemas:` does, precisely
+
+Naming a schema in `schemas:` reads only its **header** — `id`,
+`prefixes`, `default` — to derive this model's own prefix for it, and
+separately ensures that schema is loaded and checked (its shapes are what
+`model check` validates this model against). It does **not** walk that
+schema's own `imports:` to discover further schemas for you — those are a
+*schema-level* concern, resolved by `load_schemas`'s own closure check,
+exactly as it always was.
+
+In practice this means: **name every schema whose prefix you actually
+write a `type:` under**, directly. A model that names only a profile
+(`schemas: [interface-profile.schema.yaml]`) and writes no bare/qualified
+reference into the base vocabularies it constrains can rely on the
+profile's *own* `imports:` to require those at the schema-checking level —
+but the moment the model itself writes `type: fhir:Bundle`, it must name
+`fhir-lite.schema.yaml` directly, because the "fhir" prefix has to come from
+*somewhere*, and only a schema named in *this* model's own `schemas:` is
+ever consulted for one. `tests/fixtures/hospital-epr.yaml` is a worked
+example naming all three of the schemas it actually writes types under
+(`archimate-epr.schema.yaml`, `fhir-lite.schema.yaml`, `interface-profile.schema.yaml`), even
+though the profile itself already imports two of them at the schema level.
+
+Only a YAML-authored schema has a header to read this way — a `schemas:`
+entry can't point at a `.ttl` file (see [`ttl-schema.md`](ttl-schema.md)
+for hand-authored Turtle schemas, which have no `prefixes`/`default`
+metadata in this sense at all). If you need to check a model against a
+Turtle schema, supply it the old way, via `--schema`.
 
 ## Elements
 
@@ -91,14 +169,15 @@ elements:
   `cap-integrated-record`) — only a leading `-` is rejected. It must be
   unique across every element *and* relationship id in the file; an element
   and a relationship can't share an id either.
-- **`type`** — a class name, bare (resolves under `prefixes[default]`) or
-  qualified (`otherprefix:Name`, resolves under `prefixes[otherprefix]`
-  instead). Resolution is purely mechanical against this file's own
-  `prefixes` — compiling never looks at what `--schema` was given, and
-  always succeeds (an unknown prefix falls back to a placeholder). Whether
-  the resulting class is actually declared by some given `--schema` is
-  `model check`'s question, not compilation's — see "What gets checked, and
-  when" below.
+- **`type`** — a class name, bare (resolves under the first-listed
+  `schemas:` entry's own default label) or qualified (`otherprefix:Name`,
+  resolves under whichever `schemas:` entry uses that label instead).
+  Resolution is purely mechanical against the prefixes derived from this
+  file's own `schemas:` — compiling never looks at `--schema`, and always
+  succeeds (an unresolved prefix falls back to a placeholder). Whether the
+  resulting class is actually declared by some given schema is `model
+  check`'s question, not compilation's — see "What gets checked, and when"
+  below.
 - **`properties`** — a map from property name to a list of string values.
   **Every property value is a list, even a single-valued property** —
   `name: ["Some value"]`, not `name: "Some value"`. This keeps the on-disk
@@ -140,17 +219,20 @@ relationships:
 
 **Compiling the YAML does the least work necessary to produce valid RDF,
 and nothing more — it is a translator, not a validator.** The only things
-it rejects are syntax-safety concerns, not business-logic ones: `default`
-must name a key declared in `prefixes` (a whole-file problem — every bare
-reference in the file would otherwise be meaningless), every identifier
-(element/relationship id, property name, and each half of a `type:`
-reference) must be validly formed — embeddable in an IRI without
-corrupting the output — and a duplicate element/relationship id is
-rejected (RDF is a set, so a second declaration with the same id wouldn't
-be *rejected* by RDF itself, it would silently *merge* into the first —
-the authoring mistake would vanish rather than being caught). All of these
-are about producing correct RDF at all, not about whether the model is
-right.
+it rejects are syntax-safety concerns, not business-logic ones: a non-empty
+default prefix (derived from `schemas:`) must actually be declared (a
+whole-file problem — every bare reference in the file would otherwise be
+meaningless), every identifier (element/relationship id, property name, and
+each half of a `type:` reference) must be validly formed — embeddable in an
+IRI without corrupting the output — and a duplicate element/relationship id
+is rejected (RDF is a set, so a second declaration with the same id
+wouldn't be *rejected* by RDF itself, it would silently *merge* into the
+first — the authoring mistake would vanish rather than being caught). All
+of these are about producing correct RDF at all, not about whether the
+model is right. A model with an empty `schemas:` list and no elements is
+allowed to compile trivially — there's nothing to resolve yet — but
+`model check` will still reject it for having nothing to check against
+(see "Seeing the result" below).
 
 Everything else — `type:` resolution, relationship endpoints, and the
 actual question of whether this model *conforms* to the given schemas — is
@@ -191,9 +273,7 @@ first one** — one run of `model check` reports everything wrong at once.
 ```yaml
 id: hospital-baseline
 namespace: "https://example.org/hospital#"
-prefixes:
-  arch: "https://gulliver.dev/schema/archimate-lite#"
-default: arch
+schemas: [archimate-lite.schema.yaml]
 
 elements:
   - id: cap-integrated-record
@@ -215,22 +295,25 @@ relationships:
 ```
 
 (This is `tests/fixtures/hospital-baseline.yaml`, checked against
-`tests/fixtures/archimate-lite.yaml` from `yaml-schema.md`'s worked example.)
+`tests/fixtures/archimate-lite.schema.yaml` from `yaml-schema.md`'s worked example
+— named directly in `schemas:` above, needing no `--schema` at all.)
 
 ## Seeing the result
 
 ```
-gulliver model check hospital-baseline.yaml --schema archimate-lite.yaml
+gulliver model check hospital-baseline.yaml
 ```
 
 prints a summary (model id, the schema ids it was checked against, element
 and relationship counts) on success, or the collected diagnostics (and a
-non-zero exit code) if the model doesn't conform. At least one `--schema` is
-required — checking against none is rejected outright, since there would be
-nothing to check conformance against.
+non-zero exit code) if the model doesn't conform. At least one schema is
+still required overall, from `schemas:`, `--schema`, or both together —
+checking against none is rejected outright, since there would be nothing
+to check conformance against.
 
-To see the actual compiled Turtle instead — e.g. to check how `type:`
-references resolved via `prefixes` — use `gulliver model convert
-hospital-baseline.yaml`. Unlike `model check`, `convert` needs no
-`--schema` at all: compiling a model never depends on one (see "What gets
-checked, and when" above).
+To see the actual compiled Turtle instead — e.g. to check how `schemas:`
+resolved into prefixes — use `gulliver model convert hospital-baseline.yaml`.
+Unlike `model check`, `convert` needs no `--schema` **flag**: it does still
+read (never compile or check) each schema `schemas:` names, since that's
+where its prefixes come from — see "What `schemas:` does, precisely" above.
+

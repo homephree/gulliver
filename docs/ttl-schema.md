@@ -29,7 +29,7 @@ one once it's in the store — both are checked the same way.
 
 Unlike a YAML file, a Turtle file carries no `id`/`version` fields of its
 own. When you load one, Gulliver takes the schema's `id` from the file's
-name (`archimate-lite.ttl` → id `archimate-lite`) and always sets `version`
+name (`archimate-lite.schema.ttl` → id `archimate-lite`) and always sets `version`
 to the empty string. If you need several versions of a hand-authored Turtle
 schema loaded side by side, name the files to keep them apart — there's no
 in-file convention for this yet.
@@ -161,9 +161,9 @@ file says, so keeping names well-formed and non-colliding is on you.
     sh:property [ sh:path gul:target ; sh:or ( [ sh:class :Capability ] [ sh:class :BusinessService ] ) ] .
 ```
 
-(This is `tests/fixtures/archimate-lite.ttl` — the direct hand-authored
-Turtle equivalent of `yaml-schema.md`'s worked example. Load either one and
-Gulliver reports the same element and relationship types.)
+(This is `tests/fixtures/archimate-lite.schema.ttl` — the direct
+hand-authored Turtle equivalent of `yaml-schema.md`'s worked example. Load
+either one and Gulliver reports the same element and relationship types.)
 
 ## Seeing the result
 

@@ -12,7 +12,7 @@ fn fixture(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn yaml_fixture_loads_and_validates_cleanly() {
-    let summary = gulliver::run_schema_command(&fixture("archimate-lite.yaml"), &[])
+    let summary = gulliver::run_schema_command(&fixture("archimate-lite.schema.yaml"), &[], &[])
         .expect("well-formed schema should load");
     assert_eq!(summary.id, "archimate-lite");
     assert_eq!(summary.element_types.len(), 4);
@@ -21,7 +21,7 @@ fn yaml_fixture_loads_and_validates_cleanly() {
 
 #[test]
 fn turtle_fixture_loads_and_validates_cleanly() {
-    let summary = gulliver::run_schema_command(&fixture("archimate-lite.ttl"), &[])
+    let summary = gulliver::run_schema_command(&fixture("archimate-lite.schema.ttl"), &[], &[])
         .expect("well-formed Turtle schema should load");
     assert_eq!(summary.element_types.len(), 4);
     assert_eq!(summary.relationship_types.len(), 2);
@@ -29,8 +29,10 @@ fn turtle_fixture_loads_and_validates_cleanly() {
 
 #[test]
 fn yaml_and_turtle_fixtures_agree_on_local_names() {
-    let yaml_summary = gulliver::run_schema_command(&fixture("archimate-lite.yaml"), &[]).unwrap();
-    let turtle_summary = gulliver::run_schema_command(&fixture("archimate-lite.ttl"), &[]).unwrap();
+    let yaml_summary =
+        gulliver::run_schema_command(&fixture("archimate-lite.schema.yaml"), &[], &[]).unwrap();
+    let turtle_summary =
+        gulliver::run_schema_command(&fixture("archimate-lite.schema.ttl"), &[], &[]).unwrap();
 
     let local_name = |iri: &str| iri.rsplit('#').next().unwrap().to_string();
     let mut yaml_elements: Vec<String> = yaml_summary
@@ -64,8 +66,9 @@ fn yaml_and_turtle_fixtures_agree_on_local_names() {
 
 #[test]
 fn broken_references_are_reported_as_diagnostics() {
-    let diagnostics = gulliver::run_schema_command(&fixture("broken-references.yaml"), &[])
-        .expect_err("schema with unresolved references should fail");
+    let diagnostics =
+        gulliver::run_schema_command(&fixture("broken-references.schema.yaml"), &[], &[])
+            .expect_err("schema with unresolved references should fail");
     assert_eq!(diagnostics.diagnostics.len(), 2);
     assert!(
         diagnostics
@@ -83,14 +86,14 @@ fn broken_references_are_reported_as_diagnostics() {
 
 #[test]
 fn missing_file_is_reported_as_a_diagnostic_not_a_panic() {
-    let diagnostics = gulliver::run_schema_command(&fixture("does-not-exist.yaml"), &[])
+    let diagnostics = gulliver::run_schema_command(&fixture("does-not-exist.yaml"), &[], &[])
         .expect_err("missing file should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);
 }
 
 #[test]
 fn unsupported_extension_is_reported_as_a_diagnostic() {
-    let diagnostics = gulliver::run_schema_command(&fixture("archimate-lite.yaml.bak"), &[])
+    let diagnostics = gulliver::run_schema_command(&fixture("archimate-lite.yaml.bak"), &[], &[])
         .expect_err("unsupported extension should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);
 }

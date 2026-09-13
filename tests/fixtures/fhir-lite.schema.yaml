@@ -1,8 +1,7 @@
 id: fhir-lite
 version: "0.1"
-prefixes:
-  fhir: "https://gulliver.dev/schema/fhir-lite#"
-default: fhir
+namespace: "https://gulliver.dev/schema/fhir-lite#"
+prefix: fhir
 
 classes:
   - name: Patient
@@ -29,7 +28,7 @@ classes:
   # The wire form of an exchanged FHIR document. An International Patient
   # Summary (IPS) is a Bundle of type `document` whose first entry is a
   # Composition — so a Bundle is what an interface actually carries, and
-  # what a protocol in `interface-profile.yaml` names as its payload.
+  # what a protocol in `interface-profile.schema.yaml` names as its payload.
   - name: Bundle
     properties:
       - name: type

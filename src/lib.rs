@@ -35,20 +35,29 @@ pub struct SchemaSummary {
 /// single `DiagnosticDocument` so the CLI has one thing to print.
 ///
 /// `import_paths` supplies any schemas this one declares in `imports:` (a
-/// profile importing ArchiMate and FHIR, say). They're loaded alongside so
+/// profile importing ArchiMate and FHIR, say) — each entry may be a single
+/// schema file or a directory of them (`.yaml`/`.yml`/`.ttl`/`.turtle`,
+/// non-recursive; see `model::expand_paths`). They're loaded alongside so
 /// the schema's references resolve, but only the schema at `path` is
 /// reported on. A schema with no imports needs none.
+///
+/// `noimport` names ids to drop from consideration *only if* they came
+/// from expanding a directory in `import_paths` — a file named directly
+/// (including `path` itself) is never affected. This is how one directory
+/// can supply most of what's needed while a single id is overridden by a
+/// file you pass explicitly instead: exclude the directory's copy of that
+/// id, and your explicit file is the only one left claiming it.
 pub fn run_schema_command(
     path: &Path,
     import_paths: &[String],
+    noimport: &[String],
 ) -> Result<SchemaSummary, DiagnosticDocument> {
     let graph = model::ArchitectureGraph::new_in_memory()?;
 
-    let mut paths: Vec<&Path> = vec![path];
-    let imports: Vec<&Path> = import_paths.iter().map(Path::new).collect();
-    paths.extend(&imports);
+    let mut paths = vec![model::explicit(path)];
+    paths.extend(model::expand_paths(import_paths));
 
-    let schemas = graph.load_schemas(&paths)?;
+    let schemas = graph.load_schemas(&paths, noimport)?;
     // `load_schemas` preserves input order, so the subject schema is first.
     let schema = schemas
         .into_iter()
@@ -70,36 +79,54 @@ pub fn run_schema_command(
 pub struct ModelCheckSummary {
     pub model_id: String,
     pub schema_ids: Vec<String>,
+    /// Provenance notes carried through from `model::Model::log` — empty
+    /// unless the model (or one it imports — Phase 5 composes those in
+    /// too) declared any. See `model_source::ModelSource::log`.
+    pub log: Vec<String>,
     pub element_count: usize,
     pub relationship_count: usize,
 }
 
-/// Loads every schema in `schema_paths` (the "import relation" — a model
-/// doesn't declare its schema in its own file, see "yaml-model.md"), then
-/// loads and checks the model at `model_path` against their combined
-/// vocabulary. `Err` covers every failure mode across both steps — a bad
-/// schema, a bad model file, or a model that fails to conform — as a single
-/// `DiagnosticDocument`.
+/// Loads and checks the model at `model_path` — composed with whatever
+/// other models `model_import_paths` supplies (Phase 5: any of them the
+/// subject model actually names in its own `imports:` join its data; the
+/// rest are simply available, same as an unused `--schema`) — against the
+/// schemas it needs. Those schemas come from two places, unioned: every
+/// schema any involved model names in its own `schemas:` (see
+/// "yaml-model.md"), and whatever `schema_paths` (`--schema`) additionally
+/// supplies — `--schema` is no longer mandatory, only additive (or, with
+/// `--noimport`, subtractive from a directory). `schema_paths` and
+/// `model_import_paths` each accept a directory in place of a single file
+/// (see `model::expand_paths`); `noimport` names ids to exclude, but only
+/// from whichever pool they'd otherwise arrive through a directory in —
+/// never from `model_path`, or from a schema a model names directly for
+/// itself (see `run_schema_command`'s doc comment for the underlying
+/// rationale). `Err` covers every failure mode across both steps — a bad
+/// schema, a bad model file, or a model that fails to conform — as a
+/// single `DiagnosticDocument`.
 pub fn run_model_check_command(
     model_path: &Path,
     schema_paths: &[String],
+    model_import_paths: &[String],
+    noimport: &[String],
 ) -> Result<ModelCheckSummary, DiagnosticDocument> {
-    if schema_paths.is_empty() {
-        return Err(DiagnosticDocument::from_iter([Diagnostic::new(
-            "model check requires at least one --schema",
-        )]));
-    }
-
     let graph = model::ArchitectureGraph::new_in_memory()?;
-    let paths: Vec<&Path> = schema_paths.iter().map(Path::new).collect();
-    let schemas = graph.load_schemas(&paths)?;
 
-    let schema_refs: Vec<&model::Schema> = schemas.iter().collect();
-    let model = graph.load_model(model_path, &schema_refs)?;
+    let mut model_paths = vec![model::explicit(model_path)];
+    model_paths.extend(model::expand_paths(model_import_paths));
+    let extra_schema_paths = model::expand_paths(schema_paths);
+
+    let (models, schemas) = graph.load_models(&model_paths, &extra_schema_paths, noimport)?;
+    // `load_models` preserves input order, so the subject model is first.
+    let model = models
+        .into_iter()
+        .next()
+        .expect("load_models returns one Model per input path");
 
     Ok(ModelCheckSummary {
         model_id: model.id,
         schema_ids: schemas.iter().map(|schema| schema.id.clone()).collect(),
+        log: model.log,
         element_count: model.element_count,
         relationship_count: model.relationship_count,
     })
@@ -113,21 +140,31 @@ pub fn run_model_check_command(
 /// validate.
 pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocument> {
     require_convertible_extension(path)?;
-    let source: model::schema_source::SchemaSource =
+    let mut source: model::schema_source::SchemaSource =
         loader::load_document(path).map_err(|e| single(e.to_string()))?;
+    source.derive_prefixes();
     model::turtle::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
 }
 
 /// The model-side equivalent of `run_convert_schema_command` — `gulliver
-/// convert model <path>`. Needs no `--schema` at all: since
-/// `model_compile::compile_to_turtle` resolves `type:` references purely
-/// against the model's own declared `prefixes` (see that module's doc
-/// comment), conversion has no dependency on any schema being loaded —
-/// only `model check` does.
+/// convert model <path>`. Needs no `--schema` **flag** at all: `type:`
+/// resolution still goes through the model's own `prefixes`/`default`
+/// exactly as `model_compile::compile_to_turtle` always has — the one
+/// change is where those two now come from. Since a model's `schemas:`
+/// replaced the old, directly-authored `prefixes:`/`default:` (see
+/// "yaml-model.md"), converting now does read each schema file `schemas:`
+/// names — just their header (`id`/`prefixes`/`default`), never compiling
+/// or checking them — so it's a narrower dependency than `model check`'s,
+/// not none at all.
 pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocument> {
     require_convertible_extension(path)?;
-    let source: model::model_source::ModelSource =
+    let mut source: model::model_source::ModelSource =
         loader::load_document(path).map_err(|e| single(e.to_string()))?;
+    let model_dir = path.parent().unwrap_or(Path::new(""));
+    let (prefixes, default, _schema_paths) =
+        model::derive_prefixes_from_schemas(model_dir, &source.schemas)?;
+    source.prefixes = prefixes;
+    source.default = default;
     model::model_compile::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
 }
 
@@ -205,7 +242,7 @@ mod tests {
     fn convert_schema_command_needs_no_ingestion_to_produce_turtle() {
         let path = write_temp(
             "gulliver_lib_test_convert_schema.yaml",
-            "id: t\nversion: \"0\"\nprefixes:\n  t: \"https://example.org/t#\"\ndefault: t\nclasses:\n  - name: Widget\n",
+            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
         );
         let turtle = run_convert_schema_command(&path).expect("should convert");
         assert!(turtle.contains("@prefix t: <https://example.org/t#> ."));
@@ -213,10 +250,18 @@ mod tests {
     }
 
     #[test]
-    fn convert_model_command_needs_no_schema_argument() {
+    fn convert_model_command_needs_no_schema_flag() {
+        // No --schema *flag* is needed — the model names its schema file
+        // directly via `schemas:`, and `run_convert_model_command` reads
+        // just that schema's header (id/namespace/prefix) to derive its own
+        // prefixes, the same as `ArchitectureGraph::ingest_model_yaml` does.
+        write_temp(
+            "gulliver_lib_test_convert_model_schema.yaml",
+            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
+        );
         let path = write_temp(
             "gulliver_lib_test_convert_model.yaml",
-            "id: m\nnamespace: \"https://example.org/m#\"\nprefixes:\n  t: \"https://example.org/t#\"\ndefault: t\nelements:\n  - id: w1\n    type: Widget\n",
+            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [gulliver_lib_test_convert_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
         );
         let turtle = run_convert_model_command(&path).expect("should convert");
         assert!(turtle.contains("@prefix : <https://example.org/m#> ."));

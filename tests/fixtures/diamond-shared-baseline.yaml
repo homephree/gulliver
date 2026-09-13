@@ -1,0 +1,13 @@
+# The bottom of a diamond import: reached transitively via both
+# diamond-branch-b.yaml and diamond-branch-c.yaml, which
+# diamond-top.yaml imports together. See
+# tests/model_composition_command.rs's diamond test — the point is that
+# this file's one element must be counted exactly once, not twice, no
+# matter how many paths through the import graph reach it.
+id: diamond-shared-baseline
+namespace: "https://example.org/diamond#"
+schemas: [archimate-lite.schema.yaml]
+
+elements:
+  - id: shared-widget
+    type: BusinessActor

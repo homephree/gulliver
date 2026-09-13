@@ -1,8 +1,7 @@
-id: archimate-lite
+id: archimate-epr
 version: "0.1"
-prefixes:
-  arch: "https://gulliver.dev/schema/archimate-lite#"
-default: arch
+namespace: "https://gulliver.dev/schema/archimate-epr#"
+prefix: arch
 
 classes:
   - name: Capability
@@ -12,7 +11,12 @@ classes:
   - name: BusinessService
 
   - name: ApplicationComponent
-    extends: Capability
+    properties:
+      - name: name
+        range: string
+        required: true
+
+  - name: ApplicationInterface
     properties:
       - name: name
         range: string
@@ -20,8 +24,12 @@ classes:
 
 relationships:
   - name: serving
-    source: [BusinessService]
+    source: [BusinessService, ApplicationInterface]
     target: [BusinessActor]
+
+  - name: assignment
+    source: [ApplicationComponent]
+    target: [ApplicationInterface]
 
   - name: realization
     source: [ApplicationComponent]

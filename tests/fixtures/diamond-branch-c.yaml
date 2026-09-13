@@ -1,0 +1,8 @@
+id: diamond-branch-c
+namespace: "https://example.org/diamond#"
+schemas: [archimate-lite.schema.yaml]
+imports: [diamond-shared-baseline]
+
+elements:
+  - id: c-widget
+    type: BusinessActor

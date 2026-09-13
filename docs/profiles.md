@@ -88,7 +88,7 @@ This is the distinction that matters most, and it's easy to get backwards:
   *this* protocol." Many implementation models reuse one profile, so a
   binding in the profile would be exactly backwards.
 
-`tests/fixtures/interface-profile.yaml` and
+`tests/fixtures/interface-profile.schema.yaml` and
 `tests/fixtures/hospital-epr.yaml` are a worked pair: the profile says a
 protocol may attach to an interface and carry an IPS Bundle; the EPR model
 says which interface, which protocol, which document.
@@ -108,18 +108,44 @@ said BusinessActor was wrong; the profile did.
 ## Layering
 
 ```
-archimate-epr.yaml     fhir-lite.yaml        base vocabularies, self-contained
-        \                   /
-         \                 /
-        interface-profile.yaml               imports both; declares rules only
-                  |
-          hospital-epr.yaml                  imports the profile; holds bindings
+archimate-epr.schema.yaml        fhir-lite.schema.yaml       base vocabularies, self-contained
+              \                        /
+               \                      /
+              interface-profile.schema.yaml       imports both; declares rules only
+                          |
+                  hospital-epr.yaml                names all three; holds bindings
 ```
 
-An implementation model imports only the profile — the base vocabularies
-arrive transitively, because the profile imports them. It still needs
-`prefixes:` entries for any vocabulary it *writes* names from (`fhir:Bundle`
-in an element's `type:`), because a prefix is syntax and an import is scope.
+`interface-profile.schema.yaml` imports both base vocabularies at the *schema*
+level (`imports: [archimate-epr, fhir-lite]`), the mechanism `yaml-schema.md`
+describes: without it, the profile couldn't reference `arch:
+ApplicationInterface` or `fhir:Bundle` at all.
+
+The implementation model's relationship to all this changed with Phase 5
+(`PHASE-5.md`): a model no longer writes its own `prefixes:` by hand and
+relies on `--schema` to separately supply the files — it names the schema
+files it's based on directly, in `schemas:`. Naming a schema there does two
+things at once: it derives this model's own prefix from that schema's
+header, *and* folds that schema into the set `model check` validates
+against — so `--schema` is no longer needed at all for
+`gulliver model check hospital-epr.yaml` to run.
+
+The one thing `schemas:` does **not** do is walk a named schema's own
+`imports:` for you. `hospital-epr.yaml` writes `arch:`, `fhir:`, and
+`prof:`-qualified types directly, so it names all three schemas in its own
+`schemas:` — even though `interface-profile.schema.yaml` already imports two of
+them at the schema level. A model that used *only* the profile's own
+stereotype (writing nothing bare or `fhir:`-qualified) could get away with
+naming just the profile; the base vocabularies would still be required —
+and still checked — by the profile's own schema-level closure, just not
+contributing any prefix the model itself needs.
+
+`imports:` (a genuinely different field) is unrelated to any of this: it's
+what composes *data* from another *model* (Phase 5's change-set
+composition), resolved against `--model`, not `--schema`. So
+`hospital-epr.yaml` could itself become an import target for a change set
+that adds or retracts some of its bindings — that's `imports:`'s job, and
+it hasn't changed.
 
 ## Modelling a payload
 

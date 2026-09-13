@@ -93,8 +93,8 @@ them from a YAML envelope that was never there.
 ```
 
 (The direct Turtle equivalent of `yaml-model.md`'s worked example — load
-either against `archimate-lite.yaml`/`.ttl` and Gulliver reports the same
-element and relationship counts.)
+either against `archimate-lite.schema.yaml`/`.schema.ttl` and Gulliver
+reports the same element and relationship counts.)
 
 ## Seeing the result
 
