@@ -92,23 +92,25 @@ authoritative for intent; this file is authoritative for how we build.
   importer's own. Imports resolve by id against schemas loaded alongside —
   never fetched. A schema that imports others purely to declare rules about
   their vocabulary is a *profile*; see `docs/profiles.md`.
-- **A model's `schemas:` names files, not ids — and supplies both its
-  prefix and its check target.** `schemas:` (which replaced a model's own
-  hand-authored `prefixes`/`default`) lists schema *files*, resolved
-  relative to the model's own directory: `ArchitectureGraph::
-  derive_prefixes_from_schemas` reads each one's header (`id`/`prefixes`/
-  `default`) to derive this model's prefixes, and those same files are
-  folded into the schema set `model check` validates against — so
-  `--schema` is no longer mandatory, only additive (or, with `--noimport`,
-  subtractive from a directory). This does **not** walk a named schema's
-  own `imports:` for you: a model must name every schema whose prefix it
-  actually writes a `type:` under, directly (see "yaml-model.md"'s "What
-  `schemas:` does, precisely"). `imports:` (Phase 5, `PHASE-5.md`) is a
-  separate field doing a separate job: it composes *data* from other
-  *models* — the named model's graph, and everything it transitively
-  imports, join the view being checked. Since a schema need and a model
-  need are now different fields entirely, an `imports:` id that doesn't
-  resolve is unambiguously a missing `--model`, never a maybe-schema.
+- **A model's `schemas:` and `imports:` both name files, not ids.**
+  `schemas:` (which replaced a model's own hand-authored `prefixes`/
+  `default`) lists schema *files*, resolved relative to the model's own
+  directory: `ArchitectureGraph::derive_prefixes_from_schemas` reads each
+  one's header (`id`/`namespace`/`prefix`) to derive this model's
+  prefixes, and those same files are folded into the schema set
+  `model check` validates against — so `--schema` is no longer mandatory,
+  only additive (or, with `--noimport`, subtractive from a directory).
+  This does **not** walk a named schema's own `imports:` for you: a model
+  must name every schema whose prefix it actually writes a `type:` under,
+  directly (see "yaml-model.md"'s "What `schemas:` does, precisely").
+  `imports:` (Phase 5, `PHASE-5.md`) is a separate field doing a separate
+  job — it composes *data* from other *models* — but resolves the same
+  way: file paths, not ids, discovered by `ArchitectureGraph::load_models`
+  breadth-first (a change set's own `imports:` gets ingested, and *its*
+  `imports:` in turn, and so on) so `--model` is additive here too, never
+  mandatory. A schema need and a model need are different fields entirely,
+  so an `imports:` entry naming a nonexistent file is an ordinary "failed
+  to read", not a "wasn't supplied" hedge.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -220,12 +222,14 @@ in one step, mirroring `gulliver schema check`'s load-and-check shape).
 `model test` (Roadmap item 9, fitness tests) is still a stub.
 
 **Since Phase 5:** `--schema` and `--model` are no longer mandatory on
-`model check` — a model names its own schema needs via `schemas:` (see
-`docs/yaml-model.md`), and both flags additionally accept a directory
-(non-recursive, `.yaml`/`.yml`/`.ttl`/`.turtle`), plus a `--noimport <id>`
-that excludes an id *only* if it came from expanding such a directory,
-never one named explicitly (including inside a model's own `schemas:`) —
-the escape hatch for overriding one file out of a directory with your own.
+`model check` — a model names its own schema needs via `schemas:`, and its
+own model-composition needs via `imports:` (see `docs/yaml-model.md`),
+both resolved and discovered automatically with no flag at all for the
+common case. Both flags additionally accept a directory (non-recursive,
+`.yaml`/`.yml`/`.ttl`/`.turtle`), plus a `--noimport <id>` that excludes an
+id *only* if it came from expanding such a directory, never one named
+explicitly (including inside a model's own `schemas:`/`imports:`) — the
+escape hatch for overriding one file out of a directory with your own.
 
 ## Conventions
 

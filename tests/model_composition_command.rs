@@ -1,11 +1,17 @@
-//! Integration tests for Phase 5's first piece: a model's `imports:`
-//! composing another *model's* data, not just checking a schema's
-//! presence. See `PHASE-5.md` and `docs/yaml-model.md`.
+//! Integration tests for Phase 5's model composition: a model's
+//! `imports:` names other model *files*, resolved relative to its own
+//! directory (the same convention as `schemas:`), composing their data
+//! into its own view — discovered and ingested automatically, with no
+//! `--model` flag needed for the common case. See `PHASE-5.md` and
+//! `docs/yaml-model.md`.
 //!
 //! `hospital-baseline.yaml` <- `hospital-plus-telehealth.yaml` <-
 //! `hospital-plus-telehealth-and-monitoring.yaml` is the fixture chain:
-//! each imports the one before it and adds one element realising something
-//! declared further back, proving composition is transitive.
+//! each imports the one before it (by path) and adds one element
+//! realising something declared further back, proving composition is
+//! transitive — and self-sufficient: `gulliver model check
+//! hospital-plus-telehealth-and-monitoring.yaml` alone resolves the whole
+//! chain.
 
 use std::path::{Path, PathBuf};
 
@@ -43,33 +49,63 @@ fn composing_a_change_set_with_its_baseline_checks_cleanly() {
 }
 
 #[test]
-fn change_set_without_its_baseline_supplied_is_reported() {
-    let diagnostics = gulliver::run_model_check_command(
-        &fixture("hospital-plus-telehealth.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
-        &[],
-        &[],
-    )
-    .expect_err("a change set whose imported model wasn't supplied should fail");
-    assert!(diagnostics.diagnostics.iter().any(|d| {
-        d.message.contains("hospital-baseline") && d.message.contains("was not supplied")
-    }));
+fn a_change_set_finds_its_baseline_with_no_model_flag_at_all() {
+    // hospital-plus-telehealth.yaml's own `imports: [hospital-baseline.yaml]`
+    // is a file path, resolved relative to its own directory — no --model
+    // needed at all now, mirroring how `schemas:` removed the need for
+    // --schema.
+    let summary =
+        gulliver::run_model_check_command(&fixture("hospital-plus-telehealth.yaml"), &[], &[], &[])
+            .expect("the baseline should be discovered via imports: alone");
+    assert_eq!(summary.element_count, 4);
+    assert_eq!(summary.relationship_count, 2);
 }
 
 #[test]
-fn transitive_model_import_chain_resolves() {
+fn a_broken_import_path_is_reported_as_a_read_failure() {
+    // Since imports: are file paths now, a nonexistent one fails the same
+    // way a nonexistent --schema/--model always has: a plain "failed to
+    // read", not a "was not supplied" hedge — there's no flag to suggest
+    // passing, the fix is fixing the path written in the file itself.
+    let path = std::env::temp_dir().join("gulliver_model_composition_test_broken_import.yaml");
+    std::fs::write(
+        &path,
+        format!(
+            "\
+id: broken-import
+namespace: \"https://example.org/broken-import#\"
+schemas: [{:?}]
+imports: [does-not-exist.yaml]
+",
+            fixture_str("archimate-lite.schema.yaml")
+        ),
+    )
+    .unwrap();
+
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+        .expect_err("an imports: entry naming a nonexistent file should fail");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("failed to read"))
+    );
+}
+
+#[test]
+fn transitive_model_import_chain_resolves_with_no_flags_at_all() {
     // hospital-plus-telehealth-and-monitoring imports only
-    // hospital-plus-telehealth, but its relationship targets
+    // hospital-plus-telehealth.yaml (a path), but its relationship targets
     // summary-service, which lives two import-hops back in
-    // hospital-baseline — both must be supplied for the closure to
-    // resolve, exactly as a schema's transitive imports must be.
+    // hospital-baseline.yaml — discovery walks the whole chain
+    // transitively (hospital-plus-telehealth.yaml's own
+    // `imports: [hospital-baseline.yaml]` gets resolved in turn), exactly
+    // as a schema's transitive imports would be, needing nothing on the
+    // command line beyond the one file being checked.
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-plus-telehealth-and-monitoring.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
-        &[
-            fixture_str("hospital-plus-telehealth.yaml"),
-            fixture_str("hospital-baseline.yaml"),
-        ],
+        &[],
+        &[],
         &[],
     )
     .expect("a transitive chain of model imports should resolve and check cleanly");
@@ -78,36 +114,19 @@ fn transitive_model_import_chain_resolves() {
 }
 
 #[test]
-fn missing_the_middle_of_a_transitive_import_chain_is_reported() {
-    // Supplying only the root's direct import's baseline (skipping the
-    // middle model) leaves hospital-plus-telehealth itself unresolved.
-    let diagnostics = gulliver::run_model_check_command(
-        &fixture("hospital-plus-telehealth-and-monitoring.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
-        &[fixture_str("hospital-baseline.yaml")],
-        &[],
-    )
-    .expect_err("a missing intermediate model import should be reported");
-    assert!(
-        diagnostics
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("hospital-plus-telehealth"))
-    );
-}
-
-#[test]
-fn model_order_on_the_command_line_does_not_matter() {
+fn an_extra_unreferenced_model_flag_does_not_change_the_result() {
+    // Passing --model entries that duplicate what imports: already finds
+    // (in either order) is harmless — discovery dedupes by path.
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-plus-telehealth-and-monitoring.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
+        &[],
         &[
             fixture_str("hospital-baseline.yaml"),
             fixture_str("hospital-plus-telehealth.yaml"),
         ],
         &[],
     )
-    .expect("model composition should not depend on --model order");
+    .expect("redundant --model entries should not change the result");
     assert_eq!(summary.element_count, 5);
     assert_eq!(summary.relationship_count, 3);
 }
@@ -115,43 +134,42 @@ fn model_order_on_the_command_line_does_not_matter() {
 #[test]
 fn mutually_importing_models_do_not_hang_and_still_check() {
     // Only schema *inheritance* must be acyclic (per CLAUDE.md); a mutual
-    // model import is a coherent thing to write, and the closure walk's
-    // seen-set must terminate rather than loop forever.
+    // model import is a coherent thing to write, and discovery's seen-set
+    // (keyed on canonical path) must terminate rather than loop forever.
+    // Both files live in the same directory, so each resolves the other's
+    // plain filename with no --model needed at all.
     let dir = std::env::temp_dir();
     let path_a = dir.join("gulliver_model_composition_test_mutual_a.yaml");
     let path_b = dir.join("gulliver_model_composition_test_mutual_b.yaml");
     std::fs::write(
         &path_a,
-        concat!(
-            "id: mutual-a\n",
-            "namespace: \"https://example.org/mutual-a#\"\n",
-            "prefixes:\n",
-            "  arch: \"https://gulliver.dev/schema/archimate-lite#\"\n",
-            "default: arch\n",
-            "imports: [mutual-b]\n",
+        format!(
+            "\
+id: mutual-a
+namespace: \"https://example.org/mutual-a#\"
+schemas: [{:?}]
+imports: [gulliver_model_composition_test_mutual_b.yaml]
+",
+            fixture_str("archimate-lite.schema.yaml")
         ),
     )
     .unwrap();
     std::fs::write(
         &path_b,
-        concat!(
-            "id: mutual-b\n",
-            "namespace: \"https://example.org/mutual-b#\"\n",
-            "prefixes:\n",
-            "  arch: \"https://gulliver.dev/schema/archimate-lite#\"\n",
-            "default: arch\n",
-            "imports: [mutual-a]\n",
+        format!(
+            "\
+id: mutual-b
+namespace: \"https://example.org/mutual-b#\"
+schemas: [{:?}]
+imports: [gulliver_model_composition_test_mutual_a.yaml]
+",
+            fixture_str("archimate-lite.schema.yaml")
         ),
     )
     .unwrap();
 
-    let summary = gulliver::run_model_check_command(
-        &path_a,
-        &[fixture_str("archimate-lite.schema.yaml")],
-        &[path_b.to_str().unwrap().to_string()],
-        &[],
-    )
-    .expect("a mutual model import should terminate and check cleanly (both are empty)");
+    let summary = gulliver::run_model_check_command(&path_a, &[], &[], &[])
+        .expect("a mutual model import should terminate and check cleanly (both are empty)");
     assert_eq!(summary.element_count, 0);
     assert_eq!(summary.relationship_count, 0);
 }
@@ -174,28 +192,21 @@ fn an_unreferenced_model_supplied_via_flag_is_simply_unused() {
 
 #[test]
 fn diamond_shaped_model_imports_do_not_double_count_the_shared_baseline() {
-    // diamond-top imports both diamond-branch-b and diamond-branch-c, which
-    // both import diamond-shared-baseline — the same shared baseline
-    // reached via two different paths through the import graph, which is
-    // exactly what happens whenever more than one change set builds on one
-    // stable, shared baseline (the central case this whole design exists
-    // for, not an edge case). Its one element must be counted once, not
-    // once per path that reaches it: `model_closure`'s seen-set keeps a
-    // model id out of the union's operand list the second time it's
-    // reached, and `checks::GraphView`'s own read helpers deduplicate
-    // quads across whatever graphs a view does end up unioning — either
-    // one alone would prevent double-counting here.
-    let summary = gulliver::run_model_check_command(
-        &fixture("diamond-top.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
-        &[
-            fixture_str("diamond-branch-b.yaml"),
-            fixture_str("diamond-branch-c.yaml"),
-            fixture_str("diamond-shared-baseline.yaml"),
-        ],
-        &[],
-    )
-    .expect("a diamond-shaped import graph should resolve and check cleanly");
+    // diamond-top.yaml imports both diamond-branch-b.yaml and
+    // diamond-branch-c.yaml (by path), which both import
+    // diamond-shared-baseline.yaml — the same shared baseline reached via
+    // two different paths through the import graph, which is exactly what
+    // happens whenever more than one change set builds on one stable,
+    // shared baseline (the central case this whole design exists for, not
+    // an edge case). Checked with no flags at all: discovery finds all
+    // four files transitively. Its one element must be counted once, not
+    // once per path that reaches it: discovery's seen-set (keyed on
+    // canonical path) keeps a model out of the union's operand list the
+    // second time it's reached, and `checks::GraphView`'s own read helpers
+    // deduplicate quads across whatever graphs a view does end up
+    // unioning — either one alone would prevent double-counting here.
+    let summary = gulliver::run_model_check_command(&fixture("diamond-top.yaml"), &[], &[], &[])
+        .expect("a diamond-shaped import graph should resolve and check cleanly");
     // top-widget + b-widget + c-widget + shared-widget — shared-widget
     // counted once despite being reached via both branches.
     assert_eq!(summary.element_count, 4);

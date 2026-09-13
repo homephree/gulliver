@@ -11,7 +11,7 @@
 id: hospital-plus-telehealth
 namespace: "https://example.org/hospital#"
 schemas: [archimate-lite.schema.yaml]
-imports: [hospital-baseline]
+imports: [hospital-baseline.yaml]
 log:
   - "imported hospital-baseline"
   - "added telehealth-portal, realising cap-integrated-record"

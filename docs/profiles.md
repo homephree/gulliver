@@ -142,10 +142,11 @@ contributing any prefix the model itself needs.
 
 `imports:` (a genuinely different field) is unrelated to any of this: it's
 what composes *data* from another *model* (Phase 5's change-set
-composition), resolved against `--model`, not `--schema`. So
-`hospital-epr.yaml` could itself become an import target for a change set
-that adds or retracts some of its bindings — that's `imports:`'s job, and
-it hasn't changed.
+composition) — a file path, resolved relative to the importing model's
+own directory, not a `--model`-supplied id. So `hospital-epr.yaml` could
+itself become an import target for a change set that adds or retracts
+some of its bindings, just by naming its path in `imports:` — that's
+`imports:`'s job, and only how it resolves has changed.
 
 ## Modelling a payload
 

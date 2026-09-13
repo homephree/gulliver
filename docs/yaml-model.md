@@ -43,7 +43,9 @@ is a different kind of composition: its elements and relationships join
 the importing model's own data before checking, which is what makes model
 arithmetic and change sets possible without a separate mechanism. That's
 `imports:`, below — a genuinely different field from `schemas:`, doing a
-genuinely different job.
+genuinely different job, but named the same way: file paths, resolved
+relative to this file's own directory, discovered and checked with no
+`--model` flag needed for the common case either.
 
 ## Top-level shape
 
@@ -51,7 +53,7 @@ genuinely different job.
 id: <string>
 namespace: <IRI>
 schemas: [<path>, ...]      # schema files this model is based on
-imports: [<model-id>, ...]  # optional, defaults to [] — other models to compose with
+imports: [<path>, ...]      # optional, defaults to [] — other model files to compose with
 elements: [...]        # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 retract: [<id>, ...]   # optional, defaults to [] — Phase 5
@@ -87,16 +89,27 @@ retract: [<id>, ...]   # optional, defaults to [] — Phase 5
   see "What `schemas:` does, precisely" below for the one thing it
   *doesn't* automatically cover.
 
-- **`imports`** — other model ids this model composes *data* from (Phase
-  5): that model's elements and relationships — and everything it in turn
+- **`imports`** — other model *files* this model composes data from (Phase
+  5), resolved relative to this file's own directory — the same
+  convention as `schemas` above, just naming models instead of schemas.
+  That model's elements and relationships — and everything it in turn
   imports — join this model's own view before checking, the same union a
   schema's own import closure performs, just applied to instances instead
   of vocabulary. This is what makes a change set and a plain model the
   same kind of file: a model importing another model with nothing else is
-  a change set with nothing added or retracted. Resolved against whatever
-  is supplied via `--model`; an id that doesn't resolve to a supplied model
-  is a clear diagnostic, not an avalanche of "undeclared type" — see
-  `gulliver model check --help`.
+  a change set with nothing added or retracted.
+
+  `model check` discovers and ingests every path named here automatically,
+  transitively (a change set on a change set on a baseline resolves from
+  one command, no flags at all) — no `--model` needed for the common case,
+  mirroring exactly how `schemas` removed the need for `--schema`.
+  `--model` still exists, purely additive: a way to make an extra model
+  available (for ad hoc composition at the command line) without editing
+  this file to reference it; an unreferenced one is simply unused, same as
+  an unreferenced `--schema`. An `imports:` entry naming a file that
+  doesn't exist is a plain "failed to read" diagnostic, not a "wasn't
+  supplied" hedge — there's no flag to pass instead, the fix is fixing the
+  path.
 
   **A change set that references an imported model's elements must share
   its `namespace`.** A relationship's `source`/`target` (and a `retract`

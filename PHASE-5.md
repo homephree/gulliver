@@ -36,7 +36,7 @@ loader actually union the graphs it named.
 id: epic-to-cerner
 namespace: "https://example.org/nhs#"
 schemas: [archimate-epr.schema.yaml]  # its own schema needs, named directly (later addition — see Status)
-imports: [nhs-region]          # composes data, not just presence
+imports: [nhs-region.yaml]      # composes data, not just presence — a path, later addition, see Status
 elements: [...]
 relationships: [...]
 retract: [epic-epr, epic-realises-cds, epic-realises-record, epic-hosts-ips]
@@ -206,6 +206,27 @@ has to name that schema too. `tests/fixtures/hospital-epr.yaml` is the
 worked example — see `docs/yaml-model.md`'s "What `schemas:` does,
 precisely".
 
+**Later still in the same phase: `imports:` (model-to-model composition)
+got the identical treatment.** It named other model *ids*, resolved
+against whatever `--model` supplied — the exact shape `schemas:` replaced
+on the schema-need side. It now names model *files*, resolved relative to
+the importing model's own directory, and `ArchitectureGraph::load_models`
+discovers the whole chain breadth-first: a change set's own `imports:`
+gets ingested, and *that* file's own `imports:` in turn, and so on, so
+`gulliver model check <path>` alone resolves a change set built on a
+change set built on a baseline, with no `--model` flag anywhere. Unlike
+the schema side, this needed no residual hand-typed escape hatch and no
+deferred sequencing problem: model ingestion was already effectively
+two-phase (ingest, then check), so folding "discover more work as you go"
+into that loop was a natural, unforced fit — `model_closure` (the
+data-view closure walk) now matches by canonical *path* instead of id,
+and its old "missing import" diagnostic is gone entirely: a broken
+`imports:` entry now just fails to read, the same way a broken `--model`
+path always has, since there's no longer a flag to suggest passing
+instead. `--model` remains, purely additive, for composing at the command
+line without editing a file — an unreferenced one stays simply unused,
+same as an unreferenced `--schema`.
+
 **A constraint the implementation surfaced, not one anticipated above:** a
 relationship's `source`/`target` (and, later, a `retract` entry) resolves
 by string-concatenating *this file's own* `namespace` with the bare id
@@ -241,7 +262,9 @@ it came to be, alongside `imports`/`retract` saying *what* it is.
   the same way `import_closure` walks a schema's — every id is expected to
   resolve to a supplied model now that `schemas:` (below) carries schema
   needs instead, so a leftover id is unambiguously a missing `--model`, not
-  a maybe-schema hedge.
+  a maybe-schema hedge. (Superseded again, later in this same phase: see
+  "Status" above — `imports:` resolves by *path* now, not id, so this
+  particular diagnostic no longer exists at all.)
 - **`schemas:`** (`src/model/model_source.rs`) replaced a model's own
   hand-authored `prefixes:`/`default:` entirely — **done**, later in this
   phase than originally planned. `ArchitectureGraph::

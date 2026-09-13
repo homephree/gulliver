@@ -54,17 +54,24 @@ pub struct ModelSource {
     pub prefixes: BTreeMap<String, String>,
     #[serde(skip)]
     pub default: String,
-    /// Other model ids this model composes *data* from (Phase 5): that
-    /// model's elements and relationships — and everything it in turn
-    /// imports — join this model's own view before checking. Resolved
-    /// against whatever was supplied via `--model` (see
-    /// `ArchitectureGraph::load_models`); a schema need is declared via
-    /// `schemas` above instead — the two lists are no longer the same
-    /// field, so an id here that doesn't resolve to a supplied model is
-    /// unambiguously "a model wasn't supplied", never "maybe a schema".
-    /// This is what makes a plain model and a change set the same kind of
-    /// file: a model whose only content is `imports: [baseline]` is a
-    /// change set with nothing added or retracted yet.
+    /// Other model *files* this model composes data from (Phase 5),
+    /// resolved relative to this file's own directory — the same
+    /// convention as `schemas` above, just naming models instead of
+    /// schemas: that model's elements and relationships, and everything it
+    /// in turn imports, join this model's own view before checking.
+    /// `ArchitectureGraph::load_models` discovers and ingests every path
+    /// named here automatically — no `--model` flag needed for the common
+    /// case, mirroring exactly how `schemas` removed the need for
+    /// `--schema`. `--model` still exists, purely additive: a way to make
+    /// an extra model available (for ad hoc composition at the command
+    /// line) without editing this file to reference it.
+    ///
+    /// A schema need is declared via `schemas` above instead — the two
+    /// lists are genuinely separate fields, resolved differently (schema
+    /// header vs. full model ingest). This is what makes a plain model and
+    /// a change set the same kind of file: a model whose only content is
+    /// `imports: [baseline.yaml]` is a change set with nothing added or
+    /// retracted yet.
     #[serde(default)]
     pub imports: Vec<String>,
     /// Free-text provenance notes — a record of the commands or reasoning

@@ -1,7 +1,7 @@
 id: diamond-branch-b
 namespace: "https://example.org/diamond#"
 schemas: [archimate-lite.schema.yaml]
-imports: [diamond-shared-baseline]
+imports: [diamond-shared-baseline.yaml]
 
 elements:
   - id: b-widget

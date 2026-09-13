@@ -9,7 +9,7 @@
 id: hospital-plus-telehealth-and-monitoring
 namespace: "https://example.org/hospital#"
 schemas: [archimate-lite.schema.yaml]
-imports: [hospital-plus-telehealth]
+imports: [hospital-plus-telehealth.yaml]
 log:
   - "imported hospital-plus-telehealth"
   - "added remote-monitoring, realising summary-service"
