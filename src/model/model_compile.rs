@@ -285,6 +285,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             default: "sch".to_string(),
+            imports: vec![],
             elements: vec![],
             relationships: vec![],
         }

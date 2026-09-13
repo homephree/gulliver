@@ -22,6 +22,7 @@ prefixes:
   <label>: <IRI>          # one or more named namespaces
   ...
 default: <label>           # which one is implicit for a bare name
+imports: [<schema-id>]     # optional, defaults to []
 classes: [...]         # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 enums: [...]            # optional, defaults to []
@@ -45,6 +46,32 @@ enums: [...]            # optional, defaults to []
 - **`default`** — which key in `prefixes` is implicit for a bare (unqualified)
   name anywhere in this file. Must name a key that's actually declared in
   `prefixes`, or the whole file is rejected.
+- **`imports`** — other schemas' `id`s whose vocabulary this schema's own
+  declarations may reference. A schema that imports `archimate-epr` may
+  give `arch:ApplicationInterface` as a relationship endpoint, or extend
+  one of its classes. Imports are **transitive**: importing a schema also
+  brings in whatever it imports.
+
+  `prefixes` and `imports` do different jobs and are usually both needed:
+  a prefix says how to *write* a name in this file, an import says whose
+  vocabulary is in *scope* when checking it. Declaring a prefix without
+  importing the schema leaves references to it unresolved; importing
+  without a prefix leaves you no way to write them.
+
+  Imports are resolved **by `id`, against the schemas loaded alongside this
+  one** — they are never fetched, over the network or otherwise, even
+  though a namespace IRI often looks like a URL. So supply them:
+
+  ```
+  gulliver schema check interface-profile.yaml \
+      --schema archimate-epr.yaml --schema fhir-lite.yaml
+  ```
+
+  A declared import that wasn't supplied is reported as such, rather than
+  showing up as a pile of "undeclared class" errors.
+
+  A schema that declares rules about *other* schemas' vocabularies is a
+  profile — see [`profiles.md`](profiles.md) (`gulliver doc profiles`).
 
 ## Qualified references
 
@@ -149,13 +176,13 @@ authoring mistake it is:
   resolves to something declared in this same file.
 
 A *qualified* reference (`other:Name`) is accepted without any existence
-check at compile time — there's nothing in this file that could confirm or
-deny it. It's still validated, just later and elsewhere: once the schema's
-triples are in the store, `checks::check_schema` looks for the referenced
-class the same way it checks anything else, and — for now, until schema
-composition (Roadmap item 5) exists — a qualified reference will correctly
-report as an undeclared class, since no second schema has been loaded to
-satisfy it yet.
+check at compile time — there's nothing in this file alone that could
+confirm or deny it. It's still validated, just later and elsewhere: once
+the triples are in the store, the reference is resolved against this
+schema's **import closure**. So `arch:ApplicationInterface` resolves when
+`archimate-epr` is imported and supplied, and is reported as an undeclared
+class when it isn't — which is the same diagnostic a typo'd local name
+gets, from the same check.
 
 Problems are **collected, not stopped at the first one** — a single run
 reports everything wrong with the file at once as one diagnostics document,

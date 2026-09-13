@@ -26,10 +26,36 @@ classes:
         range: string
         required: false
 
+  # The wire form of an exchanged FHIR document. An International Patient
+  # Summary (IPS) is a Bundle of type `document` whose first entry is a
+  # Composition — so a Bundle is what an interface actually carries, and
+  # what a protocol in `interface-profile.yaml` names as its payload.
+  - name: Bundle
+    properties:
+      - name: type
+        range: BundleType
+        required: true
+
+  - name: Composition
+    properties:
+      - name: title
+        range: string
+        required: true
+      - name: status
+        range: CompositionStatus
+        required: true
+
 relationships:
+  # Both Encounter and Observation carry a `subject` reference to the
+  # Patient they are about, as they do in FHIR proper.
   - name: subject
-    source: [Encounter, Observation]
+    source: [Encounter, Observation, Composition]
     target: [Patient]
+
+  # Bundle.entry — what a document Bundle contains.
+  - name: entry
+    source: [Bundle]
+    target: [Composition, Patient, Encounter, Observation]
 
 enums:
   - name: EncounterStatus
@@ -37,3 +63,9 @@ enums:
 
   - name: ObservationStatus
     values: [preliminary, final, cancelled]
+
+  - name: BundleType
+    values: [document, message, collection, searchset]
+
+  - name: CompositionStatus
+    values: [preliminary, final, amended]

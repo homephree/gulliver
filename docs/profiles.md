@@ -1,0 +1,145 @@
+# Profiles and stereotypes
+
+UML, SysML and ArchiMate all have a *profile* mechanism: a way to extend a
+metamodel without editing it — «stereotypes» that attach to existing
+metaclasses and carry extra tagged values. Gulliver has no separate profile
+feature, because in RDF a profile is just **a schema that imports other
+schemas and declares rules about their vocabulary**.
+
+This page is about that pattern. For the mechanics of `imports:` itself see
+[`yaml-schema.md`](yaml-schema.md).
+
+## Why there's no special mechanism
+
+UML needs profiles because a UML element has exactly one metaclass — you
+can't simply say a Component is also a Protocol. RDF has no such
+restriction, so most of the mechanism dissolves into things RDF already
+does:
+
+| UML profile concept | In Gulliver |
+|---|---|
+| «Stereotype» applied to an element | An extra `rdf:type` on the node, *or* a related element (see below) |
+| Stereotype extends a metaclass | `extends:` (`rdfs:subClassOf`), or a relationship type whose permitted source is that metaclass |
+| Tagged value | An ordinary property on the stereotype's class |
+| Profile application | `imports:` |
+
+A node may carry several types, and SHACL applies *all* their shapes to it —
+which is exactly stereotype semantics: the base metaclass's constraints plus
+the stereotype's own.
+
+## Two ways to apply a stereotype
+
+**As an extra type**, when the stereotype is a *kind of* the base thing and
+every stereotyped element is its own case:
+
+```yaml
+# in the profile
+classes:
+  - name: CriticalInterface
+    extends: arch:ApplicationInterface
+```
+
+```yaml
+# in an implementation model
+elements:
+  - id: payments-api
+    type: prof:CriticalInterface     # gets ApplicationInterface's shape too
+```
+
+**As a related element**, when the stereotype is a reusable definition many
+elements share — a protocol, a standard, a classification:
+
+```yaml
+# in the profile
+classes:
+  - name: Protocol
+    properties:
+      - name: technology
+        range: Technology
+relationships:
+  - name: usesProtocol
+    source: [arch:ApplicationInterface]   # the extension rule
+    target: [Protocol]
+```
+
+```yaml
+# in an implementation model
+relationships:
+  - id: ips-uses-protocol               # the binding
+    type: prof:usesProtocol
+    source: ips-interface
+    target: ips-protocol
+```
+
+The second is usually right for anything definition-like: one `Protocol`
+element can be referenced by many interfaces, and it has its own identity
+and its own tagged values. The first is right when the stereotype really is
+a subtype.
+
+## Where rules live, and where bindings live
+
+This is the distinction that matters most, and it's easy to get backwards:
+
+- **The profile declares rules.** "A Protocol may attach to an
+  ApplicationInterface." "A Protocol carries a FHIR Bundle." These say what
+  an implementation is *allowed* to assert. The profile names no particular
+  interface.
+- **The implementation model declares bindings.** "*This* interface uses
+  *this* protocol." Many implementation models reuse one profile, so a
+  binding in the profile would be exactly backwards.
+
+`tests/fixtures/interface-profile.yaml` and
+`tests/fixtures/hospital-epr.yaml` are a worked pair: the profile says a
+protocol may attach to an interface and carry an IPS Bundle; the EPR model
+says which interface, which protocol, which document.
+
+The payoff is that the rule is *enforced*. Attaching «Protocol» to a
+`BusinessActor` instead of an `ApplicationInterface` is reported:
+
+```
+wrong-attachment value for gul:source has type(s)
+["...archimate-epr#BusinessActor"], expected one of
+["...archimate-epr#ApplicationInterface"]
+```
+
+That's the profile's extension rule doing its job — nothing in the model
+said BusinessActor was wrong; the profile did.
+
+## Layering
+
+```
+archimate-epr.yaml     fhir-lite.yaml        base vocabularies, self-contained
+        \                   /
+         \                 /
+        interface-profile.yaml               imports both; declares rules only
+                  |
+          hospital-epr.yaml                  imports the profile; holds bindings
+```
+
+An implementation model imports only the profile — the base vocabularies
+arrive transitively, because the profile imports them. It still needs
+`prefixes:` entries for any vocabulary it *writes* names from (`fhir:Bundle`
+in an element's `type:`), because a prefix is syntax and an import is scope.
+
+## Modelling a payload
+
+A protocol that "points at a FHIR type" is tempting to model as a property
+whose value *is* a class (`payload: fhir:Bundle` as a type reference). That
+would be OWL punning — treating a class as an individual — and Gulliver
+doesn't support it.
+
+Model the payload as a first-class element instead:
+
+```yaml
+relationships:
+  - name: carriesPayload
+    source: [Protocol]
+    target: [fhir:Bundle]
+```
+
+The implementation model then has an actual `fhir:Bundle` element for the
+document exchanged, with its own properties (`type: [document]`, a profile
+URL, and so on) and its own `entry` relationships to what it contains. This
+is better architecture modelling anyway — the payload is a thing in the
+architecture, not a string naming a type — and it needs no machinery beyond
+what relationships already do.

@@ -1,0 +1,61 @@
+# A *profile*: a schema that declares no vocabulary of its own worth
+# modelling with, only rules about how two other vocabularies may be
+# connected. This is the RDF answer to UML's profile/stereotype mechanism —
+# see "profiles.md" (`gulliver doc profiles`).
+#
+# Note what lives here and what doesn't:
+#
+#   - Here (the profile): the *rule* — a Protocol may attach to an
+#     ApplicationInterface, and may carry a FHIR Bundle. That's UML's
+#     "stereotype «Protocol» extends metaclass Interface": it constrains
+#     what an implementation is allowed to say.
+#   - Not here (the implementation model, e.g. hospital-epr.yaml): the
+#     *binding* — that this particular interface uses that particular
+#     protocol. One profile is reused across many implementation models,
+#     so a binding in the profile would be exactly backwards.
+#
+# `imports` is why this file can mention `arch:` and `fhir:` classes at
+# all: it puts those schemas' vocabulary in scope so the references
+# resolve. A `prefix` says how to *write* a name; an `import` says whose
+# vocabulary is in *scope*. Both are needed together.
+
+id: interface-profile
+version: "0.1"
+prefixes:
+  prof: "https://gulliver.dev/schema/interface-profile#"
+  arch: "https://gulliver.dev/schema/archimate-epr#"
+  fhir: "https://gulliver.dev/schema/fhir-lite#"
+default: prof
+imports: [archimate-epr, fhir-lite]
+
+classes:
+  # The stereotype itself, as a first-class element rather than a second
+  # type on the interface — a protocol definition is reusable across many
+  # interfaces, so it deserves its own identity and its own tagged values.
+  - name: Protocol
+    properties:
+      - name: technology
+        range: Technology
+        required: true
+      - name: profileUrl
+        range: string
+        required: false
+
+relationships:
+  # The extension rule: which ArchiMate metaclass this stereotype may
+  # attach to. Permitted source is a class from an *imported* schema —
+  # the thing that only works because `imports` widens the vocabulary.
+  - name: usesProtocol
+    source: [arch:ApplicationInterface]
+    target: [Protocol]
+
+  # And what the protocol carries on the wire: a FHIR Bundle, from the
+  # other imported schema. One relationship type, endpoints in two
+  # different foreign vocabularies.
+  - name: carriesPayload
+    source: [Protocol]
+    target: [fhir:Bundle]
+
+enums:
+  - name: Technology
+    values: [JSON, XML, HL7v2]

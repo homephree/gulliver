@@ -34,6 +34,11 @@ pub const TOPICS: &[DocTopic] = &[
         title: "Writing a model in Turtle",
         body: include_str!("../docs/ttl-model.md"),
     },
+    DocTopic {
+        slug: "profiles",
+        title: "Profiles and stereotypes",
+        body: include_str!("../docs/profiles.md"),
+    },
 ];
 
 pub fn find_topic(slug: &str) -> Option<&'static DocTopic> {

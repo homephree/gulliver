@@ -38,6 +38,10 @@ enum SchemaAction {
     Check {
         /// Path to a schema file.
         path: String,
+        /// Schemas this one declares in `imports:` (repeatable). Loaded so
+        /// its references resolve; only the schema at `path` is reported on.
+        #[arg(long = "schema")]
+        imports: Vec<String>,
     },
     /// Compile a schema straight to Turtle text, without ingesting or
     /// validating it. Prints the Turtle itself, not a YAML summary — pipe
@@ -77,7 +81,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Schema { action } => match action {
-            SchemaAction::Check { path } => run_schema_check(&path),
+            SchemaAction::Check { path, imports } => run_schema_check(&path, &imports),
             SchemaAction::Convert { path } => {
                 run_convert(gulliver::run_convert_schema_command(Path::new(&path)))
             }
@@ -100,8 +104,8 @@ fn main() -> ExitCode {
 /// pipeline, then prints whichever of the two outcomes came back as YAML,
 /// mapping it to a process exit code. This is the only place a
 /// `Schema`/diagnostic pair gets rendered to text.
-fn run_schema_check(path: &str) -> ExitCode {
-    match gulliver::run_schema_command(Path::new(path)) {
+fn run_schema_check(path: &str, imports: &[String]) -> ExitCode {
+    match gulliver::run_schema_command(Path::new(path), imports) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
             ExitCode::SUCCESS

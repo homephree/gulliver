@@ -1,0 +1,124 @@
+# An implementation model: one hospital's EPR exposing an International
+# Patient Summary (IPS) API to ambulance clinicians.
+#
+# It imports only `interface-profile` — ArchiMate and FHIR arrive
+# transitively, because the profile imports them. That's the layering:
+# base vocabularies are self-contained, the profile imports them and
+# declares rules, and each implementation model imports the profile and
+# holds its own *bindings*. Many EPR/PAS/portal models can reuse this one
+# profile; none of them appear in it.
+#
+# The binding the profile makes possible is `ips-uses-protocol` below:
+# this specific interface uses this specific protocol. The profile only
+# said such an edge was permitted, and between which types.
+#
+# IPS is the real HL7 standard for unplanned cross-setting care: a Bundle
+# of type `document` whose first entry is a Composition summarising the
+# patient. That's what the interface carries, so that's what the protocol
+# names as its payload.
+
+id: hospital-epr
+namespace: "https://example.org/hospital-epr#"
+prefixes:
+  arch: "https://gulliver.dev/schema/archimate-epr#"
+  fhir: "https://gulliver.dev/schema/fhir-lite#"
+  prof: "https://gulliver.dev/schema/interface-profile#"
+default: arch
+imports: [interface-profile]
+
+elements:
+  # --- Application layer (ArchiMate) ---
+  - id: epr-system
+    type: ApplicationComponent
+    properties:
+      name: ["Trust Electronic Patient Record"]
+
+  - id: ips-interface
+    type: ApplicationInterface
+    properties:
+      name: ["Patient Summary API"]
+
+  - id: ambulance-clinician
+    type: BusinessActor
+
+  # --- The stereotype applied (profile) ---
+  - id: ips-protocol
+    type: prof:Protocol
+    properties:
+      technology: [JSON]
+      profileUrl: ["http://hl7.org/fhir/uv/ips/StructureDefinition/Bundle-uv-ips"]
+
+  # --- The payload actually exchanged (FHIR) ---
+  - id: ips-document
+    type: fhir:Bundle
+    properties:
+      type: [document]
+
+  - id: ips-composition
+    type: fhir:Composition
+    properties:
+      title: ["International Patient Summary"]
+      status: [final]
+
+  - id: patient-jones
+    type: fhir:Patient
+    properties:
+      name: ["Jones, Alice"]
+
+  - id: obs-bp
+    type: fhir:Observation
+    properties:
+      status: [final]
+      value: ["128/82 mmHg"]
+
+relationships:
+  # --- ArchiMate: the component exposes the interface, which serves the clinician
+  - id: epr-exposes-ips
+    type: assignment
+    source: epr-system
+    target: ips-interface
+
+  - id: ips-serves-clinician
+    type: serving
+    source: ips-interface
+    target: ambulance-clinician
+
+  # --- Profile: the binding, and what the protocol carries.
+  # Both edges cross a schema boundary — usesProtocol from an ArchiMate
+  # class to a profile class, carriesPayload from a profile class to a
+  # FHIR class — which is exactly what `imports` made checkable.
+  - id: ips-uses-protocol
+    type: prof:usesProtocol
+    source: ips-interface
+    target: ips-protocol
+
+  - id: protocol-carries-ips
+    type: prof:carriesPayload
+    source: ips-protocol
+    target: ips-document
+
+  # --- FHIR: the document's contents and what they're about
+  - id: entry-composition
+    type: fhir:entry
+    source: ips-document
+    target: ips-composition
+
+  - id: entry-patient
+    type: fhir:entry
+    source: ips-document
+    target: patient-jones
+
+  - id: entry-observation
+    type: fhir:entry
+    source: ips-document
+    target: obs-bp
+
+  - id: composition-subject
+    type: fhir:subject
+    source: ips-composition
+    target: patient-jones
+
+  - id: observation-subject
+    type: fhir:subject
+    source: obs-bp
+    target: patient-jones

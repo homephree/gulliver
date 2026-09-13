@@ -63,6 +63,25 @@ authoritative for intent; this file is authoritative for how we build.
   This is also what lets `gulliver convert` emit clean, `@prefix`-qualified
   Turtle using the author's own chosen labels, rather than full bracketed
   IRIs everywhere.
+- **Checks read a `GraphView`, never a named graph.** `checks::check_schema`
+  /`check_model` take views — *sets* of the store's named graphs queried as
+  one RDF graph — mirroring SHACL's own `validate(data, shapes)` contract.
+  Named graphs remain the *store's* organising structure (provenance; set
+  union/difference for model arithmetic), but the checker never learns how
+  many schemas contributed or which graph holds what: `ArchitectureGraph`
+  assembles the views. This is what makes cross-schema references work at
+  all — a shape in one schema resolving a class in another is just both
+  graphs being in one view.
+- **`imports` is scope; `prefixes` is syntax.** A schema's `imports:` lists
+  other schema *ids* whose vocabulary its own declarations may reference
+  (transitively — the closure). `check_schema` therefore takes *two* views:
+  `own` (what it reports, whose shapes it runs) and `vocab` (own plus the
+  closure, what references resolve against). Without that split, importing
+  a schema would make its classes look like the importer's own. A model's
+  `imports:` is only a presence check that the named schemas were supplied.
+  Imports resolve by id against schemas loaded alongside — never fetched.
+  A schema that imports others purely to declare rules about their
+  vocabulary is a *profile*; see `docs/profiles.md`.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -126,7 +145,7 @@ src/
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
     model_source.rs          # ModelSource: YAML-facing model shape
     model_compile.rs          # ModelSource -> Turtle; best-effort type resolution, never rejects
-    checks.rs                 # RDF-level checks: check_schema, check_model (hand-rolled SHACL)
+    checks.rs                 # GraphView + RDF-level checks: check_schema, check_model (hand-rolled SHACL)
 ```
 
 Keep `main.rs` thin so the library stays unit-testable. Prefer small modules
@@ -150,6 +169,7 @@ Command output is **YAML by default** (subject to flags).
 
 ```
 gulliver schema check archimate.yaml
+gulliver schema check interface-profile.yaml --schema archimate.yaml --schema fhir.yaml
 gulliver schema convert archimate.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver model check health-care.yaml --schema archimate.yaml --schema fhir.yaml
 gulliver model test test-fixture.yaml --model health-care.yaml

@@ -20,7 +20,7 @@ fn fixture_str(name: &str) -> String {
 
 #[test]
 fn archimate_epr_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("archimate-epr.yaml"))
+    let summary = gulliver::run_schema_command(&fixture("archimate-epr.yaml"), &[])
         .expect("archimate-epr.yaml should be a valid schema");
     assert_eq!(summary.element_types.len(), 5);
     assert_eq!(summary.relationship_types.len(), 3);
@@ -34,10 +34,12 @@ fn archimate_epr_schema_loads_cleanly_on_its_own() {
 
 #[test]
 fn fhir_lite_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("fhir-lite.yaml"))
+    let summary = gulliver::run_schema_command(&fixture("fhir-lite.yaml"), &[])
         .expect("fhir-lite.yaml should be a valid schema");
-    assert_eq!(summary.element_types.len(), 3);
-    assert_eq!(summary.relationship_types.len(), 1);
+    // Patient, Encounter, Observation, Bundle, Composition — the last two
+    // added for the IPS document structure the interface profile carries.
+    assert_eq!(summary.element_types.len(), 5);
+    assert_eq!(summary.relationship_types.len(), 2);
 }
 
 #[test]
@@ -94,13 +96,15 @@ fn missing_one_of_the_two_schemas_is_reported() {
 }
 
 #[test]
-fn a_relationship_cannot_cross_the_schema_boundary() {
-    // The one thing this fixture deliberately doesn't attempt: a
-    // relationship whose type is declared in one schema, but whose
-    // endpoint is typed under the *other* schema. check_model still
-    // catches this correctly (as an ordinary endpoint-type mismatch) even
-    // though no schema could declare it as *permitted* yet — see the
-    // fixture's header comment and CLAUDE.md's Roadmap item 5 note.
+fn endpoint_typed_under_the_wrong_schema_is_reported() {
+    // A relationship whose type is declared in one schema, given an
+    // endpoint typed under the *other* — `fhir:subject` pointing at an
+    // ArchiMate ApplicationComponent. Reported as an ordinary
+    // endpoint-type mismatch, no special cross-schema handling.
+    //
+    // Note this is a wrong *use*, not a missing capability: a relationship
+    // genuinely may cross schemas when a profile imports both and declares
+    // it so — see `tests/profile_command.rs`.
     let temp_dir = std::env::temp_dir();
     let path = temp_dir.join("gulliver_multi_schema_test_cross_boundary.yaml");
     let yaml = concat!(

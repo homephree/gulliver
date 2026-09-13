@@ -377,6 +377,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             default: "sch".to_string(),
+            imports: vec![],
             classes: vec![],
             relationships: vec![],
             enums: vec![],

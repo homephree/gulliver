@@ -1,7 +1,16 @@
-//! RDF-level semantic checks run after a schema (however it was authored —
-//! compiled from YAML or ingested directly as Turtle) has been loaded into
-//! its named graph. These are the checks that only the store can answer:
-//! shape/class references and inheritance cycles.
+//! RDF-level semantic checks run after a schema or model (however it was
+//! authored — compiled from YAML or ingested directly as Turtle) has been
+//! loaded into its named graph. These are the checks that only the store
+//! can answer: shape/class references and inheritance cycles.
+//!
+//! Every check reads a [`GraphView`] rather than a single named graph. A
+//! view is a *set* of the store's named graphs queried as one RDF graph —
+//! SHACL's notion of "a graph" as an argument, as distinct from oxigraph's
+//! storage-level named graphs, which stay the store's own organising
+//! structure (provenance, and set union/difference for model arithmetic).
+//! That distinction is what makes imports work: a schema's shapes are
+//! validated against the vocabulary of its whole import closure, so a
+//! profile can constrain a class another schema declares.
 
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Term};
@@ -32,41 +41,90 @@ const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
 const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
 
+/// A set of the store's named graphs, read as one RDF graph.
+///
+/// This is the checker's entire notion of "which triples am I looking at" —
+/// it never learns how many schemas contributed, or which graph holds what.
+/// `ArchitectureGraph` assembles the views; the checks just query them. A
+/// query across a multi-graph view unions the results and de-duplicates,
+/// because the union of RDF graphs is a *set* of triples: the same triple
+/// asserted in two graphs is one triple, which matters for cardinality
+/// counting.
+#[derive(Clone, Debug, Default)]
+pub struct GraphView {
+    graphs: Vec<NamedNode>,
+}
+
+impl GraphView {
+    /// The common case: a view over exactly one named graph.
+    pub fn single(graph: NamedNode) -> Self {
+        Self {
+            graphs: vec![graph],
+        }
+    }
+
+    /// A view over several named graphs at once — a schema's import
+    /// closure, or every schema a model is checked against.
+    pub fn union(graphs: impl IntoIterator<Item = NamedNode>) -> Self {
+        Self {
+            graphs: graphs.into_iter().collect(),
+        }
+    }
+
+    fn graphs(&self) -> &[NamedNode] {
+        &self.graphs
+    }
+}
+
 /// Internal result of `check_schema`: the element/relationship names found,
 /// paired with whatever diagnostics the checks raised. Not itself a command
-/// output type — `ArchitectureGraph::finish_load` (`mod.rs`) consumes it to
-/// build a `Schema` on success, or returns the diagnostics on failure. It
-/// never reaches a command's printed output directly.
+/// output type — `ArchitectureGraph::finish_load_schema` (`mod.rs`) consumes
+/// it to build a `Schema` on success, or returns the diagnostics on failure.
+/// It never reaches a command's printed output directly.
 pub struct SchemaCheck {
     pub element_types: Vec<String>,
     pub relationship_types: Vec<String>,
     pub diagnostics: DiagnosticDocument,
 }
 
-/// Entry point for the RDF-level checks: queries `graph` in `store` for its
-/// classes and relationship types, then validates SHACL shape/class
-/// references and `rdfs:subClassOf` inheritance for cycles. Runs after
-/// `ArchitectureGraph::ingest_turtle` has already put the triples in place.
-pub fn check_schema(store: &Store, graph: &NamedNode) -> SchemaCheck {
+/// Entry point for the RDF-level schema checks.
+///
+/// Takes *two* views, and the distinction is the whole point of imports:
+///
+/// - `own` — just this schema's own graph. Its declarations are what gets
+///   reported (`element_types`/`relationship_types`), and its shapes are
+///   the ones actually run. Without this split, importing a schema would
+///   make its classes show up as if this schema had declared them.
+/// - `vocab` — `own` plus the import closure. Every *reference* (an
+///   `rdfs:subClassOf` parent, a shape's `sh:targetClass`, an `sh:class`
+///   endpoint) resolves against this, so a profile may constrain a class
+///   that ArchiMate or FHIR declared.
+///
+/// With no imports the two views are identical and this behaves exactly as
+/// it did before imports existed.
+pub fn check_schema(store: &Store, own: &GraphView, vocab: &GraphView) -> SchemaCheck {
     let mut diagnostics = DiagnosticDocument::default();
 
-    let all_classes = subjects_of_type(store, graph, RDFS_CLASS);
-    let class_set: HashSet<&str> = all_classes.iter().map(String::as_str).collect();
+    // Reported types come from `own`; reference resolution uses `vocab`.
+    let own_classes = subjects_of_type(store, own, RDFS_CLASS);
+    let known_classes: HashSet<String> = subjects_of_type(store, vocab, RDFS_CLASS)
+        .into_iter()
+        .collect();
 
-    let relationship_types = subjects_of_type(store, graph, GUL_RELATIONSHIP_TYPE);
+    let relationship_types = subjects_of_type(store, own, GUL_RELATIONSHIP_TYPE);
     let relationship_set: HashSet<&str> = relationship_types.iter().map(String::as_str).collect();
 
-    let element_types: Vec<String> = all_classes
+    let element_types: Vec<String> = own_classes
         .iter()
         .filter(|c| !relationship_set.contains(c.as_str()))
         .cloned()
         .collect();
 
-    for class in &all_classes {
+    for class in &own_classes {
         let subject = NamedOrBlankNode::NamedNode(nn(class));
-        for parent in objects_for(store, graph, &subject, RDFS_SUBCLASS_OF) {
+        for parent in objects_for(store, vocab, &subject, RDFS_SUBCLASS_OF) {
             if let Term::NamedNode(parent) = &parent
-                && !class_set.contains(parent.as_str())
+                && !known_classes.contains(parent.as_str())
             {
                 diagnostics.push(Diagnostic::new(format!(
                     "{class} extends undeclared class {}",
@@ -76,20 +134,23 @@ pub fn check_schema(store: &Store, graph: &NamedNode) -> SchemaCheck {
         }
     }
 
-    if let Some(cycle) = find_subclass_cycle(store, graph, &all_classes) {
+    // Cycle detection starts from this schema's own classes but traverses
+    // the whole vocabulary — a cycle that closes through an imported class
+    // is still a cycle. A cycle wholly inside an import was already
+    // reported when that schema was checked, so it isn't re-reported here.
+    if let Some(cycle) = find_subclass_cycle(store, vocab, &own_classes) {
         diagnostics.push(Diagnostic::new(format!(
             "inheritance cycle detected: {}",
             cycle.join(" -> ")
         )));
     }
 
-    let shapes = subjects_of_type(store, graph, SH_NODE_SHAPE);
-    for shape in &shapes {
-        let shape_node = NamedOrBlankNode::NamedNode(nn(shape));
+    for shape in subjects_of_type(store, own, SH_NODE_SHAPE) {
+        let shape_node = NamedOrBlankNode::NamedNode(nn(&shape));
 
-        for target in objects_for(store, graph, &shape_node, SH_TARGET_CLASS) {
+        for target in objects_for(store, vocab, &shape_node, SH_TARGET_CLASS) {
             if let Term::NamedNode(target) = &target
-                && !class_set.contains(target.as_str())
+                && !known_classes.contains(target.as_str())
             {
                 diagnostics.push(Diagnostic::new(format!(
                     "shape {shape} targets undeclared class {}",
@@ -98,30 +159,30 @@ pub fn check_schema(store: &Store, graph: &NamedNode) -> SchemaCheck {
             }
         }
 
-        for property_shape in objects_for(store, graph, &shape_node, SH_PROPERTY) {
+        for property_shape in objects_for(store, vocab, &shape_node, SH_PROPERTY) {
             let Some(property_shape) = as_subject(&property_shape) else {
                 continue;
             };
             check_class_refs(
                 store,
-                graph,
+                vocab,
                 &property_shape,
-                shape,
-                &class_set,
+                &shape,
+                &known_classes,
                 &mut diagnostics,
             );
 
-            for or_head in objects_for(store, graph, &property_shape, SH_OR) {
-                for item in walk_rdf_list(store, graph, &or_head) {
+            for or_head in objects_for(store, vocab, &property_shape, SH_OR) {
+                for item in walk_rdf_list(store, vocab, &or_head) {
                     let Some(item_node) = as_subject(&item) else {
                         continue;
                     };
                     check_class_refs(
                         store,
-                        graph,
+                        vocab,
                         &item_node,
-                        shape,
-                        &class_set,
+                        &shape,
+                        &known_classes,
                         &mut diagnostics,
                     );
                 }
@@ -145,10 +206,17 @@ pub struct ModelCheck {
     pub diagnostics: DiagnosticDocument,
 }
 
-/// Validates a model graph against one or more schema graphs: every model
-/// instance's declared type must be a class or relationship type declared in
-/// one of the schemas, and every SHACL shape those schemas declare is
-/// evaluated against the model instances it targets.
+/// Validates a model against a shapes view: every model instance's declared
+/// type must be a class or relationship type the shapes view declares, and
+/// every SHACL shape in that view is evaluated against the instances it
+/// targets.
+///
+/// This mirrors SHACL's own `validate(dataGraph, shapesGraph)` contract —
+/// `model` is the data, `shapes` is the union of every schema being checked
+/// against. Because `shapes` is one view rather than a list of graphs
+/// walked in turn, a shape declared in one schema can legitimately
+/// reference a class declared in another: that's what makes a profile's
+/// `usesProtocol: ApplicationInterface -> Protocol` resolvable.
 ///
 /// This is "Option A" from the RDF-wrapping design's fork: rather than a
 /// general SHACL engine, `check_property_shape` below hand-evaluates exactly
@@ -158,21 +226,18 @@ pub struct ModelCheck {
 /// are ordinary property shapes in this representation (see
 /// "RDF wrapping design.md"), so this one evaluator checks both element
 /// properties and relationship endpoints — no special-casing needed.
-pub fn check_model(
-    store: &Store,
-    model_graph: &NamedNode,
-    schema_graphs: &[&NamedNode],
-) -> ModelCheck {
+pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> ModelCheck {
     let mut diagnostics = DiagnosticDocument::default();
 
-    let mut all_classes: HashSet<String> = HashSet::new();
-    let mut all_relationship_types: HashSet<String> = HashSet::new();
-    for schema_graph in schema_graphs.iter().copied() {
-        all_classes.extend(subjects_of_type(store, schema_graph, RDFS_CLASS));
-        all_relationship_types.extend(subjects_of_type(store, schema_graph, GUL_RELATIONSHIP_TYPE));
-    }
+    let all_classes: HashSet<String> = subjects_of_type(store, shapes, RDFS_CLASS)
+        .into_iter()
+        .collect();
+    let all_relationship_types: HashSet<String> =
+        subjects_of_type(store, shapes, GUL_RELATIONSHIP_TYPE)
+            .into_iter()
+            .collect();
 
-    let instances = subjects_with_predicate(store, model_graph, RDF_TYPE);
+    let instances = subjects_with_predicate(store, model, RDF_TYPE);
     for (subject, type_iri) in &instances {
         if !all_classes.contains(type_iri) {
             diagnostics.push(Diagnostic::new(format!(
@@ -180,51 +245,65 @@ pub fn check_model(
             )));
         }
     }
-    let element_count = instances
-        .iter()
-        .filter(|(_, type_iri)| !all_relationship_types.contains(type_iri))
-        .count();
-    let relationship_count = instances.len() - element_count;
 
-    for schema_graph in schema_graphs.iter().copied() {
-        for shape in subjects_of_type(store, schema_graph, SH_NODE_SHAPE) {
-            let shape_node = NamedOrBlankNode::NamedNode(nn(&shape));
-            let Some(target_class) = objects_for(store, schema_graph, &shape_node, SH_TARGET_CLASS)
-                .into_iter()
-                .next()
-                .and_then(|t| as_named_node_string(&t))
-            else {
-                continue;
-            };
+    // Counted over *distinct subjects*, not `(subject, type)` pairs: a node
+    // may legitimately carry more than one type (a stereotype is an extra
+    // `rdf:type`), and such a node is still one element.
+    let mut element_subjects: HashSet<&str> = HashSet::new();
+    let mut relationship_subjects: HashSet<&str> = HashSet::new();
+    for (subject, type_iri) in &instances {
+        if all_relationship_types.contains(type_iri) {
+            relationship_subjects.insert(subject.as_str());
+        } else {
+            element_subjects.insert(subject.as_str());
+        }
+    }
+    // A node typed as both would otherwise be counted twice; relationships win.
+    for subject in &relationship_subjects {
+        element_subjects.remove(subject);
+    }
+    let element_count = element_subjects.len();
+    let relationship_count = relationship_subjects.len();
 
-            // Per SHACL's sh:targetClass semantics, a shape targeting a
-            // class also targets instances of every class that (transitively)
-            // extends it — so a subclass's instances still see the parent
-            // shape's constraints, even ones the subclass doesn't repeat.
-            let mut target_elements: Vec<String> =
-                class_and_descendants(store, schema_graph, &target_class)
-                    .into_iter()
-                    .flat_map(|class| subjects_of_type(store, model_graph, &class))
-                    .collect();
-            target_elements.sort();
-            target_elements.dedup();
+    for shape in subjects_of_type(store, shapes, SH_NODE_SHAPE) {
+        let shape_node = NamedOrBlankNode::NamedNode(nn(&shape));
+        let Some(target_class) = objects_for(store, shapes, &shape_node, SH_TARGET_CLASS)
+            .into_iter()
+            .next()
+            .and_then(|t| as_named_node_string(&t))
+        else {
+            continue;
+        };
 
-            for element_iri in target_elements {
-                let focus = NamedOrBlankNode::NamedNode(nn(&element_iri));
-                for property_shape in objects_for(store, schema_graph, &shape_node, SH_PROPERTY) {
-                    let Some(property_shape_node) = as_subject(&property_shape) else {
-                        continue;
-                    };
-                    check_property_shape(
-                        store,
-                        schema_graph,
-                        model_graph,
-                        &property_shape_node,
-                        &focus,
-                        &element_iri,
-                        &mut diagnostics,
-                    );
-                }
+        // Per SHACL's sh:targetClass semantics, a shape targeting a class
+        // also targets instances of every class that (transitively) extends
+        // it — so a subclass's instances still see the parent shape's
+        // constraints, even ones the subclass doesn't repeat. With imports,
+        // that subclass chain may cross schemas, which is exactly how a
+        // stereotype declared as `rdfs:subClassOf` a base metaclass picks up
+        // the base metaclass's constraints.
+        let mut target_elements: Vec<String> = class_and_descendants(store, shapes, &target_class)
+            .into_iter()
+            .flat_map(|class| subjects_of_type(store, model, &class))
+            .collect();
+        target_elements.sort();
+        target_elements.dedup();
+
+        for element_iri in target_elements {
+            let focus = NamedOrBlankNode::NamedNode(nn(&element_iri));
+            for property_shape in objects_for(store, shapes, &shape_node, SH_PROPERTY) {
+                let Some(property_shape_node) = as_subject(&property_shape) else {
+                    continue;
+                };
+                check_property_shape(
+                    store,
+                    shapes,
+                    model,
+                    &property_shape_node,
+                    &focus,
+                    &element_iri,
+                    &mut diagnostics,
+                );
             }
         }
     }
@@ -237,22 +316,18 @@ pub fn check_model(
 }
 
 /// `target_class` plus every class that (transitively) extends it via
-/// `rdfs:subClassOf`, within `schema_graph`. The traversal is a plain
-/// worklist with a seen-set (`result.insert` returning `false` stops
-/// reprocessing) rather than the three-state DFS `find_subclass_cycle` uses
-/// — that one exists to *detect* cycles in a graph that might have them;
-/// this one only ever runs on a schema graph `check_schema` has already
-/// confirmed is acyclic, so a simple seen-set is sufficient and cannot loop.
-fn class_and_descendants(
-    store: &Store,
-    schema_graph: &NamedNode,
-    target_class: &str,
-) -> HashSet<String> {
+/// `rdfs:subClassOf`, within `vocab`. The traversal is a plain worklist with
+/// a seen-set (`result.insert` returning `false` stops reprocessing) rather
+/// than the three-state DFS `find_subclass_cycle` uses — that one exists to
+/// *detect* cycles in a graph that might have them; this one only ever runs
+/// on schema graphs `check_schema` has already confirmed are acyclic, so a
+/// simple seen-set is sufficient and cannot loop.
+fn class_and_descendants(store: &Store, vocab: &GraphView, target_class: &str) -> HashSet<String> {
     let mut result = HashSet::new();
     result.insert(target_class.to_string());
     let mut frontier = vec![target_class.to_string()];
     while let Some(class) = frontier.pop() {
-        for child in subjects_for_object(store, schema_graph, RDFS_SUBCLASS_OF, &class) {
+        for child in subjects_for_object(store, vocab, RDFS_SUBCLASS_OF, &class) {
             if result.insert(child.clone()) {
                 frontier.push(child);
             }
@@ -262,18 +337,18 @@ fn class_and_descendants(
 }
 
 /// Evaluates one SHACL property shape against `focus_node`'s actual values
-/// in `model_graph`. `focus_label` is just the focus node's IRI, threaded
+/// in the model view. `focus_label` is just the focus node's IRI, threaded
 /// through for readable diagnostics.
 fn check_property_shape(
     store: &Store,
-    schema_graph: &NamedNode,
-    model_graph: &NamedNode,
+    shapes: &GraphView,
+    model: &GraphView,
     property_shape: &NamedOrBlankNode,
     focus_node: &NamedOrBlankNode,
     focus_label: &str,
     diagnostics: &mut DiagnosticDocument,
 ) {
-    let Some(path_iri) = objects_for(store, schema_graph, property_shape, SH_PATH)
+    let Some(path_iri) = objects_for(store, shapes, property_shape, SH_PATH)
         .into_iter()
         .next()
         .and_then(|t| as_named_node_string(&t))
@@ -281,9 +356,9 @@ fn check_property_shape(
         return; // malformed shape — the owning schema was already checked by check_schema
     };
 
-    let values = objects_for(store, model_graph, focus_node, &path_iri);
+    let values = objects_for(store, model, focus_node, &path_iri);
 
-    if let Some(min) = count_constraint(store, schema_graph, property_shape, SH_MIN_COUNT)
+    if let Some(min) = count_constraint(store, shapes, property_shape, SH_MIN_COUNT)
         && values.len() < min
     {
         diagnostics.push(Diagnostic::new(format!(
@@ -291,7 +366,7 @@ fn check_property_shape(
             values.len()
         )));
     }
-    if let Some(max) = count_constraint(store, schema_graph, property_shape, SH_MAX_COUNT)
+    if let Some(max) = count_constraint(store, shapes, property_shape, SH_MAX_COUNT)
         && values.len() > max
     {
         diagnostics.push(Diagnostic::new(format!(
@@ -300,15 +375,15 @@ fn check_property_shape(
         )));
     }
 
-    let datatype = objects_for(store, schema_graph, property_shape, SH_DATATYPE)
+    let datatype = objects_for(store, shapes, property_shape, SH_DATATYPE)
         .into_iter()
         .next()
         .and_then(|t| as_named_node_string(&t));
-    let allowed_classes = allowed_classes_for(store, schema_graph, property_shape);
-    let permitted_values = objects_for(store, schema_graph, property_shape, SH_IN)
+    let allowed_classes = allowed_classes_for(store, shapes, property_shape);
+    let permitted_values = objects_for(store, shapes, property_shape, SH_IN)
         .into_iter()
         .next()
-        .map(|head| walk_rdf_list(store, schema_graph, &head));
+        .map(|head| walk_rdf_list(store, shapes, &head));
 
     for value in &values {
         if let Some(datatype_iri) = &datatype {
@@ -317,7 +392,7 @@ fn check_property_shape(
         if !allowed_classes.is_empty() {
             check_value_class(
                 store,
-                model_graph,
+                model,
                 value,
                 &allowed_classes,
                 &path_iri,
@@ -340,11 +415,11 @@ fn check_property_shape(
 /// a missing cardinality bound as unconstrained on that side, not zero.
 fn count_constraint(
     store: &Store,
-    graph: &NamedNode,
+    shapes: &GraphView,
     property_shape: &NamedOrBlankNode,
     predicate_iri: &str,
 ) -> Option<usize> {
-    objects_for(store, graph, property_shape, predicate_iri)
+    objects_for(store, shapes, property_shape, predicate_iri)
         .into_iter()
         .next()
         .and_then(|t| match t {
@@ -361,21 +436,21 @@ fn count_constraint(
 /// (schema-shape validation) does, but collecting rather than reporting.
 fn allowed_classes_for(
     store: &Store,
-    graph: &NamedNode,
+    shapes: &GraphView,
     property_shape: &NamedOrBlankNode,
 ) -> Vec<String> {
-    let mut classes: Vec<String> = objects_for(store, graph, property_shape, SH_CLASS)
+    let mut classes: Vec<String> = objects_for(store, shapes, property_shape, SH_CLASS)
         .into_iter()
         .filter_map(|t| as_named_node_string(&t))
         .collect();
 
-    for or_head in objects_for(store, graph, property_shape, SH_OR) {
-        for item in walk_rdf_list(store, graph, &or_head) {
+    for or_head in objects_for(store, shapes, property_shape, SH_OR) {
+        for item in walk_rdf_list(store, shapes, &or_head) {
             let Some(item_node) = as_subject(&item) else {
                 continue;
             };
             classes.extend(
-                objects_for(store, graph, &item_node, SH_CLASS)
+                objects_for(store, shapes, &item_node, SH_CLASS)
                     .into_iter()
                     .filter_map(|t| as_named_node_string(&t)),
             );
@@ -418,11 +493,11 @@ fn check_datatype(
 
 /// Checks one value against an `allowed` class list — a value that isn't a
 /// reference (e.g. a literal where a reference was expected) is reported
-/// directly; otherwise its `rdf:type` in `model_graph` must include at least
-/// one of `allowed`.
+/// directly; otherwise its `rdf:type` in the model view must include at
+/// least one of `allowed`.
 fn check_value_class(
     store: &Store,
-    model_graph: &NamedNode,
+    model: &GraphView,
     value: &Term,
     allowed: &[String],
     path: &str,
@@ -435,7 +510,7 @@ fn check_value_class(
         )));
         return;
     };
-    let actual_types: Vec<String> = objects_for(store, model_graph, &subject, RDF_TYPE)
+    let actual_types: Vec<String> = objects_for(store, model, &subject, RDF_TYPE)
         .into_iter()
         .filter_map(|t| as_named_node_string(&t))
         .collect();
@@ -446,55 +521,71 @@ fn check_value_class(
     }
 }
 
-/// All `(subject, object)` pairs for `?s <predicate_iri> ?o` in `graph`,
+/// All `(subject, object)` pairs for `?s <predicate_iri> ?o` in `view`,
 /// restricted to IRI-to-IRI triples — used to enumerate every model
 /// instance's declared type (`rdf:type`), regardless of what that type
 /// turns out to be (unlike `subjects_of_type`, which already knows the type
 /// it's looking for).
 fn subjects_with_predicate(
     store: &Store,
-    graph: &NamedNode,
+    view: &GraphView,
     predicate_iri: &str,
 ) -> Vec<(String, String)> {
     let predicate = nn(predicate_iri);
-    store
-        .quads_for_pattern(None, Some(predicate.as_ref()), None, Some(graph.into()))
-        .filter_map(Result::ok)
-        .filter_map(|q| match (q.subject, q.object) {
-            (NamedOrBlankNode::NamedNode(s), Term::NamedNode(o)) => {
-                Some((s.into_string(), o.into_string()))
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for graph in view.graphs() {
+        for quad in store
+            .quads_for_pattern(None, Some(predicate.as_ref()), None, Some(graph.into()))
+            .filter_map(Result::ok)
+        {
+            if let (NamedOrBlankNode::NamedNode(s), Term::NamedNode(o)) =
+                (quad.subject, quad.object)
+            {
+                let pair = (s.into_string(), o.into_string());
+                if seen.insert(pair.clone()) {
+                    out.push(pair);
+                }
             }
-            _ => None,
-        })
-        .collect()
+        }
+    }
+    out
 }
 
 /// All subjects `?s` such that `?s <predicate_iri> <object_iri>` holds in
-/// `graph` — the mirror of `objects_for` (which walks a subject's outgoing
+/// `view` — the mirror of `objects_for` (which walks a subject's outgoing
 /// edges): this walks a *known object's* incoming edges along one
 /// predicate. Used to find a class's direct subclasses
 /// (`?child rdfs:subClassOf <class>`).
 fn subjects_for_object(
     store: &Store,
-    graph: &NamedNode,
+    view: &GraphView,
     predicate_iri: &str,
     object_iri: &str,
 ) -> Vec<String> {
     let predicate = nn(predicate_iri);
     let object = nn(object_iri);
-    store
-        .quads_for_pattern(
-            None,
-            Some(predicate.as_ref()),
-            Some(object.as_ref().into()),
-            Some(graph.into()),
-        )
-        .filter_map(Result::ok)
-        .filter_map(|q| match q.subject {
-            NamedOrBlankNode::NamedNode(n) => Some(n.into_string()),
-            NamedOrBlankNode::BlankNode(_) => None,
-        })
-        .collect()
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for graph in view.graphs() {
+        for quad in store
+            .quads_for_pattern(
+                None,
+                Some(predicate.as_ref()),
+                Some(object.as_ref().into()),
+                Some(graph.into()),
+            )
+            .filter_map(Result::ok)
+        {
+            if let NamedOrBlankNode::NamedNode(n) = quad.subject {
+                let s = n.into_string();
+                if seen.insert(s.clone()) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn as_named_node_string(term: &Term) -> Option<String> {
@@ -504,23 +595,23 @@ fn as_named_node_string(term: &Term) -> Option<String> {
     }
 }
 
-/// Checks every `sh:class` object hanging off `subject` against `class_set`,
-/// reporting any that aren't a declared class. Shared by the two places a
-/// class reference can appear: directly on a property shape, and on each
-/// alternative inside that property shape's `sh:or` list (relationship
-/// endpoints are always written as `sh:or` even for a single permitted
-/// type — see "ttl-schema.md").
+/// Checks every `sh:class` object hanging off `subject` against
+/// `known_classes`, reporting any that aren't a declared class anywhere in
+/// the vocabulary. Shared by the two places a class reference can appear:
+/// directly on a property shape, and on each alternative inside that
+/// property shape's `sh:or` list (relationship endpoints are always written
+/// as `sh:or` even for a single permitted type — see "ttl-schema.md").
 fn check_class_refs(
     store: &Store,
-    graph: &NamedNode,
+    vocab: &GraphView,
     subject: &NamedOrBlankNode,
     owning_shape: &str,
-    class_set: &HashSet<&str>,
+    known_classes: &HashSet<String>,
     diagnostics: &mut DiagnosticDocument,
 ) {
-    for class_ref in objects_for(store, graph, subject, SH_CLASS) {
+    for class_ref in objects_for(store, vocab, subject, SH_CLASS) {
         if let Term::NamedNode(class_ref) = &class_ref
-            && !class_set.contains(class_ref.as_str())
+            && !known_classes.contains(class_ref.as_str())
         {
             diagnostics.push(Diagnostic::new(format!(
                 "shape {owning_shape} references undeclared class {}",
@@ -536,11 +627,11 @@ fn check_class_refs(
 /// `rdf:nil` — so reading one back out means walking that chain one link at
 /// a time rather than a single query. Used to reach the individual
 /// `[ sh:class :X ]` alternatives inside an `sh:or (...)`.
-fn walk_rdf_list(store: &Store, graph: &NamedNode, head: &Term) -> Vec<Term> {
+fn walk_rdf_list(store: &Store, view: &GraphView, head: &Term) -> Vec<Term> {
     let mut items = Vec::new();
     let mut current = head.clone();
     while let Some(current_subject) = as_subject(&current) {
-        let Some(first) = objects_for(store, graph, &current_subject, RDF_FIRST)
+        let Some(first) = objects_for(store, view, &current_subject, RDF_FIRST)
             .into_iter()
             .next()
         else {
@@ -548,7 +639,7 @@ fn walk_rdf_list(store: &Store, graph: &NamedNode, head: &Term) -> Vec<Term> {
         };
         items.push(first);
 
-        let Some(rest) = objects_for(store, graph, &current_subject, RDF_REST)
+        let Some(rest) = objects_for(store, view, &current_subject, RDF_REST)
             .into_iter()
             .next()
         else {
@@ -582,7 +673,7 @@ fn walk_rdf_list(store: &Store, graph: &NamedNode, head: &Term) -> Vec<Term> {
 /// recursive call would resume after a child call returns.
 fn find_subclass_cycle(
     store: &Store,
-    graph: &NamedNode,
+    vocab: &GraphView,
     classes: &[String],
 ) -> Option<Vec<String>> {
     #[derive(Clone, Copy, PartialEq)]
@@ -600,7 +691,7 @@ fn find_subclass_cycle(
         classes.iter().map(|c| (c.clone(), Color::White)).collect();
 
     for start in classes {
-        if color[start] != Color::White {
+        if color.get(start).copied() != Some(Color::White) {
             continue;
         }
         let mut path: Vec<String> = vec![start.clone()];
@@ -609,7 +700,7 @@ fn find_subclass_cycle(
 
         while let Some((node, next_idx)) = stack.pop() {
             let subject = NamedOrBlankNode::NamedNode(nn(&node));
-            let parents: Vec<String> = objects_for(store, graph, &subject, RDFS_SUBCLASS_OF)
+            let parents: Vec<String> = objects_for(store, vocab, &subject, RDFS_SUBCLASS_OF)
                 .into_iter()
                 .filter_map(|t| match t {
                     Term::NamedNode(n) => Some(n.into_string()),
@@ -625,12 +716,15 @@ fn find_subclass_cycle(
                             path.push(parent.clone());
                             return Some(path);
                         }
-                        Some(Color::White) => {
+                        Some(Color::Black) => {}
+                        // White, or a class reached through the vocabulary
+                        // that wasn't in the starting set (an imported
+                        // parent) — both are explored from here.
+                        _ => {
                             color.insert(parent.clone(), Color::Gray);
                             path.push(parent.clone());
                             stack.push((parent.clone(), 0));
                         }
-                        _ => {}
                     }
                 }
                 None => {
@@ -665,7 +759,7 @@ fn nn(iri: &str) -> NamedNode {
     NamedNode::new_unchecked(iri)
 }
 
-/// All subjects `?s` such that `?s rdf:type <type_iri>` holds in `graph` —
+/// All subjects `?s` such that `?s rdf:type <type_iri>` holds in `view` —
 /// e.g. every declared class, or every declared SHACL shape. `Store` keeps a
 /// hash-indexed list per term position (subject/predicate/object/graph), so
 /// this walks only the quads containing `type_iri`, not the whole store.
@@ -673,46 +767,66 @@ fn nn(iri: &str) -> NamedNode {
 /// don't spread into the rest of this file's checking logic, and the result
 /// ends up as plain `Vec<String>` either way (`SchemaCheck`'s
 /// `element_types`/`relationship_types`, ultimately serialized as YAML).
-fn subjects_of_type(store: &Store, graph: &NamedNode, type_iri: &str) -> Vec<String> {
+fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<String> {
     let rdf_type = nn(RDF_TYPE);
     let target_type = nn(type_iri);
-    store
-        .quads_for_pattern(
-            None,
-            Some(rdf_type.as_ref()),
-            Some(target_type.as_ref().into()),
-            Some(graph.into()),
-        )
-        .filter_map(Result::ok)
-        .filter_map(|q| match q.subject {
-            NamedOrBlankNode::NamedNode(n) => Some(n.into_string()),
-            NamedOrBlankNode::BlankNode(_) => None,
-        })
-        .collect()
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for graph in view.graphs() {
+        for quad in store
+            .quads_for_pattern(
+                None,
+                Some(rdf_type.as_ref()),
+                Some(target_type.as_ref().into()),
+                Some(graph.into()),
+            )
+            .filter_map(Result::ok)
+        {
+            if let NamedOrBlankNode::NamedNode(n) = quad.subject {
+                let s = n.into_string();
+                if seen.insert(s.clone()) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
 }
 
-/// All objects `?o` such that `subject <predicate_iri> ?o` holds in `graph`
+/// All objects `?o` such that `subject <predicate_iri> ?o` holds in `view`
 /// — i.e. `subject`'s outgoing edges along one predicate. The other half of
 /// the pair with `subjects_of_type`: that one finds nodes by type, this one
 /// walks edges from a node already in hand (a class's `rdfs:subClassOf`
 /// parents, a shape's `sh:targetClass`/`sh:property`, and so on).
+///
+/// De-duplicates across the view's graphs: the union of RDF graphs is a set,
+/// so the same triple in two graphs is one value — which matters here,
+/// because these results are counted for `sh:minCount`/`sh:maxCount`.
 fn objects_for(
     store: &Store,
-    graph: &NamedNode,
+    view: &GraphView,
     subject: &NamedOrBlankNode,
     predicate_iri: &str,
 ) -> Vec<Term> {
     let predicate = nn(predicate_iri);
-    store
-        .quads_for_pattern(
-            Some(subject.as_ref()),
-            Some(predicate.as_ref()),
-            None,
-            Some(graph.into()),
-        )
-        .filter_map(Result::ok)
-        .map(|q| q.object)
-        .collect()
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for graph in view.graphs() {
+        for quad in store
+            .quads_for_pattern(
+                Some(subject.as_ref()),
+                Some(predicate.as_ref()),
+                None,
+                Some(graph.into()),
+            )
+            .filter_map(Result::ok)
+        {
+            if seen.insert(quad.object.clone()) {
+                out.push(quad.object);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -721,16 +835,14 @@ mod tests {
     use oxigraph::io::{RdfFormat, RdfParser};
     use oxigraph::store::Store;
 
-    fn store_with_graph(turtle: &str) -> (Store, NamedNode) {
+    /// Loads `turtle` into one named graph and hands back a single-graph
+    /// view over it — the no-imports case, where a schema's `own` and
+    /// `vocab` views are the same thing.
+    fn store_with_graph(turtle: &str) -> (Store, GraphView) {
         let store = Store::new().unwrap();
         let graph = NamedNode::new_unchecked("gulliver:schema/test/0.1");
-        store
-            .load_from_reader(
-                RdfParser::from_format(RdfFormat::Turtle).with_default_graph(graph.clone()),
-                turtle.as_bytes(),
-            )
-            .unwrap();
-        (store, graph)
+        ingest(&store, &graph, turtle);
+        (store, GraphView::single(graph))
     }
 
     /// For `check_model` tests: one store holding a schema graph and a
@@ -738,23 +850,26 @@ mod tests {
     fn store_with_schema_and_model(
         schema_turtle: &str,
         model_turtle: &str,
-    ) -> (Store, NamedNode, NamedNode) {
+    ) -> (Store, GraphView, GraphView) {
         let store = Store::new().unwrap();
         let schema_graph = NamedNode::new_unchecked("gulliver:schema/test/0.1");
         let model_graph = NamedNode::new_unchecked("gulliver:model/test");
+        ingest(&store, &schema_graph, schema_turtle);
+        ingest(&store, &model_graph, model_turtle);
+        (
+            store,
+            GraphView::single(schema_graph),
+            GraphView::single(model_graph),
+        )
+    }
+
+    fn ingest(store: &Store, graph: &NamedNode, turtle: &str) {
         store
             .load_from_reader(
-                RdfParser::from_format(RdfFormat::Turtle).with_default_graph(schema_graph.clone()),
-                schema_turtle.as_bytes(),
+                RdfParser::from_format(RdfFormat::Turtle).with_default_graph(graph.clone()),
+                turtle.as_bytes(),
             )
             .unwrap();
-        store
-            .load_from_reader(
-                RdfParser::from_format(RdfFormat::Turtle).with_default_graph(model_graph.clone()),
-                model_turtle.as_bytes(),
-            )
-            .unwrap();
-        (store, schema_graph, model_graph)
     }
 
     const PREFIXES: &str = "\
@@ -774,7 +889,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert!(result.diagnostics.is_empty());
         assert_eq!(result.element_types.len(), 2);
         assert_eq!(result.relationship_types.len(), 1);
@@ -795,7 +910,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert!(
             result
                 .diagnostics
@@ -819,7 +934,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert_eq!(result.diagnostics.diagnostics.len(), 1);
         assert!(
             result.diagnostics.diagnostics[0]
@@ -836,7 +951,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert_eq!(result.diagnostics.diagnostics.len(), 1);
         assert!(result.diagnostics.diagnostics[0].message.contains("cycle"));
     }
@@ -850,7 +965,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert_eq!(result.diagnostics.diagnostics.len(), 1);
         let message = &result.diagnostics.diagnostics[0].message;
         assert!(message.contains("cycle"));
@@ -869,7 +984,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert!(result.diagnostics.is_empty());
         assert_eq!(result.element_types.len(), 4);
     }
@@ -882,7 +997,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert!(
             result
                 .diagnostics
@@ -901,7 +1016,7 @@ mod tests {
 "
         );
         let (store, graph) = store_with_graph(&turtle);
-        let result = check_schema(&store, &graph);
+        let result = check_schema(&store, &graph, &graph);
         assert_eq!(result.diagnostics.diagnostics.len(), 2);
     }
 
@@ -947,7 +1062,7 @@ mod tests {
 ";
         let (store, schema_graph, model_graph) =
             store_with_schema_and_model(MODEL_TEST_SCHEMA, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(result.diagnostics.is_empty());
         assert_eq!(result.element_count, 2);
         assert_eq!(result.relationship_count, 1);
@@ -963,7 +1078,7 @@ mod tests {
 ";
         let (store, schema_graph, model_graph) =
             store_with_schema_and_model(MODEL_TEST_SCHEMA, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(
             result
                 .diagnostics
@@ -983,7 +1098,7 @@ mod tests {
 ";
         let (store, schema_graph, model_graph) =
             store_with_schema_and_model(MODEL_TEST_SCHEMA, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(
             result
                 .diagnostics
@@ -1003,7 +1118,7 @@ mod tests {
 ";
         let (store, schema_graph, model_graph) =
             store_with_schema_and_model(MODEL_TEST_SCHEMA, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(
             result
                 .diagnostics
@@ -1026,7 +1141,7 @@ mod tests {
 ";
         let (store, schema_graph, model_graph) =
             store_with_schema_and_model(MODEL_TEST_SCHEMA, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(
             result
                 .diagnostics
@@ -1046,7 +1161,7 @@ mod tests {
 ";
         let (store, schema_graph, model_graph) =
             store_with_schema_and_model(MODEL_TEST_SCHEMA, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(
             result
                 .diagnostics
@@ -1076,7 +1191,7 @@ mod tests {
 :w1 a schema:Widget ; schema:count \"not-a-number\" .
 ";
         let (store, schema_graph, model_graph) = store_with_schema_and_model(schema, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(
             result
                 .diagnostics
@@ -1096,7 +1211,7 @@ mod tests {
 ";
         let (store, schema_graph, model_graph) =
             store_with_schema_and_model(MODEL_TEST_SCHEMA, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         // Missing required `name` *and* `status` outside its enum.
         assert_eq!(result.diagnostics.diagnostics.len(), 2);
     }
@@ -1128,7 +1243,7 @@ mod tests {
 :widget1 a schema:ApplicationComponent .
 ";
         let (store, schema_graph, model_graph) = store_with_schema_and_model(schema, model);
-        let result = check_model(&store, &model_graph, &[&schema_graph]);
+        let result = check_model(&store, &model_graph, &schema_graph);
         assert!(
             result
                 .diagnostics

@@ -27,6 +27,18 @@ pub struct SchemaSource {
     /// Which key in `prefixes` is implicit for any name written without a
     /// `prefix:` qualifier. Must be a key that actually exists in `prefixes`.
     pub default: String,
+    /// Schema `id`s this schema's own declarations may reference — a
+    /// profile importing `archimate-epr` may constrain `arch:`-qualified
+    /// classes, for example. Imports are transitive (the closure), resolved
+    /// by `id` against whatever schemas are loaded alongside this one; they
+    /// are never fetched, over the network or otherwise (see the
+    /// dereferencing note in "yaml-schema.md").
+    ///
+    /// Distinct from `prefixes`: a prefix says how to *write* a name in
+    /// this file, an import says whose vocabulary is *in scope* when
+    /// checking it. Both are usually needed together.
+    #[serde(default)]
+    pub imports: Vec<String>,
     #[serde(default)]
     pub classes: Vec<ClassSource>,
     #[serde(default)]

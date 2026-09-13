@@ -40,6 +40,7 @@ prefixes:
   <label>: <IRI>          # one or more named namespaces for type: references
   ...
 default: <label>           # which one is implicit for a bare type: name
+imports: [<schema-id>]     # optional, defaults to []
 elements: [...]        # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 ```
@@ -62,6 +63,18 @@ relationships: [...]   # optional, defaults to []
   `prefixes[fhir]` instead — useful once a model needs to reference more
   than one schema's vocabulary by type. `default` must name a key that's
   actually declared in `prefixes`.
+- **`imports`** — schema `id`s this model declares it needs. Unlike a
+  schema's `imports` (which widens what that schema's shapes may
+  reference), a model's are a **presence check**: `model check` verifies
+  each declared id — and everything it transitively imports — was actually
+  supplied via `--schema`, so a forgotten one is a single clear diagnostic
+  instead of an avalanche of "undeclared type". The model is still checked
+  against every schema given.
+
+  A model importing a profile need only name the profile; the vocabularies
+  the profile imports come along transitively. It still needs `prefixes:`
+  entries for any of them it writes names from — scope and syntax are
+  separate. See [`profiles.md`](profiles.md).
 
 ## Elements
 

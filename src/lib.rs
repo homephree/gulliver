@@ -33,9 +33,27 @@ pub struct SchemaSummary {
 /// Loads and validates a schema file. `Err` covers every failure mode —
 /// I/O, parsing, cross-reference and SHACL-shape problems alike — as a
 /// single `DiagnosticDocument` so the CLI has one thing to print.
-pub fn run_schema_command(path: &Path) -> Result<SchemaSummary, DiagnosticDocument> {
+///
+/// `import_paths` supplies any schemas this one declares in `imports:` (a
+/// profile importing ArchiMate and FHIR, say). They're loaded alongside so
+/// the schema's references resolve, but only the schema at `path` is
+/// reported on. A schema with no imports needs none.
+pub fn run_schema_command(
+    path: &Path,
+    import_paths: &[String],
+) -> Result<SchemaSummary, DiagnosticDocument> {
     let graph = model::ArchitectureGraph::new_in_memory()?;
-    let schema = graph.load_schema(path)?;
+
+    let mut paths: Vec<&Path> = vec![path];
+    let imports: Vec<&Path> = import_paths.iter().map(Path::new).collect();
+    paths.extend(&imports);
+
+    let schemas = graph.load_schemas(&paths)?;
+    // `load_schemas` preserves input order, so the subject schema is first.
+    let schema = schemas
+        .into_iter()
+        .next()
+        .expect("load_schemas returns one Schema per input path");
     Ok(SchemaSummary {
         id: schema.id,
         version: schema.version,
@@ -73,10 +91,8 @@ pub fn run_model_check_command(
     }
 
     let graph = model::ArchitectureGraph::new_in_memory()?;
-    let mut schemas = Vec::with_capacity(schema_paths.len());
-    for schema_path in schema_paths {
-        schemas.push(graph.load_schema(Path::new(schema_path))?);
-    }
+    let paths: Vec<&Path> = schema_paths.iter().map(Path::new).collect();
+    let schemas = graph.load_schemas(&paths)?;
 
     let schema_refs: Vec<&model::Schema> = schemas.iter().collect();
     let model = graph.load_model(model_path, &schema_refs)?;

@@ -32,6 +32,15 @@ pub struct ModelSource {
     pub prefixes: BTreeMap<String, String>,
     /// Which key in `prefixes` is implicit for an unqualified `type:` name.
     pub default: String,
+    /// Schema `id`s this model declares it needs. Unlike a schema's
+    /// `imports` (which widens what that schema's own shapes may
+    /// reference), a model's imports are a *presence check*: `model check`
+    /// verifies each named schema — and everything it transitively imports
+    /// — was actually supplied via `--schema`, so forgetting one is a clear
+    /// diagnostic rather than a pile of "undeclared type" errors. The model
+    /// is still checked against every schema given.
+    #[serde(default)]
+    pub imports: Vec<String>,
     #[serde(default)]
     pub elements: Vec<ElementSource>,
     #[serde(default)]
