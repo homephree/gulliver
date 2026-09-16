@@ -1,0 +1,23 @@
+# A change set on `hospital-baseline.yaml` (Phase 5/6): retracts
+# `ambulance-clinician` and the `serving-1` relationship that pointed at
+# it, replacing both with a new BusinessActor and a fresh relationship —
+# demonstrating "a model is a change set with nothing retracted" now with
+# something actually retracted. See `PHASE-5.md`'s retraction design.
+id: hospital-minus-clinician
+namespace: "https://example.org/hospital#"
+schemas: [archimate-lite.schema.yaml]
+imports: [hospital-baseline.yaml]
+log:
+  - "retracted ambulance-clinician and its serving relationship"
+  - "added paramedic-clinician as its replacement"
+retract: [ambulance-clinician, serving-1]
+
+elements:
+  - id: paramedic-clinician
+    type: BusinessActor
+
+relationships:
+  - id: serving-2
+    type: serving
+    source: summary-service
+    target: paramedic-clinician

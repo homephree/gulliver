@@ -44,13 +44,6 @@ enum SchemaAction {
         /// `path` is reported on.
         #[arg(long = "schema")]
         imports: Vec<String>,
-        /// Ids to exclude — but only from a directory named via `--schema`,
-        /// never from `path` or a file named directly (repeatable). Use it
-        /// to override one schema out of a directory with a file of your
-        /// own: exclude the directory's copy, then pass yours as another
-        /// `--schema`.
-        #[arg(long = "noimport")]
-        noimport: Vec<String>,
     },
     /// Compile a schema straight to Turtle text, without ingesting or
     /// validating it. Prints the Turtle itself, not a YAML summary — pipe
@@ -71,9 +64,8 @@ enum ModelAction {
         /// directory of `.yaml`/`.yml`/`.ttl`/`.turtle` files (not
         /// recursive). No longer mandatory: a model names its own schema
         /// needs via `schemas:` in its own file (see `gulliver doc
-        /// yaml-model`); this flag adds more, or (with `--noimport`)
-        /// excludes ones a directory would otherwise supply. At least one
-        /// schema is still required overall, from either source.
+        /// yaml-model`); this flag is purely additive. At least one schema
+        /// is still required overall, from either source.
         #[arg(long = "schema")]
         schemas: Vec<String>,
         /// Other model files this one may declare in `imports:` (repeatable,
@@ -84,13 +76,6 @@ enum ModelAction {
         /// `--schema`.
         #[arg(long = "model")]
         models: Vec<String>,
-        /// Ids to exclude — but only from a directory named via `--schema`
-        /// or `--model`, never from `path` or a file named directly
-        /// (repeatable). Use it to override one schema or model out of a
-        /// directory with a file of your own: exclude the directory's
-        /// copy, then pass yours as another `--schema`/`--model`.
-        #[arg(long = "noimport")]
-        noimport: Vec<String>,
     },
     /// Run test fixtures against a model (stub).
     Test {
@@ -111,11 +96,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Schema { action } => match action {
-            SchemaAction::Check {
-                path,
-                imports,
-                noimport,
-            } => run_schema_check(&path, &imports, &noimport),
+            SchemaAction::Check { path, imports } => run_schema_check(&path, &imports),
             SchemaAction::Convert { path } => {
                 run_convert(gulliver::run_convert_schema_command(Path::new(&path)))
             }
@@ -125,8 +106,7 @@ fn main() -> ExitCode {
                 path,
                 schemas,
                 models,
-                noimport,
-            } => run_model_check(&path, &schemas, &models, &noimport),
+            } => run_model_check(&path, &schemas, &models),
             ModelAction::Test { path, model } => {
                 println!("(stub) would run tests {path} against model: {model:?}");
                 ExitCode::SUCCESS
@@ -143,8 +123,8 @@ fn main() -> ExitCode {
 /// pipeline, then prints whichever of the two outcomes came back as YAML,
 /// mapping it to a process exit code. This is the only place a
 /// `Schema`/diagnostic pair gets rendered to text.
-fn run_schema_check(path: &str, imports: &[String], noimport: &[String]) -> ExitCode {
-    match gulliver::run_schema_command(Path::new(path), imports, noimport) {
+fn run_schema_check(path: &str, imports: &[String]) -> ExitCode {
+    match gulliver::run_schema_command(Path::new(path), imports) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
             ExitCode::SUCCESS
@@ -160,13 +140,8 @@ fn run_schema_check(path: &str, imports: &[String], noimport: &[String]) -> Exit
 /// --model <path>...`: same pattern as `run_schema_check` — run the library
 /// pipeline, print whichever outcome came back as YAML, map it to an exit
 /// code.
-fn run_model_check(
-    path: &str,
-    schemas: &[String],
-    models: &[String],
-    noimport: &[String],
-) -> ExitCode {
-    match gulliver::run_model_check_command(Path::new(path), schemas, models, noimport) {
+fn run_model_check(path: &str, schemas: &[String], models: &[String]) -> ExitCode {
+    match gulliver::run_model_check_command(Path::new(path), schemas, models) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
             ExitCode::SUCCESS

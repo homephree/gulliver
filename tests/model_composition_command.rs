@@ -31,7 +31,6 @@ fn composing_a_change_set_with_its_baseline_checks_cleanly() {
         &fixture("hospital-plus-telehealth.yaml"),
         &[fixture_str("archimate-lite.schema.yaml")],
         &[fixture_str("hospital-baseline.yaml")],
-        &[],
     )
     .expect("a change set plus the baseline it imports should check cleanly");
     assert_eq!(summary.model_id, "hospital-plus-telehealth");
@@ -55,7 +54,7 @@ fn a_change_set_finds_its_baseline_with_no_model_flag_at_all() {
     // needed at all now, mirroring how `schemas:` removed the need for
     // --schema.
     let summary =
-        gulliver::run_model_check_command(&fixture("hospital-plus-telehealth.yaml"), &[], &[], &[])
+        gulliver::run_model_check_command(&fixture("hospital-plus-telehealth.yaml"), &[], &[])
             .expect("the baseline should be discovered via imports: alone");
     assert_eq!(summary.element_count, 4);
     assert_eq!(summary.relationship_count, 2);
@@ -82,7 +81,7 @@ imports: [does-not-exist.yaml]
     )
     .unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("an imports: entry naming a nonexistent file should fail");
     assert!(
         diagnostics
@@ -106,7 +105,6 @@ fn transitive_model_import_chain_resolves_with_no_flags_at_all() {
         &fixture("hospital-plus-telehealth-and-monitoring.yaml"),
         &[],
         &[],
-        &[],
     )
     .expect("a transitive chain of model imports should resolve and check cleanly");
     assert_eq!(summary.element_count, 5);
@@ -124,7 +122,6 @@ fn an_extra_unreferenced_model_flag_does_not_change_the_result() {
             fixture_str("hospital-baseline.yaml"),
             fixture_str("hospital-plus-telehealth.yaml"),
         ],
-        &[],
     )
     .expect("redundant --model entries should not change the result");
     assert_eq!(summary.element_count, 5);
@@ -168,7 +165,7 @@ imports: [gulliver_model_composition_test_mutual_a.yaml]
     )
     .unwrap();
 
-    let summary = gulliver::run_model_check_command(&path_a, &[], &[], &[])
+    let summary = gulliver::run_model_check_command(&path_a, &[], &[])
         .expect("a mutual model import should terminate and check cleanly (both are empty)");
     assert_eq!(summary.element_count, 0);
     assert_eq!(summary.relationship_count, 0);
@@ -183,7 +180,6 @@ fn an_unreferenced_model_supplied_via_flag_is_simply_unused() {
         &fixture("hospital-baseline.yaml"),
         &[fixture_str("archimate-lite.schema.yaml")],
         &[fixture_str("hospital-plus-telehealth.yaml")],
-        &[],
     )
     .expect("an unreferenced --model should simply be unused");
     assert_eq!(summary.element_count, 3);
@@ -205,7 +201,7 @@ fn diamond_shaped_model_imports_do_not_double_count_the_shared_baseline() {
     // second time it's reached, and `checks::GraphView`'s own read helpers
     // deduplicate quads across whatever graphs a view does end up
     // unioning — either one alone would prevent double-counting here.
-    let summary = gulliver::run_model_check_command(&fixture("diamond-top.yaml"), &[], &[], &[])
+    let summary = gulliver::run_model_check_command(&fixture("diamond-top.yaml"), &[], &[])
         .expect("a diamond-shaped import graph should resolve and check cleanly");
     // top-widget + b-widget + c-widget + shared-widget — shared-widget
     // counted once despite being reached via both branches.

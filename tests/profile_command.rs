@@ -37,12 +37,9 @@ fn all_schemas() -> Vec<String> {
 
 #[test]
 fn profile_checks_cleanly_when_its_imports_are_supplied() {
-    let summary = gulliver::run_schema_command(
-        &fixture("interface-profile.schema.yaml"),
-        &base_schemas(),
-        &[],
-    )
-    .expect("a profile should check cleanly against the schemas it imports");
+    let summary =
+        gulliver::run_schema_command(&fixture("interface-profile.schema.yaml"), &base_schemas())
+            .expect("a profile should check cleanly against the schemas it imports");
     assert_eq!(summary.id, "interface-profile");
 }
 
@@ -50,12 +47,9 @@ fn profile_checks_cleanly_when_its_imports_are_supplied() {
 fn profile_reports_only_its_own_declarations_not_its_imports() {
     // The `own` vs `vocab` split in check_schema: importing ArchiMate and
     // FHIR must not make their classes look like the profile's own.
-    let summary = gulliver::run_schema_command(
-        &fixture("interface-profile.schema.yaml"),
-        &base_schemas(),
-        &[],
-    )
-    .unwrap();
+    let summary =
+        gulliver::run_schema_command(&fixture("interface-profile.schema.yaml"), &base_schemas())
+            .unwrap();
     assert_eq!(summary.element_types.len(), 1);
     assert!(summary.element_types[0].ends_with("#Protocol"));
 
@@ -70,9 +64,8 @@ fn profile_reports_only_its_own_declarations_not_its_imports() {
 
 #[test]
 fn profile_without_its_imports_is_reported() {
-    let diagnostics =
-        gulliver::run_schema_command(&fixture("interface-profile.schema.yaml"), &[], &[])
-            .expect_err("a profile whose imports aren't supplied should fail");
+    let diagnostics = gulliver::run_schema_command(&fixture("interface-profile.schema.yaml"), &[])
+        .expect_err("a profile whose imports aren't supplied should fail");
     assert!(
         diagnostics
             .diagnostics
@@ -87,11 +80,8 @@ fn cross_schema_relationship_endpoints_resolve_through_imports() {
     // `carriesPayload` a FHIR class as its target — neither declared in
     // the profile's own graph. Before imports, check_schema reported both
     // as undeclared; the import closure is what makes them resolve.
-    let summary = gulliver::run_schema_command(
-        &fixture("interface-profile.schema.yaml"),
-        &base_schemas(),
-        &[],
-    );
+    let summary =
+        gulliver::run_schema_command(&fixture("interface-profile.schema.yaml"), &base_schemas());
     assert!(
         summary.is_ok(),
         "foreign endpoint classes should resolve via imports: {:?}",
@@ -102,7 +92,7 @@ fn cross_schema_relationship_endpoints_resolve_through_imports() {
 #[test]
 fn implementation_model_checks_cleanly_against_the_profile() {
     let summary =
-        gulliver::run_model_check_command(&fixture("hospital-epr.yaml"), &all_schemas(), &[], &[])
+        gulliver::run_model_check_command(&fixture("hospital-epr.yaml"), &all_schemas(), &[])
             .expect("the EPR model should conform to the profile and both base schemas");
     assert_eq!(summary.model_id, "hospital-epr");
     assert_eq!(summary.element_count, 8);
@@ -130,7 +120,7 @@ fn model_reports_a_transitively_required_schema_that_was_not_supplied() {
     )
     .unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("a missing transitive schema import should be reported");
     assert!(
         diagnostics
@@ -172,7 +162,7 @@ relationships:
     std::fs::write(&path, yaml).unwrap();
 
     let diagnostics =
-        gulliver::run_model_check_command(&path, &[fixture_str("fhir-lite.schema.yaml")], &[], &[])
+        gulliver::run_model_check_command(&path, &[fixture_str("fhir-lite.schema.yaml")], &[])
             .expect_err("attaching the stereotype to the wrong metaclass should fail");
     assert!(
         diagnostics
@@ -208,7 +198,7 @@ elements:
     // even though this model itself only ever writes a `Protocol` (prof:)
     // element — schemas: supplies the model's own prefix, --schema fills
     // in the rest of the closure `load_schemas` checks regardless.
-    let diagnostics = gulliver::run_model_check_command(&path, &base_schemas(), &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &base_schemas(), &[])
         .expect_err("a tagged value outside its enum should fail");
     assert!(
         diagnostics

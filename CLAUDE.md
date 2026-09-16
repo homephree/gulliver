@@ -59,7 +59,7 @@ authoritative for intent; this file is authoritative for how we build.
   quotes in a qualified `extends:`/`source:`/`target:`/`range:` (a profile,
   mostly — see `docs/profiles.md`). A model declares no prefix map at all
   any more: `schemas: [<path>, ...]` (`ModelSource`) names the schema
-  *files* it's based on, and `ArchitectureGraph::derive_prefixes_from_schemas`
+  *files* it's based on, and `model::derive_prefixes_from_schemas`
   reads each one's own `namespace`/`prefix` header to derive the model's
   prefixes — the first schema listed becomes the model's implicit default.
   A model additionally keeps a separate `namespace:` for its own
@@ -79,7 +79,7 @@ authoritative for intent; this file is authoritative for how we build.
   one RDF graph — mirroring SHACL's own `validate(data, shapes)` contract.
   Named graphs remain the *store's* organising structure (provenance; set
   union/difference for model arithmetic), but the checker never learns how
-  many schemas contributed or which graph holds what: `ArchitectureGraph`
+  many schemas contributed or which graph holds what: `ArchitectureStore`
   assembles the views. This is what makes cross-schema references work at
   all — a shape in one schema resolving a class in another is just both
   graphs being in one view.
@@ -95,17 +95,16 @@ authoritative for intent; this file is authoritative for how we build.
 - **A model's `schemas:` and `imports:` both name files, not ids.**
   `schemas:` (which replaced a model's own hand-authored `prefixes`/
   `default`) lists schema *files*, resolved relative to the model's own
-  directory: `ArchitectureGraph::derive_prefixes_from_schemas` reads each
-  one's header (`id`/`namespace`/`prefix`) to derive this model's
-  prefixes, and those same files are folded into the schema set
-  `model check` validates against — so `--schema` is no longer mandatory,
-  only additive (or, with `--noimport`, subtractive from a directory).
-  This does **not** walk a named schema's own `imports:` for you: a model
-  must name every schema whose prefix it actually writes a `type:` under,
-  directly (see "yaml-model.md"'s "What `schemas:` does, precisely").
-  `imports:` (Phase 5, `PHASE-5.md`) is a separate field doing a separate
-  job — it composes *data* from other *models* — but resolves the same
-  way: file paths, not ids, discovered by `ArchitectureGraph::load_models`
+  directory: `model::derive_prefixes_from_schemas` reads each one's header
+  (`id`/`namespace`/`prefix`) to derive this model's prefixes, and those
+  same files are folded into the schema set `model check` validates
+  against — so `--schema` is no longer mandatory, only additive. This does
+  **not** walk a named schema's own `imports:` for you: a model must name
+  every schema whose prefix it actually writes a `type:` under, directly
+  (see "yaml-model.md"'s "What `schemas:` does, precisely"). `imports:`
+  (Phase 5, `PHASE-5.md`) is a separate field doing a separate job — it
+  composes *data* from other *models* — but resolves the same way: file
+  paths, not ids, discovered by `ArchitectureStore::load_models`
   breadth-first (a change set's own `imports:` gets ingested, and *its*
   `imports:` in turn, and so on) so `--model` is additive here too, never
   mandatory. A schema need and a model need are different fields entirely,
@@ -169,7 +168,7 @@ src/
   diagnostic.rs          # Diagnostic, DiagnosticDocument — every command's failure shape
   docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
   model/
-    mod.rs                 # ArchitectureGraph, Schema, Model — oxigraph::* stops here
+    mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops here
     schema_source.rs        # SchemaSource: YAML-facing schema shape
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
     model_source.rs          # ModelSource: YAML-facing model shape
@@ -226,10 +225,14 @@ in one step, mirroring `gulliver schema check`'s load-and-check shape).
 own model-composition needs via `imports:` (see `docs/yaml-model.md`),
 both resolved and discovered automatically with no flag at all for the
 common case. Both flags additionally accept a directory (non-recursive,
-`.yaml`/`.yml`/`.ttl`/`.turtle`), plus a `--noimport <id>` that excludes an
-id *only* if it came from expanding such a directory, never one named
-explicitly (including inside a model's own `schemas:`/`imports:`) — the
-escape hatch for overriding one file out of a directory with your own.
+`.yaml`/`.yml`/`.ttl`/`.turtle`) in place of a single file.
+
+**Since Phase 5/6:** a model may also declare `retract:` — bare element/
+relationship ids from its own resolved import closure, expanded at
+resolve time (`model::change_set::resolve_retractions`) into a literal
+negative-image graph excluded from every read of that model's view before
+`check_model` runs. "A model is a change set with nothing retracted" — see
+`PHASE-5.md` and `docs/yaml-model.md`'s `retract:` section.
 
 ## Conventions
 

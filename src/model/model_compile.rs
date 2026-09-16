@@ -303,6 +303,7 @@ mod tests {
             default: "sch".to_string(),
             imports: vec![],
             log: vec![],
+            retract: vec![],
             elements: vec![],
             relationships: vec![],
         }

@@ -20,7 +20,7 @@ fn fixture_str(name: &str) -> String {
 
 #[test]
 fn archimate_epr_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("archimate-epr.schema.yaml"), &[], &[])
+    let summary = gulliver::run_schema_command(&fixture("archimate-epr.schema.yaml"), &[])
         .expect("archimate-epr.schema.yaml should be a valid schema");
     assert_eq!(summary.element_types.len(), 5);
     assert_eq!(summary.relationship_types.len(), 3);
@@ -34,7 +34,7 @@ fn archimate_epr_schema_loads_cleanly_on_its_own() {
 
 #[test]
 fn fhir_lite_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("fhir-lite.schema.yaml"), &[], &[])
+    let summary = gulliver::run_schema_command(&fixture("fhir-lite.schema.yaml"), &[])
         .expect("fhir-lite.schema.yaml should be a valid schema");
     // Patient, Encounter, Observation, Bundle, Composition — the last two
     // added for the IPS document structure the interface profile carries.
@@ -50,7 +50,6 @@ fn model_spanning_two_schemas_checks_cleanly_against_both() {
             fixture_str("archimate-epr.schema.yaml"),
             fixture_str("fhir-lite.schema.yaml"),
         ],
-        &[],
         &[],
     )
     .expect("a model spanning two independently-loaded schemas should check cleanly");
@@ -74,7 +73,6 @@ fn schema_order_on_the_command_line_does_not_matter() {
             fixture_str("fhir-lite.schema.yaml"),
             fixture_str("archimate-epr.schema.yaml"),
         ],
-        &[],
         &[],
     )
     .expect("schema order should not matter");
@@ -111,7 +109,7 @@ elements:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("a type qualified under a prefix this model never declared should fail");
     assert!(
         diagnostics
@@ -158,7 +156,7 @@ relationships:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("a relationship endpoint typed under the wrong schema should fail");
     assert!(
         diagnostics

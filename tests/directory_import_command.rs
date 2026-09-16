@@ -1,8 +1,7 @@
-//! Integration tests for `--schema`/`--model` accepting a directory (loaded
-//! non-recursively, `.yaml`/`.yml`/`.ttl`/`.turtle` only) and for
-//! `--noimport`, the escape hatch that lets a file named explicitly
-//! override one discovered that way. See `PHASE-5.md` and the doc
-//! comments on `model::expand_paths`/`ArchitectureGraph::load_schemas`.
+//! Integration tests for `--schema`/`--model` accepting a directory,
+//! expanded non-recursively to every `.yaml`/`.yml`/`.ttl`/`.turtle` file
+//! directly inside it. See `PHASE-5.md` and the doc comments on
+//! `model::expand_paths`/`ArchitectureStore::load_schemas`.
 
 use std::path::PathBuf;
 
@@ -66,9 +65,8 @@ classes:
     )
     .unwrap();
 
-    let summary =
-        gulliver::run_schema_command(&profile_path, &[dir.to_str().unwrap().to_string()], &[])
-            .expect("a directory of schemas should satisfy the profile's imports");
+    let summary = gulliver::run_schema_command(&profile_path, &[dir.to_str().unwrap().to_string()])
+        .expect("a directory of schemas should satisfy the profile's imports");
     assert_eq!(summary.id, "uses-both");
 }
 
@@ -131,7 +129,6 @@ elements:
         &model_path,
         &[dir.to_str().unwrap().to_string()],
         &[],
-        &[],
     )
     .expect(
         "widget-a, needed only for the profile's own closure, should be found via --schema <dir>",
@@ -147,7 +144,6 @@ fn a_directory_that_is_empty_of_loadable_files_supplies_nothing() {
     let diagnostics = gulliver::run_schema_command(
         &std::env::temp_dir().join("does-not-matter.yaml"),
         &[dir.to_str().unwrap().to_string()],
-        &[],
     )
     .expect_err("the subject file still doesn't exist, so this should fail regardless");
     // The failure should be about the missing subject file, not about the
@@ -170,7 +166,6 @@ fn two_files_in_a_directory_claiming_the_same_schema_id_is_reported() {
     let diagnostics = gulliver::run_schema_command(
         &dir.join("widget-a.yaml"),
         &[dir.to_str().unwrap().to_string()],
-        &[],
     )
     .expect_err("two files claiming the same schema id should be rejected, not silently merged");
     assert!(
@@ -179,78 +174,4 @@ fn two_files_in_a_directory_claiming_the_same_schema_id_is_reported() {
             .iter()
             .any(|d| d.message.contains("widget-a") && d.message.contains("2 files"))
     );
-}
-
-#[test]
-fn noimport_lets_an_explicit_file_override_one_found_in_a_directory() {
-    let dir = temp_subdir("gulliver_dir_import_test_noimport");
-    write(&dir, "widget-a.yaml", WIDGET_A_SCHEMA);
-    write(&dir, "widget-b.yaml", WIDGET_B_SCHEMA);
-
-    // A different widget-a — same id, an extra class — passed explicitly.
-    let override_path =
-        std::env::temp_dir().join("gulliver_dir_import_test_widget_a_override.yaml");
-    std::fs::write(
-        &override_path,
-        "\
-id: widget-a
-version: \"0.1\"
-namespace: \"https://example.org/widget-a#\"
-prefix: a
-classes:
-  - name: WidgetA
-  - name: WidgetAPrime
-",
-    )
-    .unwrap();
-
-    // override_path is the *subject* here — its own content (WidgetAPrime)
-    // is what should show up once the directory's same-id widget-a.yaml is
-    // out of the way. It's deliberately not repeated in the --schema list:
-    // the conflict this test is about is subject-vs-directory, not
-    // subject-vs-itself.
-
-    // Without --noimport: the directory's widget-a.yaml and the subject
-    // (also id "widget-a") conflict — rejected as ambiguous.
-    let without_noimport =
-        gulliver::run_schema_command(&override_path, &[dir.to_str().unwrap().to_string()], &[]);
-    assert!(
-        without_noimport.is_err(),
-        "the directory's widget-a.yaml and the subject file should conflict without --noimport"
-    );
-
-    // With --noimport widget-a: the directory's copy is dropped, leaving
-    // only the subject file — its extra class should be visible.
-    let summary = gulliver::run_schema_command(
-        &override_path,
-        &[dir.to_str().unwrap().to_string()],
-        &["widget-a".to_string()],
-    )
-    .expect("--noimport should drop the directory's copy, leaving the subject file");
-    assert_eq!(summary.element_types.len(), 2);
-    assert!(
-        summary
-            .element_types
-            .iter()
-            .any(|t| t.ends_with("#WidgetAPrime"))
-    );
-}
-
-#[test]
-fn noimport_never_excludes_the_subject_file_itself() {
-    // Passing --noimport with the subject's own id must not make the
-    // subject vanish — only directory-discovered *operands* are excludable.
-    let summary = gulliver::run_schema_command(
-        &fixture("archimate-lite.schema.yaml"),
-        &[],
-        &["archimate-lite".to_string()],
-    )
-    .expect("--noimport must never exclude the file being checked itself");
-    assert_eq!(summary.id, "archimate-lite");
-}
-
-fn fixture(name: &str) -> PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
 }

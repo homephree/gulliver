@@ -40,24 +40,16 @@ pub struct SchemaSummary {
 /// non-recursive; see `model::expand_paths`). They're loaded alongside so
 /// the schema's references resolve, but only the schema at `path` is
 /// reported on. A schema with no imports needs none.
-///
-/// `noimport` names ids to drop from consideration *only if* they came
-/// from expanding a directory in `import_paths` — a file named directly
-/// (including `path` itself) is never affected. This is how one directory
-/// can supply most of what's needed while a single id is overridden by a
-/// file you pass explicitly instead: exclude the directory's copy of that
-/// id, and your explicit file is the only one left claiming it.
 pub fn run_schema_command(
     path: &Path,
     import_paths: &[String],
-    noimport: &[String],
 ) -> Result<SchemaSummary, DiagnosticDocument> {
-    let graph = model::ArchitectureGraph::new_in_memory()?;
+    let graph = model::ArchitectureStore::new_in_memory()?;
 
-    let mut paths = vec![model::explicit(path)];
+    let mut paths = vec![path.to_path_buf()];
     paths.extend(model::expand_paths(import_paths));
 
-    let schemas = graph.load_schemas(&paths, noimport)?;
+    let schemas = graph.load_schemas(&paths)?;
     // `load_schemas` preserves input order, so the subject schema is first.
     let schema = schemas
         .into_iter()
@@ -83,40 +75,41 @@ pub struct ModelCheckSummary {
     /// unless the model (or one it imports — Phase 5 composes those in
     /// too) declared any. See `model_source::ModelSource::log`.
     pub log: Vec<String>,
+    /// Element/relationship ids this model retracted from its base — empty
+    /// for an ordinary model with nothing removed. See `model::change_set`
+    /// and `model_source::ModelSource::retract`.
+    pub retracted: Vec<String>,
     pub element_count: usize,
     pub relationship_count: usize,
 }
 
 /// Loads and checks the model at `model_path` — composed with whatever
-/// other models `model_import_paths` supplies (Phase 5: any of them the
-/// subject model actually names in its own `imports:` join its data; the
-/// rest are simply available, same as an unused `--schema`) — against the
-/// schemas it needs. Those schemas come from two places, unioned: every
-/// schema any involved model names in its own `schemas:` (see
-/// "yaml-model.md"), and whatever `schema_paths` (`--schema`) additionally
-/// supplies — `--schema` is no longer mandatory, only additive (or, with
-/// `--noimport`, subtractive from a directory). `schema_paths` and
-/// `model_import_paths` each accept a directory in place of a single file
-/// (see `model::expand_paths`); `noimport` names ids to exclude, but only
-/// from whichever pool they'd otherwise arrive through a directory in —
-/// never from `model_path`, or from a schema a model names directly for
-/// itself (see `run_schema_command`'s doc comment for the underlying
-/// rationale). `Err` covers every failure mode across both steps — a bad
-/// schema, a bad model file, or a model that fails to conform — as a
-/// single `DiagnosticDocument`.
+/// other models it transitively names in its own `imports:` (each one's
+/// elements and relationships join this model's own view before checking;
+/// see `model::ModelSource::imports`) — against the schemas it needs.
+/// Those schemas come from two places, unioned: every schema any involved
+/// model names in its own `schemas:` (see "yaml-model.md"), and whatever
+/// `schema_paths` (`--schema`) additionally supplies — `--schema` is no
+/// longer mandatory, only additive. `schema_paths` and `model_import_paths`
+/// each accept a directory in place of a single file (see
+/// `model::expand_paths`); `model_import_paths` (`--model`) is purely
+/// additive too — a way to make an extra model available for ad hoc
+/// composition at the command line, without editing `model_path`'s own
+/// `imports:` to reference it. `Err` covers every failure mode across both
+/// steps — a bad schema, a bad model file, or a model that fails to
+/// conform — as a single `DiagnosticDocument`.
 pub fn run_model_check_command(
     model_path: &Path,
     schema_paths: &[String],
     model_import_paths: &[String],
-    noimport: &[String],
 ) -> Result<ModelCheckSummary, DiagnosticDocument> {
-    let graph = model::ArchitectureGraph::new_in_memory()?;
+    let graph = model::ArchitectureStore::new_in_memory()?;
 
-    let mut model_paths = vec![model::explicit(model_path)];
+    let mut model_paths = vec![model_path.to_path_buf()];
     model_paths.extend(model::expand_paths(model_import_paths));
     let extra_schema_paths = model::expand_paths(schema_paths);
 
-    let (models, schemas) = graph.load_models(&model_paths, &extra_schema_paths, noimport)?;
+    let (models, schemas) = graph.load_models(&model_paths, &extra_schema_paths)?;
     // `load_models` preserves input order, so the subject model is first.
     let model = models
         .into_iter()
@@ -127,6 +120,7 @@ pub fn run_model_check_command(
         model_id: model.id,
         schema_ids: schemas.iter().map(|schema| schema.id.clone()).collect(),
         log: model.log,
+        retracted: model.retracted,
         element_count: model.element_count,
         relationship_count: model.relationship_count,
     })

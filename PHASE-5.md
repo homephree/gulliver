@@ -142,21 +142,28 @@ problem, not this one.
 
 ## Status
 
-Model-imports-model composition and the provenance log are implemented;
-retraction is not yet (see "What this phase deliberately doesn't do" below
-— still true for retraction specifically). `gulliver model check` accepts
-repeated `--model <path>`, mirroring `--schema`, both now also accepting a
-directory (non-recursive, `.yaml`/`.yml`/`.ttl`/`.turtle`), plus a
-repeatable `--noimport <id>` that excludes an id *only* if it came from
-expanding such a directory — never one named explicitly. `--schema` itself
-is no longer mandatory: a model names its own schema needs directly, in
-`schemas:` (see next paragraph), so `--schema` is now purely additive.
+**Retraction: done.** Model-imports-model composition, the provenance log,
+and `retract:` are all implemented — a model really is "a change set with
+nothing retracted" now, not just conceptually. `retract:` resolves
+(`model::change_set::resolve_retractions`) once a model's import closure is
+loaded, into a literal negative-image graph attached to that model's own
+data view (`checks::GraphView::with_retracted`) before `check_model` ever
+runs; no cascade is automatic (a dangling relationship endpoint is reported
+by the ordinary shape evaluator, unchanged). `gulliver model check` accepts
+repeated `--model <path>`, mirroring `--schema`, both also accepting a
+directory (non-recursive, `.yaml`/`.yml`/`.ttl`/`.turtle`) in place of a
+single file. `--schema` itself is no longer mandatory: a model names its
+own schema needs directly, in `schemas:` (see next paragraph), so
+`--schema` is now purely additive. (An earlier draft of this phase also
+added a `--noimport <id>` escape hatch for overriding one file out of such
+a directory; removed again before release — a genuine id collision is
+always a rename/remove, never a flag.)
 
 **A later addition, in the same phase: `schemas:` replaced a model's
 hand-authored `prefixes:`/`default:` entirely.** Instead of writing its
 own prefix map and separately being handed `--schema` files that happen to
 match it, a model now names the schema *files* it's based on directly —
-`ArchitectureGraph::derive_prefixes_from_schemas` reads each one's header
+`model::derive_prefixes_from_schemas` reads each one's header
 (`id`/`namespace`/`prefix`, not a full compile or check) to derive the
 model's prefixes, and those same files join the set `model check` validates
 against. This is a real, deliberate walk-back of a principle stated

@@ -84,6 +84,16 @@ pub struct ModelSource {
     /// `PHASE-5.md`.
     #[serde(default)]
     pub log: Vec<String>,
+    /// Element or relationship ids, from this model's own resolved import
+    /// closure, whose triples should be excluded from the view before
+    /// checking — see `PHASE-5.md` and "yaml-model.md"'s `retract:`
+    /// section for the full design. Resolved to literal triples (the same
+    /// subject/predicate/object being removed, not a bespoke marker) once
+    /// the closure is loaded — see `change_set::resolve_retractions`.
+    /// Optional, defaults to `[]`: a model with nothing retracted is
+    /// exactly today's ordinary model, unchanged.
+    #[serde(default)]
+    pub retract: Vec<String>,
     #[serde(default)]
     pub elements: Vec<ElementSource>,
     #[serde(default)]

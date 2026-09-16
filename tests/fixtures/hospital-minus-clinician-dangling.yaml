@@ -1,0 +1,9 @@
+# Retracts `ambulance-clinician` but *not* the `serving-1` relationship
+# that targets it — PHASE-5.md's "retraction cascades are reported, not
+# automatic": the dangling endpoint must surface as an ordinary
+# check_model diagnostic, not be silently swept away.
+id: hospital-minus-clinician-dangling
+namespace: "https://example.org/hospital#"
+schemas: [archimate-lite.schema.yaml]
+imports: [hospital-baseline.yaml]
+retract: [ambulance-clinician]

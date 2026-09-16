@@ -20,7 +20,6 @@ fn conformant_model_checks_cleanly_against_its_schema() {
         &fixture("hospital-baseline.yaml"),
         &[fixture_str("archimate-lite.schema.yaml")],
         &[],
-        &[],
     )
     .expect("a conformant model should check cleanly");
     assert_eq!(summary.model_id, "hospital-baseline");
@@ -43,7 +42,6 @@ fn non_conforming_model_is_reported_as_diagnostics() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-broken.yaml"),
         &[fixture_str("archimate-lite.schema.yaml")],
-        &[],
         &[],
     )
     .expect_err("a non-conforming model should fail");
@@ -84,7 +82,7 @@ elements:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("an undeclared type reference should fail");
     assert!(
         diagnostics
@@ -120,7 +118,7 @@ relationships:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("a dangling relationship endpoint should fail");
     assert!(
         diagnostics
@@ -141,7 +139,7 @@ fn model_check_requires_at_least_one_schema() {
     )
     .unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("no schema from either source should be rejected up front");
     assert!(
         diagnostics
@@ -156,7 +154,6 @@ fn missing_model_file_is_reported_as_a_diagnostic_not_a_panic() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("does-not-exist.yaml"),
         &[fixture_str("archimate-lite.schema.yaml")],
-        &[],
         &[],
     )
     .expect_err("missing file should fail cleanly");

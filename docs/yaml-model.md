@@ -34,9 +34,9 @@ each other.
 `--schema` still exists, but its job changed: it's now **additive**, not
 mandatory — a way to supply a schema *besides* what a model names for
 itself (see "What `schemas:` does, precisely" below for exactly which
-schemas that needs to cover), or, together with `--noimport`, a way to
-override one schema a directory supplies with a file of your own. See
-`gulliver model check --help`.
+schemas that needs to cover). It also accepts a directory in place of a
+single file (expanded non-recursively to every `.yaml`/`.yml`/`.ttl`/
+`.turtle` file directly inside it). See `gulliver model check --help`.
 
 A *model* importing another model (Phase 5, [`PHASE-5.md`](../PHASE-5.md))
 is a different kind of composition: its elements and relationships join

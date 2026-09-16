@@ -1,6 +1,29 @@
-//! The RDF wrappers. `oxigraph::*` must never leak past this module — see
-//! "RDF wrapping design.md" for the architecture this implements.
+//! The RDF wrappers. `oxigraph::*` must never leak past this module (or its
+//! submodules `checks`/`change_set`/`turtle`/`model_compile`) to `lib.rs`/
+//! `main.rs` — see "RDF wrapping design.md" for the architecture this
+//! implements.
+//!
+//! Loading a schema or a model is two clean, separate stages, in this
+//! order, never interleaved:
+//!
+//! - **Stage 1 — discover** (`discover`, below): starting from the root
+//!   file(s) named on the command line, parse every file needed —
+//!   following a model's `schemas:`/`imports:` transitively — into plain
+//!   Rust values. Nothing is compiled to Turtle, nothing touches the
+//!   store, nothing is checked. This is pure "what files do we need."
+//! - **Stage 2 — resolve and check** (`load_schemas`/`load_models`'s own
+//!   bodies, after calling `discover`): only once Stage 1 has finished,
+//!   compile each parsed file to Turtle, ingest it, resolve its import
+//!   closure (now a plain lookup — nothing left to read from disk), and
+//!   run `checks::check_schema`/`check_model`. This is "is what we found
+//!   valid."
+//!
+//! Schemas and models both go through this shape, sharing the `discover`
+//! walk itself; what differs between them (id-based schema imports vs.
+//! path-based model `imports:`, and what "checking" even means for each —
+//! see `CLAUDE.md`) stays in their own, separate Stage 2 bodies.
 
+pub mod change_set;
 pub mod checks;
 pub mod model_compile;
 pub mod model_source;
@@ -14,36 +37,25 @@ use oxigraph::io::{RdfFormat, RdfParser};
 use oxigraph::model::{IriParseError, NamedNode};
 use oxigraph::store::{LoaderError, StorageError, Store};
 use schema_source::SchemaSource;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
 
-/// File extensions `expand_paths` will pick up when a `--schema`/`--model`
+/// File extensions `expand_paths` picks up when a `--schema`/`--model`
 /// argument names a directory rather than a file.
 const LOADABLE_EXTENSIONS: [&str; 4] = ["yaml", "yml", "ttl", "turtle"];
-
-/// One resolved file to load, tagged with how it was named on the command
-/// line. The tag is what `--noimport` acts on: it only ever suppresses a
-/// `from_directory: true` entry — a file you named directly is never
-/// dropped, which is what makes "supply a directory, then override one id
-/// out of it with your own file" work (see `load_schemas`/`load_models`).
-pub struct ExpandedPath {
-    path: PathBuf,
-    from_directory: bool,
-}
 
 /// Expands each of `inputs` into the concrete files it names: a path that
 /// is an existing directory expands, **non-recursively**, to every entry
 /// directly inside it whose extension is `.yaml`/`.yml`/`.ttl`/`.turtle`
-/// (sorted, for a deterministic load order), each tagged
-/// `from_directory: true`. Anything else — including a directory that
-/// happens to be empty, or a path that doesn't exist at all — passes
-/// through unchanged as a single explicit entry: a genuinely missing file
-/// is already reported clearly further down the pipeline (`ingest_schema`/
-/// `ingest_model`'s "failed to read" diagnostic), so this is deliberately
-/// not the place to duplicate that check.
-pub fn expand_paths(inputs: &[String]) -> Vec<ExpandedPath> {
+/// (sorted, for a deterministic load order). Anything else — including a
+/// directory with nothing loadable in it, or a path that doesn't exist at
+/// all — passes through unchanged: a genuinely missing file is already
+/// reported clearly further down the pipeline (`discover`'s `parse`
+/// failing with "failed to read"), so this is deliberately not the place
+/// to duplicate that check.
+pub fn expand_paths(inputs: &[String]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for input in inputs {
         let path = Path::new(input);
@@ -60,134 +72,166 @@ pub fn expand_paths(inputs: &[String]) -> Vec<ExpandedPath> {
                 })
                 .collect();
             entries.sort();
-            out.extend(entries.into_iter().map(|path| ExpandedPath {
-                path,
-                from_directory: true,
-            }));
+            out.extend(entries);
         } else {
-            out.push(ExpandedPath {
-                path: path.to_path_buf(),
-                from_directory: false,
-            });
+            out.push(path.to_path_buf());
         }
     }
     out
 }
 
-/// Collapses `paths` down to one entry per actual file — the same file can
-/// otherwise appear twice with no real conflict at all: named explicitly
-/// as the check's own subject *and* swept up by a `--schema`/`--model`
-/// directory that happens to contain it, say. Without this, two identical
-/// copies of one file would look exactly like the genuine ambiguity
-/// `report_duplicate_ids` exists to catch — two *different* files
-/// claiming the same id — which it plainly isn't.
-///
-/// When a path is seen more than once, the surviving entry is
-/// `from_directory: false` if *any* mention of it was explicit: naming a
-/// file directly is a stronger statement of intent than a directory sweep
-/// picking it up incidentally, so it should never become excludable by
-/// `--noimport` just because a directory scan also happened to find it.
-fn dedupe_by_path(paths: &[ExpandedPath]) -> Vec<ExpandedPath> {
-    let mut index: HashMap<PathBuf, usize> = HashMap::new();
-    let mut out: Vec<ExpandedPath> = Vec::new();
-    for entry in paths {
-        let key = entry
-            .path
-            .canonicalize()
-            .unwrap_or_else(|_| entry.path.clone());
-        match index.get(&key) {
-            Some(&i) => {
-                if !entry.from_directory {
-                    out[i].from_directory = false;
-                }
-            }
-            None => {
-                index.insert(key, out.len());
-                out.push(ExpandedPath {
-                    path: entry.path.clone(),
-                    from_directory: entry.from_directory,
-                });
-            }
+/// Collapses `paths` to one entry per actual file, first occurrence wins,
+/// compared by canonical path — the same file can otherwise appear twice
+/// with no real conflict at all (named explicitly as the subject *and*
+/// swept up by a directory that happens to contain it, say).
+fn dedupe_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for path in paths {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if seen.insert(canonical) {
+            out.push(path.clone());
         }
     }
     out
 }
 
-/// Wraps a single explicit path (never subject to `--noimport`, and never
-/// itself expanded even if it happened to be a directory) — used for the
-/// "subject" file (`schema check <path>`, `model check <path>`), which is
-/// always exactly one file, as distinct from its `--schema`/`--model`
-/// operands, which do go through `expand_paths`.
-pub fn explicit(path: &Path) -> ExpandedPath {
-    ExpandedPath {
-        path: path.to_path_buf(),
-        from_directory: false,
+/// One file, parsed but not yet compiled, ingested, or checked —
+/// `discover`'s output. `path` is canonical, so Stage 2's lookups (model
+/// prefix derivation, import-closure resolution) can match by path
+/// without re-resolving or re-reading anything.
+struct Loaded<T> {
+    path: PathBuf,
+    source: T,
+}
+
+/// Stage 1: breadth-first discovery over the file graph `further_paths`
+/// describes. Starting from `roots`, each file is parsed with `parse`
+/// exactly once (by canonical path); `further_paths` is handed the parsed
+/// result and the file's own directory (so it can resolve relative
+/// entries), and whatever it returns is queued as more work. Repeats
+/// until nothing new turns up.
+///
+/// This is the one shared engine behind both `load_schemas` and
+/// `load_models`: a schema passes `further_paths = |_, _| vec![]` (its
+/// own `imports:` stay id-based, resolved in Stage 2 against whatever's
+/// explicitly supplied — schemas don't auto-discover further schemas); a
+/// model's `further_paths` walks `imports:` to pull in every model it
+/// transitively composes with. Nothing here compiles to Turtle, touches
+/// the store, or checks anything — that's entirely Stage 2's job, which
+/// only starts once this function returns.
+///
+/// `roots` are discovered first (and so appear first in the result)
+/// before anything only reachable transitively, so a caller can rely on
+/// "the subject is first."
+fn discover<T>(
+    roots: &[PathBuf],
+    parse: impl Fn(&Path) -> Result<T, DiagnosticDocument>,
+    further_paths: impl Fn(&T, &Path) -> Vec<PathBuf>,
+) -> Result<Vec<Loaded<T>>, DiagnosticDocument> {
+    let mut loaded = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut frontier: VecDeque<PathBuf> = dedupe_paths(roots).into_iter().collect();
+
+    while let Some(path) = frontier.pop_front() {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if !seen.insert(canonical.clone()) {
+            continue;
+        }
+        let source = parse(&path)?;
+        let dir = path.parent().unwrap_or(Path::new(""));
+        frontier.extend(further_paths(&source, dir));
+        loaded.push(Loaded {
+            path: canonical,
+            source,
+        });
+    }
+    Ok(loaded)
+}
+
+/// One schema file, parsed — either a YAML/JSON envelope (not yet compiled)
+/// or a hand-authored Turtle file's raw text (nothing to compile; ingested
+/// as-is, same as it always has been). `id`/`text` are pulled from the
+/// filename for the Turtle case (it has no YAML envelope to carry them).
+enum SchemaFile {
+    Yaml(Box<SchemaSource>),
+    Turtle { id: String, text: String },
+}
+
+fn parse_schema_file(path: &Path) -> Result<SchemaFile, DiagnosticDocument> {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("yaml") | Some("yml") | Some("json") => {
+            let source: SchemaSource =
+                loader::load_document(path).map_err(|e| single(e.to_string()))?;
+            Ok(SchemaFile::Yaml(Box::new(source)))
+        }
+        Some("ttl") | Some("turtle") => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| single(format!("failed to read {}: {e}", path.display())))?;
+            let id = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("schema")
+                .to_string();
+            Ok(SchemaFile::Turtle { id, text })
+        }
+        _ => Err(single(format!(
+            "unsupported schema file extension: {}",
+            path.display()
+        ))),
     }
 }
 
-/// `derive_prefixes_from_schemas`'s result: the `prefixes` map and
-/// `default` label to populate a `ModelSource` with, plus the resolved
-/// path of every schema named — see that function's doc comment.
-pub type DerivedPrefixes = (BTreeMap<String, String>, String, Vec<PathBuf>);
+/// A schema's own `imports:` stays id-based (resolved in Stage 2 against
+/// whatever's explicitly supplied via `--schema`) — a schema never
+/// auto-discovers further schemas the way a model's `schemas:`/`imports:`
+/// does, so `discover` gets nothing more to queue here.
+fn schema_further_paths(_file: &SchemaFile, _dir: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
 
-/// Reads just the header — `id`, `prefixes`, `default` — of each schema
-/// file `schema_entries` names (a model's own `schemas:` list), resolved
-/// relative to `model_dir` (the model file's own directory, so the list
-/// is portable regardless of `model check`'s working directory), and
-/// derives a model's `prefixes`/`default` from them: each schema
-/// contributes its *own* `(default label -> its own default IRI)` pair,
-/// in the order listed, with the **first** becoming the implicit default.
-///
-/// This is the one place a model's *compilation* now depends on schema
-/// files existing on disk — a much narrower dependency than `check_model`'s:
-/// only these four header fields are read (a plain deserialize), nothing
-/// here compiles or checks the schema itself, and no store is touched.
-///
-/// Two schemas that happen to use the same internal label (two
-/// independently-authored schemas both calling themselves `arch`, say)
-/// can't both be named by one model this way — reported as a diagnostic
-/// rather than one silently shadowing the other. Also returns each named
-/// schema's resolved path, for the caller to fold into the set `model
-/// check` loads and validates against (see `ArchitectureGraph::load_models`).
-pub fn derive_prefixes_from_schemas(
-    model_dir: &Path,
-    schema_entries: &[String],
-) -> Result<DerivedPrefixes, DiagnosticDocument> {
-    let mut prefixes = BTreeMap::new();
-    let mut default = String::new();
-    let mut schema_paths = Vec::new();
+/// One model file, parsed — the model-side mirror of `SchemaFile`.
+enum ModelFile {
+    Yaml(ModelSource),
+    Turtle { id: String, text: String },
+}
 
-    for entry in schema_entries {
-        let path = model_dir.join(entry);
-        let header: SchemaSource = loader::load_document(&path).map_err(|e| {
-            single(format!(
-                "failed to read schema {entry:?} named by this model: {e}"
-            ))
-        })?;
-        // `namespace`/`prefix` are exactly this schema's own identity —
-        // `derive_prefixes()` (which also folds in `references`, meant
-        // only for *that* schema's own qualified extends:/source:/
-        // target:) would be the wrong thing to call here.
-        match prefixes.get(&header.prefix) {
-            Some(existing_iri) if *existing_iri != header.namespace => {
-                return Err(single(format!(
-                    "schema {:?}'s own prefix label {:?} collides with another schema this \
-                     model already lists — schemas named together must use distinct prefixes",
-                    header.id, header.prefix
-                )));
-            }
-            Some(_) => {} // same label, same IRI — the same schema named twice, harmless
-            None => {
-                if default.is_empty() {
-                    default = header.prefix.clone();
-                }
-                prefixes.insert(header.prefix.clone(), header.namespace.clone());
-            }
+fn parse_model_file(path: &Path) -> Result<ModelFile, DiagnosticDocument> {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("yaml") | Some("yml") => {
+            let source: ModelSource =
+                loader::load_document(path).map_err(|e| single(e.to_string()))?;
+            Ok(ModelFile::Yaml(source))
         }
-        schema_paths.push(path);
+        Some("ttl") | Some("turtle") => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| single(format!("failed to read {}: {e}", path.display())))?;
+            let id = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("model")
+                .to_string();
+            Ok(ModelFile::Turtle { id, text })
+        }
+        _ => Err(single(format!(
+            "unsupported model file extension: {}",
+            path.display()
+        ))),
     }
+}
 
-    Ok((prefixes, default, schema_paths))
+/// A model's own `imports:` names other model *files*, resolved relative
+/// to its own directory — this is what makes discovery transitive for
+/// models (a change set built on a change set built on a baseline
+/// resolves with nothing named on the command line beyond the one file
+/// being checked). A model's `schemas:` are handled separately, in
+/// `load_models` — they need a whole separate `discover` pass of their
+/// own kind (`SchemaFile`, not `ModelFile`), not more work queued here.
+fn model_further_paths(file: &ModelFile, dir: &Path) -> Vec<PathBuf> {
+    match file {
+        ModelFile::Yaml(source) => source.imports.iter().map(|p| dir.join(p)).collect(),
+        ModelFile::Turtle { .. } => Vec::new(),
+    }
 }
 
 #[derive(Debug, Error)]
@@ -215,12 +259,12 @@ enum ModelError {
 
 /// Sole owner and mutator of the store; named-graph aware. Everything else
 /// in this module is a cheap, read-only handle into it.
-pub struct ArchitectureGraph {
+pub struct ArchitectureStore {
     store: Arc<Store>,
 }
 
-impl ArchitectureGraph {
-    /// Opens a fresh, empty oxigraph store (no schemas loaded yet).
+impl ArchitectureStore {
+    /// Opens a fresh, empty oxigraph store (nothing loaded yet).
     pub fn new_in_memory() -> Result<Self, DiagnosticDocument> {
         let store = Store::new()
             .map_err(ModelError::from)
@@ -230,52 +274,34 @@ impl ArchitectureGraph {
         })
     }
 
-    /// Loads one or more schemas together, in two phases — which imports
-    /// make necessary: a schema that imports another can't be checked until
-    /// that other schema's triples are in the store, so *every* schema is
-    /// ingested first and only then checked.
+    /// Loads and checks one or more schemas: Stage 1 (`discover`) parses
+    /// every file `root_paths` names, then Stage 2 compiles each to
+    /// Turtle, ingests it, resolves its import closure by id (a plain
+    /// lookup among what was just parsed — a declared import that isn't
+    /// among `root_paths` is reported, not fetched), and runs
+    /// `checks::check_schema` (see that function's doc comment for the
+    /// `own`/`vocab` split that makes cross-schema references work).
     ///
-    /// `excluded_ids` is `--noimport`: after ingesting, any entry whose id
-    /// matches — but only one that came from expanding a directory
-    /// argument, never one named directly — is dropped before duplicate-id
-    /// detection or checking runs. This is how a directory of schemas can
-    /// supply most of what's needed while one id is overridden by a file
-    /// you name explicitly instead: exclude the directory's copy, keep
-    /// yours (see `expand_paths`).
-    ///
-    /// Each surviving schema is checked against its own import closure (see
-    /// `checks::check_schema`'s two views), so ordering on the command line
-    /// doesn't matter and a profile may legitimately constrain classes that
-    /// a schema it imports declared.
-    pub fn load_schemas(
-        &self,
-        paths: &[ExpandedPath],
-        excluded_ids: &[String],
-    ) -> Result<Vec<Schema>, DiagnosticDocument> {
-        let paths = dedupe_by_path(paths);
+    /// Returns one `Schema` per path given, in the order given.
+    pub fn load_schemas(&self, root_paths: &[PathBuf]) -> Result<Vec<Schema>, DiagnosticDocument> {
+        let loaded = discover(root_paths, parse_schema_file, schema_further_paths)?;
 
-        // Phase 1 — ingest every schema's triples, no checking yet.
-        let mut ingested = Vec::with_capacity(paths.len());
-        for path in &paths {
-            ingested.push(self.ingest_schema(path)?);
+        // Stage 2 — compile and ingest every schema before checking any of
+        // them (a schema that imports another can't be checked until that
+        // other schema's triples are already in the store).
+        let mut compiled = Vec::with_capacity(loaded.len());
+        for entry in loaded {
+            compiled.push(self.compile_and_ingest_schema(entry.source)?);
         }
 
-        // `--noimport`: drop directory-discovered entries whose id was
-        // named, then reject any id that still has more than one survivor
-        // — a genuine ambiguity (two files claiming the same schema id)
-        // that duplicate-detection couldn't even see before this filter,
-        // since `import_closure`'s `find` would have silently picked
-        // whichever came first.
-        ingested.retain(|s| !(s.from_directory && excluded_ids.contains(&s.id)));
-        if let Some(diagnostics) = report_duplicate_ids(&ingested, |s| &s.id, "schema") {
+        if let Some(diagnostics) = report_duplicate_ids(&compiled, |s| &s.id, "schema") {
             return Err(diagnostics);
         }
 
-        // Phase 2 — check each against its own graph plus its import closure.
         let mut diagnostics = DiagnosticDocument::default();
-        let mut schemas = Vec::with_capacity(ingested.len());
-        for schema in &ingested {
-            let closure = match import_closure(&schema.id, &ingested) {
+        let mut schemas = Vec::with_capacity(compiled.len());
+        for schema in &compiled {
+            let closure = match import_closure(&schema.id, &compiled) {
                 Ok(closure) => closure,
                 Err(missing) => {
                     diagnostics.push(Diagnostic::new(format!(
@@ -290,7 +316,7 @@ impl ArchitectureGraph {
             let vocab = checks::GraphView::union(
                 closure
                     .iter()
-                    .filter_map(|id| ingested.iter().find(|s| &s.id == id))
+                    .filter_map(|id| compiled.iter().find(|s| &s.id == id))
                     .map(|s| s.graph.clone()),
             );
 
@@ -311,15 +337,18 @@ impl ArchitectureGraph {
         Ok(schemas)
     }
 
-    /// Ingests one schema's triples into its own named graph without
-    /// checking anything — YAML compiled to RDF+SHACL, or Turtle taken
-    /// as-is. Phase 1 of `load_schemas`.
-    fn ingest_schema(&self, expanded: &ExpandedPath) -> Result<IngestedSchema, DiagnosticDocument> {
-        let path = expanded.path.as_path();
-        match path.extension().and_then(|ext| ext.to_str()) {
-            Some("yaml") | Some("yml") | Some("json") => {
-                let mut source: SchemaSource =
-                    loader::load_document(path).map_err(|e| single(e.to_string()))?;
+    /// Compiles (YAML) or takes as-is (Turtle) one already-*parsed* schema
+    /// and ingests it into its own named graph. The only store-touching
+    /// step for schemas; everything before it (`discover`) was pure
+    /// parsing, everything after it (closure resolution, `check_schema`)
+    /// reads back what's now in the store.
+    fn compile_and_ingest_schema(
+        &self,
+        file: SchemaFile,
+    ) -> Result<CompiledSchema, DiagnosticDocument> {
+        match file {
+            SchemaFile::Yaml(source) => {
+                let mut source = *source;
                 source.derive_prefixes();
                 let turtle_text =
                     turtle::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)?;
@@ -327,166 +356,147 @@ impl ArchitectureGraph {
                     .map_err(|e| single(e.to_string()))?;
                 self.ingest_turtle(&graph, &turtle_text)
                     .map_err(|e| single(e.to_string()))?;
-                Ok(IngestedSchema {
+                Ok(CompiledSchema {
                     id: source.id,
                     version: source.version,
                     imports: source.imports,
                     graph,
-                    from_directory: expanded.from_directory,
                 })
             }
-            // Turtle path: no `SchemaSource`/compile step — the file's text
-            // already is RDF. `id` comes from the filename (Turtle has no
-            // YAML envelope to carry one), `version` is always empty, and
-            // there is no way to declare imports, so a hand-authored Turtle
-            // schema is always checked against itself alone.
-            Some("ttl") | Some("turtle") => {
-                let text = std::fs::read_to_string(path)
-                    .map_err(|e| single(format!("failed to read {}: {e}", path.display())))?;
-                let id = path
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or("schema")
-                    .to_string();
+            SchemaFile::Turtle { id, text } => {
                 let graph = schema_graph_iri(&id, "").map_err(|e| single(e.to_string()))?;
                 self.ingest_turtle(&graph, &text)
                     .map_err(|e| single(e.to_string()))?;
-                Ok(IngestedSchema {
+                Ok(CompiledSchema {
                     id,
                     version: String::new(),
                     imports: Vec::new(),
                     graph,
-                    from_directory: expanded.from_directory,
                 })
             }
-            _ => Err(single(format!(
-                "unsupported schema file extension: {}",
-                path.display()
-            ))),
         }
     }
 
-    /// Loads one or more models together, *discovering* the full set as it
-    /// goes: each model's `imports:` (see
-    /// `model_source::ModelSource::imports`) names other model *files*,
-    /// resolved relative to its own directory — exactly like `schemas:` —
-    /// so a model composing with others needs no `--model` flag at all;
-    /// `paths` only need to name the file(s) you actually want checked,
-    /// plus anything extra you want available but not necessarily composed
-    /// with (an unreferenced entry is simply unused, same as an
-    /// unreferenced `--schema`).
+    /// Loads and checks one or more models. Stage 1 runs *twice*, for two
+    /// different kinds of file: first every model reachable (transitively,
+    /// via `imports:`) from `model_root_paths`, then — now that every
+    /// model's own `schemas:` list is known — every schema any of them
+    /// names, unioned with `extra_schema_paths` (`--schema`, additive, not
+    /// mandatory). Stage 2 then compiles and checks the schemas first (a
+    /// model's own prefixes are derived by looking their `namespace`/
+    /// `prefix` up directly — no more file reads at this point), then does
+    /// the model-side equivalent: compile, ingest, resolve each model's
+    /// import closure by canonical path (also a plain lookup now), resolve
+    /// any `retract:` into a literal-triple retraction graph (see
+    /// `change_set`), build the data/shapes `GraphView`s, and run
+    /// `checks::check_model`.
     ///
-    /// This is a breadth-first discovery, not a fixed two-phase ingest:
-    /// starting from `paths`, every model's own `import_paths` are queued
-    /// as more work, so a change set built on a change set built on a
-    /// baseline resolves in one call with nothing named at the command
-    /// line beyond the one file you're checking. `paths` are discovered
-    /// (and so end up first in `ingested`) before anything only reachable
-    /// via `imports:`, so the caller can still rely on "the subject is
-    /// first" the same way `load_schemas` guarantees it.
-    ///
-    /// Also *discovers* which schemas to check against, the same way:
-    /// each model names its own schema needs via `schemas:` (see
-    /// `model_source::ModelSource::schemas`), and those — unioned with
-    /// whatever `extra_schema_paths` supplies (`--schema`, additive, not
-    /// mandatory) — together form the schema set every model here is
-    /// checked against. Returns that resolved set alongside the checked
-    /// models, since the caller (`run_model_check_command`) needs both for
-    /// its printed summary.
-    ///
-    /// Returns one `Model` per path *discovered* (given or reached via
-    /// `imports:`), each checked against its own resolved closure — itself
-    /// plus every model it transitively imports, unioned into one data
-    /// view. Reporting only the subject's summary is the caller's choice,
-    /// not something this method decides — same division of
-    /// responsibility as `load_schemas`.
-    ///
-    /// `excluded_ids` is `--noimport`, applied to *both* pools — see
-    /// `load_schemas`'s doc comment for the rule (only ever drops a
-    /// directory-discovered entry). Neither a model's own `schemas:` entry
-    /// nor an `imports:` entry is ever directory-discovered, so
-    /// `--noimport` can't touch either — overriding one means editing the
-    /// model file itself.
+    /// Returns one `Model` per model path *discovered* (given, or reached
+    /// via `imports:`), alongside the resolved schema set, since the
+    /// caller (`run_model_check_command`) needs both for its printed
+    /// summary. Reporting only the subject's summary is the caller's
+    /// choice, not something this method decides.
     pub fn load_models(
         &self,
-        paths: &[ExpandedPath],
-        extra_schema_paths: &[ExpandedPath],
-        excluded_ids: &[String],
+        model_root_paths: &[PathBuf],
+        extra_schema_paths: &[PathBuf],
     ) -> Result<(Vec<Model>, Vec<Schema>), DiagnosticDocument> {
-        // Discovery: breadth-first over the file graph `imports:`
-        // describes. `paths` (the caller's own subject plus --model
-        // operands) are seeded first, so they're ingested — and so appear
-        // in `ingested`, in order — before anything only reachable
-        // transitively; `seen_paths` (canonical) is what keeps a diamond
-        // or a mutual import from being ingested twice or looping forever.
-        let seeds = dedupe_by_path(paths);
-        let mut ingested: Vec<IngestedModel> = Vec::with_capacity(seeds.len());
-        let mut seen_paths: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-        let mut frontier: VecDeque<ExpandedPath> = seeds.into_iter().collect();
+        // Stage 1a — discover every model transitively reachable via
+        // imports:, pure parsing only.
+        let loaded_models = discover(model_root_paths, parse_model_file, model_further_paths)?;
 
-        while let Some(next) = frontier.pop_front() {
-            let canonical = next
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| next.path.clone());
-            if !seen_paths.insert(canonical.clone()) {
-                continue;
+        // Stage 1b — every schema any discovered model names for itself,
+        // plus whatever --schema supplies. A model's own `schemas:` entry
+        // is exactly as explicit as a file named on the command line.
+        let mut schema_root_paths = extra_schema_paths.to_vec();
+        for loaded in &loaded_models {
+            if let ModelFile::Yaml(source) = &loaded.source {
+                let dir = loaded.path.parent().unwrap_or(Path::new(""));
+                schema_root_paths.extend(source.schemas.iter().map(|entry| dir.join(entry)));
             }
-            let model = self.ingest_model(&next, canonical)?;
-            // Each import is exactly as explicit as a file named on the
-            // command line — a model *wrote* this path, no directory swept
-            // it up — so it's never subject to --noimport.
-            frontier.extend(model.import_paths.iter().map(|p| explicit(p)));
-            ingested.push(model);
         }
-
-        ingested.retain(|m| !(m.from_directory && excluded_ids.contains(&m.id)));
-        if let Some(diagnostics) = report_duplicate_ids(&ingested, |m| &m.id, "model") {
-            return Err(diagnostics);
-        }
-
-        // Every schema any ingested model named for itself, plus whatever
-        // --schema supplies. A model's own `schemas:` entry is exactly as
-        // explicit as a file named on the command line — wrapped the same
-        // way, never subject to --noimport.
-        let mut schema_paths: Vec<ExpandedPath> = ingested
-            .iter()
-            .flat_map(|m| m.schema_paths.iter())
-            .map(|p| explicit(p))
-            .collect();
-        schema_paths.extend(extra_schema_paths.iter().map(|p| ExpandedPath {
-            path: p.path.clone(),
-            from_directory: p.from_directory,
-        }));
-        if schema_paths.is_empty() {
+        if schema_root_paths.is_empty() {
             return Err(single(
                 "model check requires at least one schema — declared in a model's own \
                  `schemas:` list, or passed via --schema",
             ));
         }
-        let schemas = self.load_schemas(&schema_paths, excluded_ids)?;
+        let loaded_schemas = discover(&schema_root_paths, parse_schema_file, schema_further_paths)?;
 
-        // Phase 2 — resolve each model's own closure, then check it. No
-        // "missing import" case remains to report here: discovery above
-        // already ingested everything any model's `imports:` names, or
-        // failed loudly (an ordinary "failed to read" diagnostic) trying.
+        // Stage 2 (schemas) — compile, ingest, check.
+        let mut compiled_schemas = Vec::with_capacity(loaded_schemas.len());
+        for entry in loaded_schemas {
+            compiled_schemas.push(self.compile_and_ingest_schema(entry.source)?);
+        }
+        if let Some(diagnostics) = report_duplicate_ids(&compiled_schemas, |s| &s.id, "schema") {
+            return Err(diagnostics);
+        }
         let mut diagnostics = DiagnosticDocument::default();
-        let mut models = Vec::with_capacity(ingested.len());
-        for model in &ingested {
-            let closure = model_closure(&model.path, &ingested);
+        let mut schemas = Vec::with_capacity(compiled_schemas.len());
+        for schema in &compiled_schemas {
+            let closure = match import_closure(&schema.id, &compiled_schemas) {
+                Ok(closure) => closure,
+                Err(missing) => {
+                    diagnostics.push(Diagnostic::new(format!(
+                        "schema {:?} imports {missing:?}, which was not supplied — pass it with --schema",
+                        schema.id
+                    )));
+                    continue;
+                }
+            };
+            let own = checks::GraphView::single(schema.graph.clone());
+            let vocab = checks::GraphView::union(
+                closure
+                    .iter()
+                    .filter_map(|id| compiled_schemas.iter().find(|s| &s.id == id))
+                    .map(|s| s.graph.clone()),
+            );
+            let result = checks::check_schema(&self.store, &own, &vocab);
+            diagnostics.extend(result.diagnostics.diagnostics);
+            schemas.push(Schema {
+                graph: schema.graph.clone(),
+                id: schema.id.clone(),
+                version: schema.version.clone(),
+                element_types: result.element_types,
+                relationship_types: result.relationship_types,
+            });
+        }
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
 
-            // The data view is every model in the closure as one graph —
-            // not each in turn — so an element declared in an imported
-            // model can be a relationship endpoint in the importing model,
-            // and the union's own de-duplication is what makes an add of
-            // the same triple from two operands harmless (see
-            // `checks::GraphView`'s doc comment).
-            let data = checks::GraphView::union(closure.iter().map(|m| m.graph.clone()));
-            // The shapes view is every resolved schema as one graph — not
-            // each in turn — so a shape in one schema may reference a
-            // class in another (a profile's `usesProtocol:
-            // ApplicationInterface -> Protocol`).
-            let shapes = checks::GraphView::union(schemas.iter().map(|s| s.graph.clone()));
+        // Stage 2 (models) — derive each model's prefixes by reading its
+        // named schemas' own headers (just id/namespace/prefix — the same
+        // small read `run_convert_model_command` does, not a full compile
+        // or check), compile, ingest every model before checking any of
+        // them (same reason schemas do this in two passes).
+        let mut compiled_models = Vec::with_capacity(loaded_models.len());
+        for entry in loaded_models {
+            compiled_models.push(self.compile_and_ingest_model(entry.path, entry.source)?);
+        }
+        if let Some(diagnostics) = report_duplicate_ids(&compiled_models, |m| &m.id, "model") {
+            return Err(diagnostics);
+        }
+
+        let shapes = checks::GraphView::union(schemas.iter().map(|s| s.graph.clone()));
+        let mut models = Vec::with_capacity(compiled_models.len());
+        for model in &compiled_models {
+            let closure = model_closure(&model.path, &compiled_models);
+            let mut data = checks::GraphView::union(closure.iter().map(|m| m.graph.clone()));
+
+            if !model.retract.is_empty() {
+                let retraction_graph =
+                    model_retract_graph_iri(&model.id).map_err(|e| single(e.to_string()))?;
+                change_set::resolve_retractions(
+                    &self.store,
+                    &data,
+                    &retraction_graph,
+                    &model.namespace,
+                    &model.retract,
+                )?;
+                data = data.with_retracted([retraction_graph]);
+            }
+
             let result = checks::check_model(&self.store, &data, &shapes);
             if !result.diagnostics.is_empty() {
                 diagnostics.extend(result.diagnostics.diagnostics);
@@ -496,6 +506,7 @@ impl ArchitectureGraph {
             models.push(Model {
                 id: model.id.clone(),
                 log: model.log.clone(),
+                retracted: model.retract.clone(),
                 element_count: result.element_count,
                 relationship_count: result.relationship_count,
             });
@@ -507,111 +518,59 @@ impl ArchitectureGraph {
         Ok((models, schemas))
     }
 
-    /// Ingests one model's triples into its own named graph without
-    /// composing or checking anything — YAML compiled to RDF (`type:`
-    /// references resolved against the model's *own* declared `prefixes`,
-    /// not `schemas` — see `model_compile`'s doc comment), or Turtle taken
-    /// as-is. Part of `load_models`'s discovery walk; `canonical_path` is
-    /// computed once by the caller (needed there anyway, for the
-    /// discovery walk's own seen-set) and threaded through rather than
-    /// recomputed.
-    fn ingest_model(
+    /// Compiles (YAML) or takes as-is (Turtle) one already-*parsed* model
+    /// and ingests it into its own named graph — the model-side mirror of
+    /// `compile_and_ingest_schema`.
+    fn compile_and_ingest_model(
         &self,
-        expanded: &ExpandedPath,
-        canonical_path: PathBuf,
-    ) -> Result<IngestedModel, DiagnosticDocument> {
-        let path = expanded.path.as_path();
-        match path.extension().and_then(|ext| ext.to_str()) {
-            Some("yaml") | Some("yml") => {
-                self.ingest_model_yaml(path, canonical_path, expanded.from_directory)
+        path: PathBuf,
+        file: ModelFile,
+    ) -> Result<CompiledModel, DiagnosticDocument> {
+        match file {
+            ModelFile::Yaml(mut source) => {
+                let model_dir = path.parent().unwrap_or(Path::new(""));
+                let (prefixes, default, _schema_paths) =
+                    derive_prefixes_from_schemas(model_dir, &source.schemas)?;
+                source.prefixes = prefixes;
+                source.default = default;
+                let import_paths: Vec<PathBuf> = source
+                    .imports
+                    .iter()
+                    .map(|entry| {
+                        let joined = model_dir.join(entry);
+                        joined.canonicalize().unwrap_or(joined)
+                    })
+                    .collect();
+                let turtle_text = model_compile::compile_to_turtle(&source)
+                    .map_err(DiagnosticDocument::from_iter)?;
+                let graph = model_graph_iri(&source.id).map_err(|e| single(e.to_string()))?;
+                self.ingest_turtle(&graph, &turtle_text)
+                    .map_err(|e| single(e.to_string()))?;
+                Ok(CompiledModel {
+                    id: source.id,
+                    path,
+                    import_paths,
+                    namespace: source.namespace,
+                    log: source.log,
+                    retract: source.retract,
+                    graph,
+                })
             }
-            Some("ttl") | Some("turtle") => {
-                self.ingest_model_turtle(path, canonical_path, expanded.from_directory)
+            ModelFile::Turtle { id, text } => {
+                let graph = model_graph_iri(&id).map_err(|e| single(e.to_string()))?;
+                self.ingest_turtle(&graph, &text)
+                    .map_err(|e| single(e.to_string()))?;
+                Ok(CompiledModel {
+                    id,
+                    path,
+                    import_paths: Vec::new(),
+                    namespace: String::new(),
+                    log: Vec::new(),
+                    retract: Vec::new(),
+                    graph,
+                })
             }
-            _ => Err(single(format!(
-                "unsupported model file extension: {}",
-                path.display()
-            ))),
         }
-    }
-
-    fn ingest_model_yaml(
-        &self,
-        path: &Path,
-        canonical_path: PathBuf,
-        from_directory: bool,
-    ) -> Result<IngestedModel, DiagnosticDocument> {
-        let mut source: ModelSource =
-            loader::load_document(path).map_err(|e| single(e.to_string()))?;
-        let model_dir = path.parent().unwrap_or_else(|| Path::new(""));
-        let (prefixes, default, schema_paths) =
-            derive_prefixes_from_schemas(model_dir, &source.schemas)?;
-        source.prefixes = prefixes;
-        source.default = default;
-        // `imports:` entries are file paths, resolved relative to this
-        // model's own directory — the same convention as `schemas:` —
-        // canonicalized so `model_closure` can match them by path later
-        // without re-resolving (falling back to the joined-but-unresolved
-        // path if the file doesn't exist yet: `ingest_model` reports that
-        // clearly on its own when discovery gets to it).
-        let import_paths: Vec<PathBuf> = source
-            .imports
-            .iter()
-            .map(|entry| {
-                let joined = model_dir.join(entry);
-                joined.canonicalize().unwrap_or(joined)
-            })
-            .collect();
-        let turtle_text =
-            model_compile::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)?;
-        let graph = model_graph_iri(&source.id).map_err(|e| single(e.to_string()))?;
-        self.ingest_turtle(&graph, &turtle_text)
-            .map_err(|e| single(e.to_string()))?;
-        Ok(IngestedModel {
-            id: source.id,
-            path: canonical_path,
-            import_paths,
-            log: source.log,
-            graph,
-            from_directory,
-            schema_paths,
-        })
-    }
-
-    /// Turtle path: no `ModelSource`/compile step, so no schema-resolution
-    /// happens up front — every model instance's `rdf:type` is checked
-    /// against `schemas`' vocabulary as part of `checks::check_model`
-    /// itself instead, same as a hand-authored Turtle schema relies on
-    /// `checks::check_schema` for everything the YAML compiler would
-    /// otherwise have caught first. There's no YAML envelope to carry
-    /// `imports`/`log`/`schemas`, so a Turtle-authored model always has all
-    /// three empty — it can still be *imported by* another model, just
-    /// never imports one itself, and needs `--schema` to be checked at all.
-    fn ingest_model_turtle(
-        &self,
-        path: &Path,
-        canonical_path: PathBuf,
-        from_directory: bool,
-    ) -> Result<IngestedModel, DiagnosticDocument> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| single(format!("failed to read {}: {e}", path.display())))?;
-        let id = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("model")
-            .to_string();
-        let graph = model_graph_iri(&id).map_err(|e| single(e.to_string()))?;
-        self.ingest_turtle(&graph, &text)
-            .map_err(|e| single(e.to_string()))?;
-        Ok(IngestedModel {
-            id,
-            path: canonical_path,
-            import_paths: Vec::new(),
-            log: Vec::new(),
-            graph,
-            from_directory,
-            schema_paths: Vec::new(),
-        })
     }
 
     /// Parses `turtle` and inserts its triples into `graph` (a named graph,
@@ -625,6 +584,56 @@ impl ArchitectureGraph {
             )
             .map_err(ModelError::from)
     }
+}
+
+/// `(prefixes, default, resolved schema paths)` — `derive_prefixes_from_schemas`'s result.
+pub type DerivedPrefixes = (BTreeMap<String, String>, String, Vec<PathBuf>);
+
+/// Derives a model's `prefixes`/`default` from its `schemas:` list — one
+/// entry per schema *file*, resolved relative to `model_dir`: each schema
+/// contributes its own `(prefix -> namespace)` pair, in the order listed,
+/// with the **first** becoming the implicit default. Reads just each
+/// schema's own header (`namespace`/`prefix`/`references`) — not a full
+/// compile or check — so this is cheap enough to call both from
+/// `load_models`'s Stage 2 and from `run_convert_model_command`, which
+/// needs no full schema load at all. Two schemas that happen to use the
+/// same internal label can't both be named by one model this way (reported
+/// as a diagnostic, never silently shadowed). Also returns each named
+/// schema's resolved path, for callers (`run_convert_model_command`) that
+/// want it without re-deriving it themselves.
+pub fn derive_prefixes_from_schemas(
+    model_dir: &Path,
+    schema_entries: &[String],
+) -> Result<DerivedPrefixes, DiagnosticDocument> {
+    let mut prefixes = BTreeMap::new();
+    let mut default = String::new();
+    let mut schema_paths = Vec::new();
+
+    for entry in schema_entries {
+        let path = model_dir.join(entry);
+        let source: SchemaSource =
+            loader::load_document(&path).map_err(|e| single(e.to_string()))?;
+
+        match prefixes.get(&source.prefix) {
+            Some(existing_namespace) if existing_namespace != &source.namespace => {
+                return Err(single(format!(
+                    "schema {entry:?}'s prefix {:?} collides with another schema this model \
+                     already lists — schemas named together must use distinct prefixes",
+                    source.prefix
+                )));
+            }
+            Some(_) => {} // same label, same namespace — the same schema named twice, harmless
+            None => {
+                if default.is_empty() {
+                    default = source.prefix.clone();
+                }
+                prefixes.insert(source.prefix.clone(), source.namespace.clone());
+            }
+        }
+        schema_paths.push(path.canonicalize().unwrap_or(path));
+    }
+
+    Ok((prefixes, default, schema_paths))
 }
 
 /// Builds the IRI (RDF's URI-like universal identifier) that names the named
@@ -653,38 +662,49 @@ fn model_graph_iri(id: &str) -> Result<NamedNode, ModelError> {
     })
 }
 
+/// The named graph a model's *retraction* triples live in, e.g.
+/// `gulliver:model/epic-to-cerner/retract` — kept separate from the
+/// model's own graph so its triples stay ordinary positive assertions in
+/// the store (see `change_set`'s doc comment) while still being
+/// excludable as one unit via `checks::GraphView::with_retracted`.
+fn model_retract_graph_iri(id: &str) -> Result<NamedNode, ModelError> {
+    NamedNode::new(format!("gulliver:model/{id}/retract")).map_err(|source| {
+        ModelError::InvalidModelGraphIri {
+            id: id.to_string(),
+            source,
+        }
+    })
+}
+
 fn single(message: impl Into<String>) -> DiagnosticDocument {
     DiagnosticDocument::from_iter([Diagnostic::new(message)])
 }
 
-/// One schema's triples in the store, before any checking — phase 1 of
-/// `load_schemas`. Carries the `imports` list so phase 2 can resolve each
-/// schema's closure without re-reading the file, and `from_directory` so
-/// `--noimport` and duplicate-id detection know which entries came from
-/// expanding a directory argument.
-struct IngestedSchema {
+/// One schema's triples in the store, before any checking — Stage 2's
+/// bookkeeping, built once `discover`'s parsed result has been compiled
+/// and ingested. Carries `imports` so closure resolution is a plain
+/// lookup, never a re-read.
+struct CompiledSchema {
     id: String,
     version: String,
     imports: Vec<String>,
     graph: NamedNode,
-    from_directory: bool,
 }
 
-/// Groups `ingested` by id and reports one diagnostic per id claimed by
-/// more than one file — a directory argument makes this newly possible
-/// (two files in it, or a directory entry and an explicit override that
-/// `--noimport` didn't end up excluding, declaring the same id), and it
-/// has to be caught *before* any closure walk: `import_closure`/
-/// `model_closure`'s `find` would otherwise silently pick whichever
-/// happened to come first, masking the very ambiguity this exists to
-/// catch. `kind` is just "schema" or "model", for the message.
+/// Groups `compiled` by id and reports one diagnostic per id claimed by
+/// more than one file — a directory argument makes this possible (two
+/// files in it declaring the same id), and it has to be caught *before*
+/// any closure walk: `import_closure`/`model_closure`'s lookups would
+/// otherwise silently pick whichever happened to come first, masking the
+/// very ambiguity this exists to catch. `kind` is just "schema" or
+/// "model", for the message.
 fn report_duplicate_ids<T>(
-    ingested: &[T],
+    compiled: &[T],
     id_of: impl Fn(&T) -> &String,
     kind: &str,
 ) -> Option<DiagnosticDocument> {
     let mut by_id: HashMap<&str, Vec<&T>> = HashMap::new();
-    for item in ingested {
+    for item in compiled {
         by_id.entry(id_of(item).as_str()).or_default().push(item);
     }
     let mut diagnostics = DiagnosticDocument::default();
@@ -694,8 +714,7 @@ fn report_duplicate_ids<T>(
         let entries = &by_id[id];
         if entries.len() > 1 {
             diagnostics.push(Diagnostic::new(format!(
-                "{kind} id {id:?} was loaded from {} files — use --noimport to drop the one \
-                 discovered from a directory, or remove the duplicate",
+                "{kind} id {id:?} was loaded from {} files — rename or remove the duplicate",
                 entries.len()
             )));
         }
@@ -716,9 +735,9 @@ fn report_duplicate_ids<T>(
 /// genuinely requires acyclicity, and a mutual import is a coherent thing to
 /// write (two schemas that reference each other's classes) — it's only
 /// inheritance that must stay acyclic.
-fn import_closure(start: &str, available: &[IngestedSchema]) -> Result<Vec<String>, String> {
+fn import_closure(start: &str, available: &[CompiledSchema]) -> Result<Vec<String>, String> {
     let mut closure = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut frontier = vec![start.to_string()];
 
     while let Some(id) = frontier.pop() {
@@ -734,43 +753,38 @@ fn import_closure(start: &str, available: &[IngestedSchema]) -> Result<Vec<Strin
     Ok(closure)
 }
 
-/// One model's triples in the store, before any composition/checking —
-/// discovered by `load_models`'s breadth-first walk. `path` is this
+/// One model's triples in the store, before any checking — Stage 2's
+/// bookkeeping, the model-side mirror of `CompiledSchema`. `path` is this
 /// model's own canonical path (how `model_closure` finds it again) and
 /// `import_paths` are its `imports:` entries already resolved to canonical
-/// paths (see `ingest_model_yaml`) — together they're what make discovery
-/// a plain graph walk over the filesystem, no id lookup needed until
-/// `report_duplicate_ids`. `log` survives into the `Model` handle
-/// untouched; `from_directory` is why `IngestedSchema` carries it too; and
-/// `schema_paths` — this model's own resolved schema needs (see
-/// `derive_prefixes_from_schemas`) — is gathered by `load_models` into the
-/// set every model here is checked against.
-struct IngestedModel {
+/// paths, so the closure walk below is a plain graph walk over paths
+/// already known, never a re-read. `namespace` is needed to resolve
+/// `retract:`'s bare ids into full subject IRIs (see `change_set`); `log`
+/// survives into the `Model` handle untouched.
+struct CompiledModel {
     id: String,
     path: PathBuf,
     import_paths: Vec<PathBuf>,
+    namespace: String,
     log: Vec<String>,
+    retract: Vec<String>,
     graph: NamedNode,
-    from_directory: bool,
-    schema_paths: Vec<PathBuf>,
 }
 
-/// Every ingested model reachable from `start`'s own `import_paths`,
+/// Every compiled model reachable from `start`'s own `import_paths`,
 /// transitively — the model-side data-view closure, walked by *path*
 /// rather than id (that's the graph `imports:` actually describes; an id
-/// only exists once a path has already resolved to one). Unlike
-/// `import_closure`, there's no "missing" case to report here in the
-/// normal course of things: `load_models`'s discovery walk has already
-/// ingested every path any model's `imports:` names before this ever
-/// runs, or already failed loudly (an ordinary "failed to read"
-/// diagnostic) trying to. A lookup that still misses — it shouldn't — is
-/// simply skipped rather than treated as an error.
+/// only exists once a path has already resolved to one). There's no
+/// "missing" case to report here: `load_models`'s discovery phase already
+/// ingested every path any model's `imports:` names, or already failed
+/// loudly (an ordinary "failed to read" diagnostic) trying to. A lookup
+/// that still misses — it shouldn't — is simply skipped.
 ///
 /// The seen-set makes an import cycle terminate rather than hang, same
 /// rationale as `import_closure`.
-fn model_closure<'a>(start: &Path, available: &'a [IngestedModel]) -> Vec<&'a IngestedModel> {
+fn model_closure<'a>(start: &Path, available: &'a [CompiledModel]) -> Vec<&'a CompiledModel> {
     let mut result = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut frontier = vec![start.to_path_buf()];
 
     while let Some(path) = frontier.pop() {
@@ -799,9 +813,10 @@ fn model_closure<'a>(start: &Path, available: &'a [IngestedModel]) -> Vec<&'a In
 /// contract.
 pub struct Schema {
     /// Which named graph this schema's triples live in — needed by
-    /// `load_model`/`check_model` to query its shapes, but not the kind of
-    /// thing a command ever prints, so it stays `pub(crate)` rather than
-    /// `pub`: `oxigraph::model::NamedNode` must not leak past this module.
+    /// `load_models`/`check_model` to query its shapes, but not the kind
+    /// of thing a command ever prints, so it stays `pub(crate)` rather
+    /// than `pub`: `oxigraph::model::NamedNode` must not leak past this
+    /// module.
     pub(crate) graph: NamedNode,
     pub id: String,
     pub version: String,
@@ -821,6 +836,10 @@ pub struct Model {
     /// Turtle-authored model (no YAML envelope to carry it) or a model that
     /// simply never declared one.
     pub log: Vec<String>,
+    /// Element/relationship ids this model retracted, carried straight
+    /// through from `ModelSource::retract` — empty for an ordinary model
+    /// with nothing removed. See `change_set`.
+    pub retracted: Vec<String>,
     pub element_count: usize,
     pub relationship_count: usize,
 }
