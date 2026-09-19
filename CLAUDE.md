@@ -213,31 +213,35 @@ Command output is **YAML by default** (subject to flags).
 ## Target CLI shape
 
 ```
-gulliver schema check archimate.schema.yaml
-gulliver schema check interface-profile.schema.yaml --schema archimate.schema.yaml --schema fhir.schema.yaml
-gulliver schema convert archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
+gulliver schema archimate.schema.yaml
+gulliver schema interface-profile.schema.yaml --schema archimate.schema.yaml --schema fhir.schema.yaml
 gulliver model health-care.yaml                 # loads + checks; schemas named in its own `schemas:`
 gulliver model health-care.yaml --check         # same thing, explicit — --check is the default action
 gulliver model health-care.yaml --test fixture.yaml   # fitness tests (stub) instead of/alongside --check
 gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing a .ttl model still needs it for
-gulliver model convert health-care.yaml         # separate subcommand — prints compiled Turtle, no check
+gulliver convert schema archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
+gulliver convert model health-care.yaml         # same idea, for a model
 gulliver doc [topic]
 ```
 
-`schema` stays subcommand-nested (`check`/`convert`, "noun verb"). `model`
-is *not*: `gulliver model <path>` loads and (by default) checks a model
-directly, no subcommand keyword needed — `--check`/`--test` pick the
-action, matching how little a YAML model needs declared on the command
-line already (see below). `convert` is the one thing that stays a real
-subcommand under `model` (`gulliver model convert <path>`): its output
-(raw Turtle) is a different shape entirely, not a check outcome, so it
-doesn't belong behind an output-format flag on the same command.
+Neither `schema` nor `model` is subcommand-nested any more: each is
+`gulliver <noun> <path>` plus flags (`--check` on both, `--test` only on
+`model`) — `--check` is the default action either way, present on
+`schema` mainly for symmetry with `model` since there's nothing else
+`schema` can currently do. `convert` is the one thing that stays a
+top-level command of its own, taking the noun as a subcommand
+(`gulliver convert schema <path>` / `gulliver convert model <path>`):
+its output (raw Turtle) is a different shape entirely, not a check
+outcome, so it doesn't belong behind an output-format flag on `schema`/
+`model` — and pulling it out entirely (rather than nesting it under each
+noun) is what let `schema`/`model` become flat, flag-only commands with
+no clap ambiguity between a bare path and a subcommand keyword.
 
 **Resolved (Phase 3):** there is no bare `model <path> --schema ...`
 command *for checking a schema against a model file list* — that's what
 `model check` used to mean before the "tidy up" pass below collapsed it
 into the bare `model <path>` shape; loading and checking a model happens
-in one step either way, mirroring `gulliver schema check`'s load-and-check
+in one step either way, mirroring `gulliver schema`'s own load-and-check
 shape. `model test` (Roadmap item 9, fitness tests) is still a stub,
 folded into `--test <fixture>` on the same command.
 
@@ -258,6 +262,11 @@ file. `check`/`test` collapsed from subcommands into flags on the bare
 `model <path>` command (see "Target CLI shape" above) — the underlying
 library functions (`run_model_check_command`) shed the now-dead
 `model_import_paths` parameter entirely, not just the CLI flag.
+`schema check`/`schema convert` and `model convert` were also
+restructured the same pass: `schema` dropped its own `check`/`convert`
+subcommand nesting (mirroring `model`'s), and `convert` moved out to a
+top-level command of its own, taking the noun as a subcommand
+(`gulliver convert schema|model <path>`) — see "Target CLI shape" above.
 
 **Since Phase 5/6:** a model may also declare `retract:` — bare (or
 `label:id`-qualified, reaching a labeled `imports:` entry directly) ids

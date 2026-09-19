@@ -12,18 +12,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Schema operations.
-    Schema {
-        #[command(subcommand)]
-        action: SchemaAction,
-    },
+    /// Load a schema (.yaml/.yml, or .ttl/.turtle directly) and check it.
+    /// `--check` is the only action there is — present for symmetry with
+    /// `model`, not because anything else could be selected instead.
+    Schema(SchemaArgs),
 
-    /// Model operations. `gulliver model <path>` loads a model — a YAML
-    /// model needs no flags at all, everything it needs is declared in the
-    /// file itself (`schemas:`/`imports:`) — and `--check`/`--test` pick
-    /// what to do with it. `convert` is a separate subcommand: its output
-    /// (raw Turtle) is a different shape entirely, not a check outcome.
+    /// Load a model — a YAML model needs no flags at all, everything it
+    /// needs is declared in the file itself (`schemas:`/`imports:`) —
+    /// then `--check`/`--test` pick what to do with it.
     Model(ModelArgs),
+
+    /// Compile a schema or model straight to Turtle text, without
+    /// ingesting or validating it — a separate top-level command, not a
+    /// flag on `schema`/`model`, since its output (raw Turtle) is a
+    /// different shape entirely, not a check outcome.
+    Convert {
+        #[command(subcommand)]
+        target: ConvertTarget,
+    },
 
     /// Show built-in documentation. Omit the topic to list what's available.
     Doc {
@@ -33,12 +39,25 @@ enum Command {
 }
 
 #[derive(Args)]
+struct SchemaArgs {
+    /// Path to a schema file.
+    path: String,
+    /// Check the schema. This is the default action regardless of whether
+    /// it's given — there's nothing else `schema` can do yet.
+    #[arg(long)]
+    check: bool,
+    /// Schemas this one declares in `imports:` (repeatable) — a file, or a
+    /// directory of `.yaml`/`.yml`/`.ttl`/`.turtle` files (not recursive).
+    /// Loaded so its references resolve; only the schema at `path` is
+    /// reported on.
+    #[arg(long = "schema")]
+    imports: Vec<String>,
+}
+
+#[derive(Args)]
 struct ModelArgs {
-    #[command(subcommand)]
-    action: Option<ModelAction>,
-    /// Path to a model file (.yaml/.yml/.json). Required unless a
-    /// subcommand (`convert`) is given instead.
-    path: Option<String>,
+    /// Path to a model file (.yaml/.yml/.json, or .ttl/.turtle directly).
+    path: String,
     /// Check the model against the schemas it names in its own `schemas:`
     /// (see `gulliver doc yaml-model`). This is the default action when
     /// neither `--check` nor `--test` is given.
@@ -59,34 +78,19 @@ struct ModelArgs {
 }
 
 #[derive(Subcommand)]
-enum SchemaAction {
-    /// Load and validate a schema (.yaml/.yml, or .ttl/.turtle directly).
-    Check {
-        /// Path to a schema file.
-        path: String,
-        /// Schemas this one declares in `imports:` (repeatable) — a file, or
-        /// a directory of `.yaml`/`.yml`/`.ttl`/`.turtle` files (not
-        /// recursive). Loaded so its references resolve; only the schema at
-        /// `path` is reported on.
-        #[arg(long = "schema")]
-        imports: Vec<String>,
-    },
-    /// Compile a schema straight to Turtle text, without ingesting or
-    /// validating it. Prints the Turtle itself, not a YAML summary — pipe
-    /// or redirect it to save as a `.ttl` file.
-    Convert {
+enum ConvertTarget {
+    /// Compile a schema straight to Turtle text. Prints the Turtle
+    /// itself, not a YAML summary — pipe or redirect it to save as a
+    /// `.ttl` file.
+    Schema {
         /// Path to a schema file (.yaml/.yml/.json — already-Turtle input
         /// is rejected, there's nothing to convert).
         path: String,
     },
-}
-
-#[derive(Subcommand)]
-enum ModelAction {
-    /// Compile a model straight to Turtle text, without ingesting or
-    /// validating it. Needs no `--schema` — conversion resolves `type:`
-    /// references against the model's own `prefixes`, not a loaded schema.
-    Convert {
+    /// Compile a model straight to Turtle text. Needs no `--schema` —
+    /// conversion resolves `type:` references against the model's own
+    /// `prefixes`, not a loaded schema.
+    Model {
         /// Path to a model file (.yaml/.yml/.json).
         path: String,
     },
@@ -95,40 +99,35 @@ enum ModelAction {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Schema { action } => match action {
-            SchemaAction::Check { path, imports } => run_schema_check(&path, &imports),
-            SchemaAction::Convert { path } => {
+        Command::Schema(args) => run_schema_check(&args.path, &args.imports),
+        Command::Model(args) => {
+            if let Some(fixture) = &args.test {
+                println!(
+                    "(stub) would run tests {fixture} against model: {}",
+                    args.path
+                );
+            }
+            // `--check` is the default action — it only needs to be
+            // skipped when `--test` was given on its own (test-only).
+            if args.check || args.test.is_none() {
+                run_model_check(&args.path, &args.schemas)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Command::Convert { target } => match target {
+            ConvertTarget::Schema { path } => {
                 run_convert(gulliver::run_convert_schema_command(Path::new(&path)))
             }
-        },
-        Command::Model(args) => match args.action {
-            Some(ModelAction::Convert { path }) => {
+            ConvertTarget::Model { path } => {
                 run_convert(gulliver::run_convert_model_command(Path::new(&path)))
-            }
-            None => {
-                let Some(path) = args.path else {
-                    eprintln!(
-                        "error: a model path is required (or use `gulliver model convert <path>`)"
-                    );
-                    return ExitCode::FAILURE;
-                };
-                if let Some(fixture) = &args.test {
-                    println!("(stub) would run tests {fixture} against model: {path}");
-                }
-                // `--check` is the default action — it only needs to be
-                // skipped when `--test` was given on its own (test-only).
-                if args.check || args.test.is_none() {
-                    run_model_check(&path, &args.schemas)
-                } else {
-                    ExitCode::SUCCESS
-                }
             }
         },
         Command::Doc { topic } => run_doc(topic.as_deref()),
     }
 }
 
-/// CLI entry point for `gulliver schema check <path>`: runs the library
+/// CLI entry point for `gulliver schema <path>`: runs the library
 /// pipeline, then prints whichever of the two outcomes came back as YAML,
 /// mapping it to a process exit code. This is the only place a
 /// `Schema`/diagnostic pair gets rendered to text.
@@ -181,7 +180,7 @@ fn run_doc(topic: Option<&str>) -> ExitCode {
     }
 }
 
-/// Shared tail for `gulliver schema convert`/`gulliver model convert`.
+/// Shared tail for `gulliver convert schema`/`gulliver convert model`.
 /// Unlike every other command, the success case is the Turtle text itself,
 /// printed as-is — not a YAML summary — since the whole point is to see
 /// (or save) exactly what got compiled. Only the failure path goes through

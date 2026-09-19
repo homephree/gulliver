@@ -4,7 +4,7 @@ Gulliver's schema representation *is* RDF+SHACL — YAML/JSON authoring
 (see [`yaml-schema.md`](yaml-schema.md)) is just a convenience layer that
 compiles down to it. If you'd rather hand-author Turtle directly, or already
 have a schema published as RDF, load it straight with
-`gulliver schema check my-schema.ttl` (or `.turtle`) and skip the YAML step
+`gulliver schema my-schema.ttl` (or `.turtle`) and skip the YAML step
 entirely. Nothing distinguishes a hand-written `.ttl` schema from a compiled
 one once it's in the store — both are checked the same way.
 
@@ -168,7 +168,7 @@ either one and Gulliver reports the same element and relationship types.)
 ## Seeing the result
 
 ```
-gulliver schema check my-schema.ttl
+gulliver schema my-schema.ttl
 ```
 
 Same command as YAML, dispatched by file extension (`.ttl`/`.turtle` vs.

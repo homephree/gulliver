@@ -356,7 +356,7 @@ required overall, from `schemas:` (or, for a `.ttl`/`.turtle` model only,
 would be nothing to check conformance against.
 
 To see the actual compiled Turtle instead — e.g. to check how `schemas:`
-resolved into prefixes — use `gulliver model convert hospital-baseline.yaml`,
+resolved into prefixes — use `gulliver convert model hospital-baseline.yaml`,
 a separate subcommand (not a flag, since its output is Turtle text, not a
 YAML summary). It needs no `--schema` **flag** either: it does still read
 (never compile or check) each schema `schemas:` names, since that's where
