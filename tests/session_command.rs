@@ -1,0 +1,229 @@
+//! Integration tests for `gulliver::session::Session` — the shared core
+//! behind the REPL and MCP server (Roadmap item 7). Exercises the
+//! operations directly, the same way the REPL/MCP layers themselves will,
+//! rather than through either front end.
+
+use gulliver::session::{SchemaLabel, Session};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+#[test]
+fn a_freshly_built_change_set_checks_cleanly() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .expect("schema file exists");
+    session.set_id("session-fresh-test");
+    session.set_namespace("https://example.org/session-fresh-test#");
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .expect("first use of this id should succeed");
+
+    let summary = session
+        .check()
+        .expect("a well-formed change set should check cleanly");
+    assert_eq!(summary.model_id, "session-fresh-test");
+    assert_eq!(summary.element_count, 1);
+    assert_eq!(summary.relationship_count, 0);
+}
+
+#[test]
+fn adding_the_same_id_twice_is_rejected() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+
+    let error = session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .expect_err("a duplicate id should be rejected immediately, not deferred to check");
+    assert!(error.message.contains("already added this session"));
+}
+
+#[test]
+fn deleting_a_session_added_element_removes_it() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+
+    session
+        .delete("actor1")
+        .expect("a session-added element should be deletable");
+    assert_eq!(session.list().element_count, 0);
+}
+
+#[test]
+fn deleting_something_never_added_this_session_suggests_retract() {
+    let mut session = Session::new();
+    let error = session
+        .delete("not-mine")
+        .expect_err("deleting an id this session never added should be rejected");
+    assert!(error.message.contains("use `retract` instead"));
+}
+
+#[test]
+fn retracting_a_session_added_id_suggests_delete() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+
+    let error = session
+        .retract("actor1")
+        .expect_err("retracting something added this session should be rejected");
+    assert!(error.message.contains("use `delete` instead"));
+}
+
+#[test]
+fn loading_a_nonexistent_path_is_rejected_immediately() {
+    let mut session = Session::new();
+    let error = session
+        .load_model(Path::new("/does/not/exist.yaml"), None)
+        .expect_err("a nonexistent path should be rejected without waiting for check");
+    assert!(error.message.contains("failed to read"));
+}
+
+#[test]
+fn use_default_does_not_retroactively_reinterpret_earlier_elements() {
+    // The eager-qualification design's whole point: actor1 is added while
+    // archimate-lite is the default, then fhir-lite becomes the default —
+    // if actor1's type were stored bare instead of pre-qualified, it would
+    // now incorrectly try to resolve as fhir:BusinessActor (undeclared)
+    // and fail to check.
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .load_schema(
+            &fixture("fhir-lite.schema.yaml"),
+            SchemaLabel::Named("fhir".to_string()),
+        )
+        .unwrap();
+    session.set_id("use-default-test");
+    session.set_namespace("https://example.org/use-default-test#");
+
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+
+    session.use_default("fhir").expect("fhir is a loaded label");
+
+    let mut patient_props = BTreeMap::new();
+    patient_props.insert("name".to_string(), vec!["Jones".to_string()]);
+    session
+        .add_element("patient1", "Patient", patient_props)
+        .unwrap();
+
+    let summary = session
+        .check()
+        .expect("both elements should still resolve against their own original default");
+    assert_eq!(summary.element_count, 2);
+}
+
+#[test]
+fn use_default_rejects_an_unknown_label() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    let error = session
+        .use_default("ghost")
+        .expect_err("a label nothing was loaded under should be rejected");
+    assert!(error.message.contains("no loaded schema has label"));
+}
+
+#[test]
+fn a_change_set_can_reach_a_labeled_import_without_sharing_its_namespace() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+        .unwrap();
+    session.set_id("session-retract-test");
+    session.set_namespace("https://example.org/session-retract-test#");
+
+    session.retract("baseline:ambulance-clinician").unwrap();
+    session.retract("baseline:serving-1").unwrap();
+    session
+        .add_element("paramedic", "BusinessActor", BTreeMap::new())
+        .unwrap();
+    session
+        .add_relationship(
+            "serving-2",
+            "serving",
+            "baseline:summary-service",
+            "paramedic",
+        )
+        .unwrap();
+
+    let summary = session
+        .check()
+        .expect("a labeled retraction plus a cross-import relationship should check cleanly");
+    // baseline's cap-integrated-record + summary-service survive,
+    // ambulance-clinician is retracted, paramedic is this session's own.
+    assert_eq!(summary.element_count, 3);
+    // baseline's serving-1 is retracted; serving-2 is this session's own.
+    assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
+fn save_writes_a_file_that_checks_cleanly_through_the_ordinary_pipeline() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session.set_id("session-save-test");
+    session.set_namespace("https://example.org/session-save-test#");
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+    session.note("added actor1 by hand");
+
+    let path = std::env::temp_dir().join("gulliver_session_save_test.yaml");
+    session
+        .save(&path)
+        .expect("saving to a writable path should succeed");
+
+    let summary = gulliver::run_model_check_command(&path, &[])
+        .expect("the saved file should check cleanly through the ordinary CLI pipeline");
+    assert_eq!(summary.model_id, "session-save-test");
+    assert_eq!(summary.element_count, 1);
+    assert_eq!(summary.log, vec!["added actor1 by hand".to_string()]);
+}
+
+#[test]
+fn list_reports_the_current_state() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+    session.retract("some-base-id").unwrap();
+
+    let summary = session.list();
+    assert_eq!(summary.schemas.len(), 1);
+    assert_eq!(summary.element_count, 1);
+    assert_eq!(summary.relationship_count, 0);
+    assert_eq!(summary.retract, vec!["some-base-id".to_string()]);
+}

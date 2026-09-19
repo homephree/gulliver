@@ -147,6 +147,7 @@ Minimal dependency set — do **not** add more without reason:
 | `serde-saphyr` | YAML deserialization             |
 | `thiserror`    | structured internal errors       |
 | `oxigraph`     | RDF store + SPARQL (`default-features = false` — in-memory only, no rocksdb) |
+| `rmcp`, `tokio` | MCP server (`mcp.rs`) — `optional = true`, only pulled in by the `mcp` Cargo feature; see below |
 
 Gulliver wraps an RDF toolset rather than defining a native metamodel format
 — see "RDF wrapping design.md". `oxigraph` has no built-in SHACL, and model
@@ -164,7 +165,19 @@ Rust SHACL ecosystem matures. `arrow` for simulation is still added only
 when that phase arrives.
 
 Use Rust's **standard test framework** (`#[test]`, `cargo test`). No graph
-library, async runtime, external schema validator, or codegen at this stage.
+library, external schema validator, or codegen at this stage.
+
+**The one deliberate exception to "minimal dependency set":** the MCP
+server (`mcp.rs`, Roadmap item 7) needs `rmcp` (the official Rust MCP SDK)
+and, transitively, `tokio` — real, accepted dependency weight in exchange
+for spec compliance we'd otherwise own by hand. Both are `optional = true`
+in `Cargo.toml`, enabled only by the `mcp` feature (`cargo build --features
+mcp`) — the default `cargo build`/`cargo test` (used for everything else in
+this repo) stay exactly as fast and dependency-light as before; `mcp.rs`
+and its `pub mod mcp;` line in `lib.rs` are `#[cfg(feature = "mcp")]`. The
+REPL (`repl.rs`), by contrast, is a plain blocking stdin/stdout loop over
+the same `session::Session` core — genuinely no new dependency, matching
+the rest of the codebase's synchronous style.
 
 ### YAML parser note
 
@@ -180,10 +193,13 @@ swapping the parser later is a one-file change. `noyalib` (with its
 ```
 src/
   main.rs               # thin CLI adapter: parse args, dispatch, print, set exit code
-  lib.rs                # library root; the run_*_command functions main.rs calls
+  lib.rs                # library root; the run_*_command functions main.rs calls, render_yaml
   loader.rs             # load_document<T>(path) -> Result<T, LoadError>; picks decoder by extension
   diagnostic.rs          # Diagnostic, DiagnosticDocument — every command's failure shape
   docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
+  session.rs              # Session — an in-progress ModelSource; the shared core behind repl.rs/mcp.rs
+  repl.rs                 # text front end over Session (Roadmap item 7) — no new dependencies
+  mcp.rs                  # MCP front end over Session, #[cfg(feature = "mcp")] — rmcp/tokio live here only
   model/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops here
     schema_source.rs        # SchemaSource: YAML-facing schema shape
@@ -221,6 +237,8 @@ gulliver model health-care.yaml --test fixture.yaml   # fitness tests (stub) ins
 gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing a .ttl model still needs it for
 gulliver convert schema archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
+gulliver repl [health-care.yaml]                # interactive session — see `session.rs`/`repl.rs`
+gulliver mcp                                    # MCP stdio server (needs --features mcp)
 gulliver doc [topic]
 ```
 
@@ -276,6 +294,22 @@ graph excluded from every read of that model's view before `check_model`
 runs. "A model is a change set with nothing retracted" — see
 `PHASE-5.md` and `docs/yaml-model.md`'s `retract:` section.
 
+**Since Roadmap item 7 ("interactive mode"):** `gulliver repl`/`gulliver
+mcp` build a change set one operation at a time, via a shared
+`session::Session` core — a `Session` *is* an in-progress `ModelSource`
+(`load model`/`load schema` push onto `imports`/`schemas`, `add
+element`/`add relationship` push onto `elements`/`relationships`,
+`retract` pushes onto `retract`), and `check` reuses
+`run_model_check_command` unmodified via a temp-file round trip rather
+than any bespoke in-memory discovery path. `ModelSource`/`ElementSource`/
+`RelationshipSource` gained `Serialize` for this (the derived fields stay
+`#[serde(skip)]`, so they never leak into a saved file) — the writer was
+already there, `serde_saphyr::to_string`, same as every other command's
+YAML output. A `type:` reference is resolved and stored fully qualified
+the moment it's added (never left bare), because `use <label>` can move
+which schema is `default` later, and an already-added element must not
+silently reinterpret when it does.
+
 ## Conventions
 
 - Errors: use `thiserror` for library error enums; return `Result`, don't panic
@@ -297,9 +331,13 @@ identity is set locally to `homephree <github@homephree.org>`.
 3. Read a model file mapping to a schema (with import relation) — done
 4. Test model against schema — done (hand-rolled shape evaluation,
    `checks::check_model`)
-5. **Compose schemas with `add`**  ← current phase
-6. Change set definition
-7. Interactive mode
+5. Compose schemas with `add` — done (`imports:` is the real mechanism;
+   `model add`/`merge`/`remove` CLI verbs are still items 10/11, not yet
+   built)
+6. Change set definition — done ("a model is a change set with nothing
+   retracted", `retract:`, self-declared `schemas:`/`imports:` labels)
+7. **Interactive mode** — done (`session::Session`, `gulliver repl`,
+   `gulliver mcp`)  ← current phase
 8. Views — text, then `.dot`/graphviz
 9. Fitness tests
 10. `merge` command

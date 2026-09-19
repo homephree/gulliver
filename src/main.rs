@@ -1,4 +1,5 @@
 use clap::{Args, Parser, Subcommand};
+use gulliver::render_yaml;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -30,6 +31,19 @@ enum Command {
         #[command(subcommand)]
         target: ConvertTarget,
     },
+
+    /// Enter an interactive session for building a change set one
+    /// operation at a time (Roadmap item 7) — `gulliver doc repl` for the
+    /// command grammar. `path`, if given, is loaded first, the same as
+    /// typing `load model <path>` as the session's first command.
+    Repl { path: Option<String> },
+
+    /// Starts the MCP stdio server (Roadmap item 7) — the same
+    /// operations as `repl`, exposed as MCP tool calls instead of typed
+    /// commands. Requires the crate to have been built with `--features
+    /// mcp`; this is the only place `rmcp`/`tokio` are used at all.
+    #[cfg(feature = "mcp")]
+    Mcp,
 
     /// Show built-in documentation. Omit the topic to list what's available.
     Doc {
@@ -123,6 +137,29 @@ fn main() -> ExitCode {
                 run_convert(gulliver::run_convert_model_command(Path::new(&path)))
             }
         },
+        Command::Repl { path } => {
+            let mut session = gulliver::session::Session::new();
+            if let Some(path) = &path
+                && let Err(diagnostic) = session.load_model(Path::new(path), None)
+            {
+                eprintln!("{}", diagnostic.message);
+                return ExitCode::FAILURE;
+            }
+            gulliver::repl::run(session);
+            ExitCode::SUCCESS
+        }
+        #[cfg(feature = "mcp")]
+        Command::Mcp => {
+            let runtime =
+                tokio::runtime::Runtime::new().expect("failed to start the async runtime");
+            match runtime.block_on(gulliver::mcp::serve()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("mcp server error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Command::Doc { topic } => run_doc(topic.as_deref()),
     }
 }
@@ -196,10 +233,4 @@ fn run_convert(result: Result<String, gulliver::diagnostic::DiagnosticDocument>)
             ExitCode::FAILURE
         }
     }
-}
-
-/// Serializes any command output type to YAML text for printing.
-fn render_yaml<T: serde::Serialize>(value: &T) -> String {
-    serde_saphyr::to_string(value)
-        .unwrap_or_else(|e| format!("(failed to render YAML output: {e})\n"))
 }

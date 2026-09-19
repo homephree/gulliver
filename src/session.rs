@@ -1,0 +1,378 @@
+//! The shared core behind both the REPL (`repl.rs`) and the MCP server
+//! (`mcp.rs`, feature-gated): an in-progress change set, built up one
+//! operation at a time, that can be checked or saved at any point.
+//!
+//! **A `Session` *is* an in-progress `model::model_source::ModelSource`.**
+//! `load_model`/`load_schema` push onto `imports`/`schemas`; `add_element`/
+//! `add_relationship` push onto `elements`/`relationships`; `retract`
+//! pushes onto `retract`. Nothing new to invent — `ModelSource` already
+//! has every field a change set needs, and it round-trips to YAML exactly
+//! (`Serialize`, added alongside this module) via the same
+//! `serde_saphyr::to_string` `main.rs::render_yaml` already uses for every
+//! other command's output.
+//!
+//! **`check` reuses `run_model_check_command` unmodified**, via a temp
+//! file: serialize the in-progress source, write it to a scratch path,
+//! run the exact pipeline every other model check already goes through.
+//! `load_model`/`load_schema` resolve their path to an *absolute* one
+//! immediately, specifically so this works regardless of where the
+//! scratch file (or an eventual `save` target) ends up — see their own
+//! doc comments.
+//!
+//! Deliberately *not* duplicated here: the schemas:/imports: label
+//! collision checks, charset validation, and conformance checking that
+//! `model::mod::derive_prefixes_from_schemas`/`model_compile`/
+//! `checks::check_model` already do. `check` is the single place all of
+//! that gets decided (CLAUDE.md: "one validation path, not two") — a
+//! `Session` only rejects things eagerly when the mistake is both
+//! unambiguous and would otherwise surface as a confusing failure buried
+//! inside a `check` run (a nonexistent path, a duplicate id, retracting
+//! something you added this session instead of deleting it).
+
+use crate::diagnostic::{Diagnostic, DiagnosticDocument};
+use crate::loader;
+use crate::model::model_source::{ElementSource, ModelSource, RelationshipSource};
+use crate::model::schema_source::SchemaSource;
+use crate::{ModelCheckSummary, run_model_check_command};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The label a `load_schema` entry gets, mirroring `schemas:`'s own
+/// `"<default|label> <path>"` grammar (`model_source::ModelSource::schemas`).
+pub enum SchemaLabel {
+    /// This becomes *the* default — a bare `type:` resolves against it.
+    Default,
+    /// Reachable only as `label:Name`.
+    Named(String),
+}
+
+/// Read-only snapshot of a `Session`'s current state — what `list` prints.
+#[derive(Debug, Serialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub namespace: String,
+    pub schemas: Vec<String>,
+    pub imports: Vec<String>,
+    pub element_count: usize,
+    pub relationship_count: usize,
+    pub retract: Vec<String>,
+    pub log: Vec<String>,
+}
+
+/// See `Session::check`'s doc comment.
+static SCRATCH_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub struct Session {
+    source: ModelSource,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Session {
+    /// A fresh, empty change set — no id/namespace/schemas/imports yet.
+    pub fn new() -> Self {
+        Self {
+            source: ModelSource {
+                id: String::new(),
+                namespace: String::new(),
+                schemas: Vec::new(),
+                prefixes: BTreeMap::new(),
+                default: String::new(),
+                imports: Vec::new(),
+                import_prefixes: BTreeMap::new(),
+                log: Vec::new(),
+                retract: Vec::new(),
+                elements: Vec::new(),
+                relationships: Vec::new(),
+            },
+        }
+    }
+
+    /// Resolves `path` to an absolute path (the one validation done here —
+    /// canonicalizing requires the file to actually exist — everything
+    /// else about whether it's a *usable* model is `check`'s job) and adds
+    /// it to `imports:`, optionally labeled so `source:`/`target:`/
+    /// `retract:` can reach into it as `label:id` later. Paths are stored
+    /// absolute, not relative to this session's own (nonexistent, until
+    /// `save`) file location — see the module doc comment.
+    pub fn load_model(&mut self, path: &Path, label: Option<&str>) -> Result<(), Diagnostic> {
+        let absolute = canonicalize(path)?;
+        let entry = match label {
+            Some(label) => format!("{label} {}", absolute.display()),
+            None => absolute.display().to_string(),
+        };
+        self.source.imports.push(entry);
+        Ok(())
+    }
+
+    /// The schema-side mirror of `load_model` — adds to `schemas:`. Whether
+    /// this collides with an existing `default`/label is left to `check`
+    /// (see the module doc comment); the only thing validated immediately
+    /// is that the path resolves to a real file.
+    pub fn load_schema(&mut self, path: &Path, label: SchemaLabel) -> Result<(), Diagnostic> {
+        let absolute = canonicalize(path)?;
+        let label = match label {
+            SchemaLabel::Default => "default".to_string(),
+            SchemaLabel::Named(label) => label,
+        };
+        self.source
+            .schemas
+            .push(format!("{label} {}", absolute.display()));
+        Ok(())
+    }
+
+    /// Adds an element. A bare (unqualified) `type_name` is resolved
+    /// against whichever `schemas:` entry is *currently* tagged `default`
+    /// and stored fully qualified — see the module doc comment on why
+    /// (`use_default` can move the default later; an already-added
+    /// element must not silently reinterpret when it does). Rejects a
+    /// duplicate id immediately — `model_compile.rs` would reject it too,
+    /// but at `check` time, buried in a temp-file compile; catching it
+    /// here is cheap and immediate.
+    pub fn add_element(
+        &mut self,
+        id: &str,
+        type_name: &str,
+        properties: BTreeMap<String, Vec<String>>,
+    ) -> Result<(), Diagnostic> {
+        self.reject_duplicate_id(id)?;
+        let type_name = self.qualify_type(type_name);
+        self.source.elements.push(ElementSource {
+            id: id.to_string(),
+            type_name,
+            properties,
+        });
+        Ok(())
+    }
+
+    /// The relationship-side mirror of `add_element`. `source`/`target`
+    /// are stored exactly as given — bare (this session's own namespace)
+    /// or `label:id` (a labeled import) — neither has a "current default"
+    /// to resolve against, so nothing needs eager qualification the way
+    /// `type_name` does.
+    pub fn add_relationship(
+        &mut self,
+        id: &str,
+        type_name: &str,
+        source: &str,
+        target: &str,
+    ) -> Result<(), Diagnostic> {
+        self.reject_duplicate_id(id)?;
+        let type_name = self.qualify_type(type_name);
+        self.source.relationships.push(RelationshipSource {
+            id: id.to_string(),
+            type_name,
+            source: source.to_string(),
+            target: target.to_string(),
+        });
+        Ok(())
+    }
+
+    /// Removes a session-added element or relationship by id — never
+    /// anything from an imported model, which this `Session` never copies
+    /// in (see the module doc comment): there is nothing else `delete`
+    /// could ever reach, so no separate check is needed to enforce that.
+    pub fn delete(&mut self, id: &str) -> Result<(), Diagnostic> {
+        let before = self.source.elements.len() + self.source.relationships.len();
+        self.source.elements.retain(|e| e.id != id);
+        self.source.relationships.retain(|r| r.id != id);
+        let after = self.source.elements.len() + self.source.relationships.len();
+        if before == after {
+            return Err(Diagnostic::new(format!(
+                "{id:?} was not added this session — if it came from an imported model, use \
+                 `retract` instead"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Adds `id` to `retract:`. Whether it actually matches anything in
+    /// the resolved import closure is `check`'s question
+    /// (`change_set::resolve_retractions`) — the one thing worth catching
+    /// immediately is retracting something *this session itself* just
+    /// added, which is always a `delete` instead (an unqualified id is
+    /// the only ambiguous case; `label:id` unambiguously targets an
+    /// import).
+    pub fn retract(&mut self, id: &str) -> Result<(), Diagnostic> {
+        if !id.contains(':')
+            && (self.source.elements.iter().any(|e| e.id == id)
+                || self.source.relationships.iter().any(|r| r.id == id))
+        {
+            return Err(Diagnostic::new(format!(
+                "{id:?} was added this session — use `delete` instead of `retract` for it"
+            )));
+        }
+        self.source.retract.push(id.to_string());
+        Ok(())
+    }
+
+    /// Re-tags which `schemas:` entry is `default`: the current default's
+    /// entry gets its own self-declared schema `prefix:` as an explicit
+    /// label (read fresh from its file — the same single field
+    /// `derive_prefixes_from_schemas` already reads for exactly this
+    /// case), and `label`'s entry becomes the new `default`. Elements
+    /// already added under the old default keep working unchanged, since
+    /// their `type_name` was stored fully qualified at add-time, not
+    /// bare — see the module doc comment.
+    pub fn use_default(&mut self, label: &str) -> Result<(), Diagnostic> {
+        let target_index = self
+            .source
+            .schemas
+            .iter()
+            .position(|entry| entry_label(entry) == label)
+            .ok_or_else(|| Diagnostic::new(format!("no loaded schema has label {label:?}")))?;
+        if entry_label(&self.source.schemas[target_index]) == "default" {
+            return Ok(()); // already the default
+        }
+
+        let default_index = self
+            .source
+            .schemas
+            .iter()
+            .position(|entry| entry_label(entry) == "default");
+
+        if let Some(default_index) = default_index {
+            let path = entry_path(&self.source.schemas[default_index]).to_string();
+            let source: SchemaSource = loader::load_document(Path::new(&path))
+                .map_err(|e| Diagnostic::new(e.to_string()))?;
+            self.source.schemas[default_index] = format!("{} {path}", source.prefix);
+        }
+
+        let path = entry_path(&self.source.schemas[target_index]).to_string();
+        self.source.schemas[target_index] = format!("default {path}");
+        Ok(())
+    }
+
+    pub fn set_id(&mut self, id: &str) {
+        self.source.id = id.to_string();
+    }
+
+    pub fn set_namespace(&mut self, namespace: &str) {
+        self.source.namespace = namespace.to_string();
+    }
+
+    /// Appends a free-text provenance note (`ModelSource::log`).
+    pub fn note(&mut self, note: &str) {
+        self.source.log.push(note.to_string());
+    }
+
+    pub fn list(&self) -> SessionSummary {
+        SessionSummary {
+            id: self.source.id.clone(),
+            namespace: self.source.namespace.clone(),
+            schemas: self.source.schemas.clone(),
+            imports: self.source.imports.clone(),
+            element_count: self.source.elements.len(),
+            relationship_count: self.source.relationships.len(),
+            retract: self.source.retract.clone(),
+            log: self.source.log.clone(),
+        }
+    }
+
+    /// Checks the change set as it stands right now — see the module doc
+    /// comment for why this goes through a real (temporary) file rather
+    /// than a bespoke in-memory path. The scratch filename mixes the
+    /// process id with a per-process counter — concurrent `check()` calls
+    /// in the same process (e.g. parallel `cargo test` threads, each with
+    /// its own `Session`) must not race on the same path.
+    pub fn check(&self) -> Result<ModelCheckSummary, DiagnosticDocument> {
+        let yaml = self.to_yaml()?;
+        let counter = SCRATCH_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let scratch = std::env::temp_dir().join(format!(
+            "gulliver-session-{}-{counter}.yaml",
+            std::process::id()
+        ));
+        std::fs::write(&scratch, yaml)
+            .map_err(|e| single(format!("failed to write scratch file for check: {e}")))?;
+        let result = run_model_check_command(&scratch, &[]);
+        let _ = std::fs::remove_file(&scratch);
+        result
+    }
+
+    /// Writes the change set to `path` as YAML — always an explicit path,
+    /// never implicitly back over whatever `load_model` named: a change
+    /// set is a new artifact, not a mutation of its baseline.
+    pub fn save(&self, path: &Path) -> Result<(), DiagnosticDocument> {
+        let yaml = self.to_yaml()?;
+        std::fs::write(path, yaml)
+            .map_err(|e| single(format!("failed to write {}: {e}", path.display())))
+    }
+
+    fn to_yaml(&self) -> Result<String, DiagnosticDocument> {
+        serde_saphyr::to_string(&self.source)
+            .map_err(|e| single(format!("failed to render this session as YAML: {e}")))
+    }
+
+    fn reject_duplicate_id(&self, id: &str) -> Result<(), Diagnostic> {
+        let duplicate = self.source.elements.iter().any(|e| e.id == id)
+            || self.source.relationships.iter().any(|r| r.id == id);
+        if duplicate {
+            return Err(Diagnostic::new(format!(
+                "{id:?} was already added this session — element/relationship ids must be unique"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Resolves a bare `type_name` against the currently-default schema's
+    /// own label, leaving an already-qualified (`label:Name`) one
+    /// untouched. See the module doc comment on why this happens eagerly.
+    fn qualify_type(&self, type_name: &str) -> String {
+        if type_name.contains(':') {
+            return type_name.to_string();
+        }
+        match self
+            .source
+            .schemas
+            .iter()
+            .find(|entry| entry_label(entry) == "default")
+        {
+            Some(default_entry) => {
+                // The default entry's own queryable label is its schema's
+                // self-declared prefix, not the literal word "default" —
+                // same read `use_default` does when demoting it.
+                match entry_default_label(default_entry) {
+                    Some(label) => format!("{label}:{type_name}"),
+                    None => type_name.to_string(),
+                }
+            }
+            None => type_name.to_string(),
+        }
+    }
+}
+
+/// The label half of a `schemas:`/`imports:` entry — the mirror of
+/// `model::mod::entry_path`, for the same `"<label> <path>"` grammar.
+fn entry_label(entry: &str) -> &str {
+    entry.split_once(' ').map_or(entry, |(label, _)| label)
+}
+
+/// The path half — see `entry_label`.
+fn entry_path(entry: &str) -> &str {
+    entry.split_once(' ').map_or(entry, |(_, path)| path)
+}
+
+/// Reads a `default`-tagged schema entry's own file to find the label a
+/// qualified reference to it would actually use (its self-declared
+/// `prefix:` — see `model::mod::derive_prefixes_from_schemas`). Returns
+/// `None` on any read failure; callers fall back to leaving the type name
+/// bare, deferring the resulting "unresolved prefix" to `check`, same as
+/// every other unresolved reference in this codebase.
+fn entry_default_label(entry: &str) -> Option<String> {
+    let source: SchemaSource = loader::load_document(Path::new(entry_path(entry))).ok()?;
+    Some(source.prefix)
+}
+
+fn canonicalize(path: &Path) -> Result<PathBuf, Diagnostic> {
+    path.canonicalize()
+        .map_err(|e| Diagnostic::new(format!("failed to read {}: {e}", path.display())))
+}
+
+fn single(message: impl Into<String>) -> DiagnosticDocument {
+    DiagnosticDocument::from_iter([Diagnostic::new(message)])
+}

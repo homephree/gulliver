@@ -3,7 +3,11 @@
 pub mod diagnostic;
 pub mod docs;
 pub mod loader;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod model;
+pub mod repl;
+pub mod session;
 
 use diagnostic::{Diagnostic, DiagnosticDocument};
 use serde::Serialize;
@@ -169,6 +173,15 @@ fn require_convertible_extension(path: &Path) -> Result<(), DiagnosticDocument> 
 
 fn single(message: impl Into<String>) -> DiagnosticDocument {
     DiagnosticDocument::from_iter([Diagnostic::new(message)])
+}
+
+/// Serializes any command output type to YAML text for printing — shared
+/// by `main.rs` (every CLI command's success/failure output) and
+/// `repl.rs` (each REPL command's result), so both front ends render
+/// exactly the same way.
+pub fn render_yaml<T: Serialize>(value: &T) -> String {
+    serde_saphyr::to_string(value)
+        .unwrap_or_else(|e| format!("(failed to render YAML output: {e})\n"))
 }
 
 /// Backs `gulliver doc [topic]`: the topic list with no argument, or one
