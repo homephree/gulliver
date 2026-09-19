@@ -1,10 +1,9 @@
 //! Integration tests proving a model can use two independently-authored
-//! schemas at once (`--schema` repeated) — the EPR/FHIR exchange fixture in
-//! `tests/fixtures/epr-fhir-exchange.yaml`, checked before starting
-//! Roadmap item 5 (schema composition with `add`) to establish exactly
-//! what does and doesn't work today. See that fixture's own header comment
-//! for what it deliberately does *not* attempt (a relationship crossing
-//! the ArchiMate/FHIR boundary directly) and why.
+//! schemas at once, each named directly in its own `schemas:` — the
+//! EPR/FHIR exchange fixture in `tests/fixtures/epr-fhir-exchange.yaml`.
+//! See that fixture's own header comment for what it deliberately does
+//! *not* attempt (a relationship crossing the ArchiMate/FHIR boundary
+//! directly) and why.
 
 use std::path::{Path, PathBuf};
 
@@ -44,38 +43,15 @@ fn fhir_lite_schema_loads_cleanly_on_its_own() {
 
 #[test]
 fn model_spanning_two_schemas_checks_cleanly_against_both() {
-    let summary = gulliver::run_model_check_command(
-        &fixture("epr-fhir-exchange.yaml"),
-        &[
-            fixture_str("archimate-epr.schema.yaml"),
-            fixture_str("fhir-lite.schema.yaml"),
-        ],
-        &[],
-    )
-    .expect("a model spanning two independently-loaded schemas should check cleanly");
+    // epr-fhir-exchange.yaml names both schemas directly in its own
+    // schemas: — no --schema flag needed at all.
+    let summary = gulliver::run_model_check_command(&fixture("epr-fhir-exchange.yaml"), &[])
+        .expect("a model spanning two independently-loaded schemas should check cleanly");
     assert_eq!(summary.model_id, "epr-fhir-exchange");
     assert_eq!(
         summary.schema_ids,
         vec!["archimate-epr".to_string(), "fhir-lite".to_string()]
     );
-    assert_eq!(summary.element_count, 6);
-    assert_eq!(summary.relationship_count, 4);
-}
-
-#[test]
-fn schema_order_on_the_command_line_does_not_matter() {
-    // --schema fhir-lite --schema archimate-epr (reversed) should check
-    // identically to the other order — the given schemas are pooled, not
-    // consulted in sequence.
-    let summary = gulliver::run_model_check_command(
-        &fixture("epr-fhir-exchange.yaml"),
-        &[
-            fixture_str("fhir-lite.schema.yaml"),
-            fixture_str("archimate-epr.schema.yaml"),
-        ],
-        &[],
-    )
-    .expect("schema order should not matter");
     assert_eq!(summary.element_count, 6);
     assert_eq!(summary.relationship_count, 4);
 }
@@ -109,7 +85,7 @@ elements:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
         .expect_err("a type qualified under a prefix this model never declared should fail");
     assert!(
         diagnostics
@@ -156,7 +132,7 @@ relationships:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
         .expect_err("a relationship endpoint typed under the wrong schema should fail");
     assert!(
         diagnostics

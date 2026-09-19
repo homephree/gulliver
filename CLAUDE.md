@@ -216,33 +216,48 @@ Command output is **YAML by default** (subject to flags).
 gulliver schema check archimate.schema.yaml
 gulliver schema check interface-profile.schema.yaml --schema archimate.schema.yaml --schema fhir.schema.yaml
 gulliver schema convert archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
-gulliver model check health-care.yaml     # schemas named in health-care.yaml's own `schemas:`
-gulliver model check health-care.yaml --schema extra.yaml --model other-change-set.yaml
-gulliver model test test-fixture.yaml --model health-care.yaml
-gulliver model convert health-care.yaml  # same idea as schema convert — no --schema flag needed
+gulliver model health-care.yaml                 # loads + checks; schemas named in its own `schemas:`
+gulliver model health-care.yaml --check         # same thing, explicit — --check is the default action
+gulliver model health-care.yaml --test fixture.yaml   # fitness tests (stub) instead of/alongside --check
+gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing a .ttl model still needs it for
+gulliver model convert health-care.yaml         # separate subcommand — prints compiled Turtle, no check
 gulliver doc [topic]
 ```
 
-Both `schema` and `model` are subcommand-nested ("noun verb", matching
-`model check`/`model test`'s existing convention) — `convert` is a sibling
-action alongside `check`/`test`, not a separate top-level command, even
-though `model convert` needs no `--schema` flag and `schema convert`/`check`
-take the same single `path` argument: clap's per-subcommand argument sets
-aren't affected by nesting depth, so there was never a technical reason to
-keep it flat.
+`schema` stays subcommand-nested (`check`/`convert`, "noun verb"). `model`
+is *not*: `gulliver model <path>` loads and (by default) checks a model
+directly, no subcommand keyword needed — `--check`/`--test` pick the
+action, matching how little a YAML model needs declared on the command
+line already (see below). `convert` is the one thing that stays a real
+subcommand under `model` (`gulliver model convert <path>`): its output
+(raw Turtle) is a different shape entirely, not a check outcome, so it
+doesn't belong behind an output-format flag on the same command.
 
-**Resolved (Phase 3):** there is no bare `model <path> --schema ...` command
-— `model check` is the real, only command for loading a model against
-schemas (it does both the "import relation" load and the conformance check
-in one step, mirroring `gulliver schema check`'s load-and-check shape).
-`model test` (Roadmap item 9, fitness tests) is still a stub.
+**Resolved (Phase 3):** there is no bare `model <path> --schema ...`
+command *for checking a schema against a model file list* — that's what
+`model check` used to mean before the "tidy up" pass below collapsed it
+into the bare `model <path>` shape; loading and checking a model happens
+in one step either way, mirroring `gulliver schema check`'s load-and-check
+shape. `model test` (Roadmap item 9, fitness tests) is still a stub,
+folded into `--test <fixture>` on the same command.
 
-**Since Phase 5:** `--schema` and `--model` are no longer mandatory on
-`model check` — a model names its own schema needs via `schemas:`, and its
-own model-composition needs via `imports:` (see `docs/yaml-model.md`),
+**Since Phase 5:** a model names its own schema needs via `schemas:`, and
+its own model-composition needs via `imports:` (see `docs/yaml-model.md`),
 both resolved and discovered automatically with no flag at all for the
-common case. Both flags additionally accept a directory (non-recursive,
-`.yaml`/`.yml`/`.ttl`/`.turtle`) in place of a single file.
+common case.
+
+**Since the "tidy up" pass (post Phase 5/6):** `--model` is gone entirely
+— a model's own `imports:` is now the *only* way to compose with another
+model, no CLI escape hatch left (there never was a case it could do that
+`imports:` couldn't). `--schema` survives, narrowly: a hand-authored
+`.ttl`/`.turtle` model has no `schemas:` field of its own to declare
+anything in, so it's the only mechanism such a model has; a YAML model
+normally needs it for nothing. `--schema` still accepts a directory
+(non-recursive, `.yaml`/`.yml`/`.ttl`/`.turtle`) in place of a single
+file. `check`/`test` collapsed from subcommands into flags on the bare
+`model <path>` command (see "Target CLI shape" above) — the underlying
+library functions (`run_model_check_command`) shed the now-dead
+`model_import_paths` parameter entirely, not just the CLI flag.
 
 **Since Phase 5/6:** a model may also declare `retract:` — bare (or
 `label:id`-qualified, reaching a labeled `imports:` entry directly) ids

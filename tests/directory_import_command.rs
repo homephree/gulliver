@@ -128,7 +128,6 @@ elements:
     let summary = gulliver::run_model_check_command(
         &model_path,
         &[dir.to_str().unwrap().to_string()],
-        &[],
     )
     .expect(
         "widget-a, needed only for the profile's own closure, should be found via --schema <dir>",

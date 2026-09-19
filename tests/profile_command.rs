@@ -27,14 +27,6 @@ fn base_schemas() -> Vec<String> {
     ]
 }
 
-/// Profile plus the vocabularies it imports — what a model importing the
-/// profile transitively requires.
-fn all_schemas() -> Vec<String> {
-    let mut schemas = vec![fixture_str("interface-profile.schema.yaml")];
-    schemas.extend(base_schemas());
-    schemas
-}
-
 #[test]
 fn profile_checks_cleanly_when_its_imports_are_supplied() {
     let summary =
@@ -91,9 +83,10 @@ fn cross_schema_relationship_endpoints_resolve_through_imports() {
 
 #[test]
 fn implementation_model_checks_cleanly_against_the_profile() {
-    let summary =
-        gulliver::run_model_check_command(&fixture("hospital-epr.yaml"), &all_schemas(), &[])
-            .expect("the EPR model should conform to the profile and both base schemas");
+    // hospital-epr.yaml names all three schemas directly in its own
+    // schemas: — no --schema flag needed at all.
+    let summary = gulliver::run_model_check_command(&fixture("hospital-epr.yaml"), &[])
+        .expect("the EPR model should conform to the profile and both base schemas");
     assert_eq!(summary.model_id, "hospital-epr");
     assert_eq!(summary.element_count, 8);
     assert_eq!(summary.relationship_count, 9);
@@ -120,7 +113,7 @@ fn model_reports_a_transitively_required_schema_that_was_not_supplied() {
     )
     .unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
         .expect_err("a missing transitive schema import should be reported");
     assert!(
         diagnostics
@@ -138,11 +131,14 @@ fn stereotype_attached_to_the_wrong_metaclass_is_reported() {
     // model merely tried to violate it.
     let dir = std::env::temp_dir();
     let path = dir.join("gulliver_profile_test_wrong_metaclass.yaml");
+    // fhir-lite is named too, unused by any type: here — needed only for
+    // interface-profile's own schema-level closure check, exactly as
+    // --schema used to supply it.
     let yaml = format!(
         "\
 id: bad-profile-use
 namespace: \"https://example.org/bad#\"
-schemas: [{:?}, {:?}]
+schemas: [{:?}, {:?}, {:?}]
 elements:
   - id: some-actor
     type: BusinessActor
@@ -157,13 +153,13 @@ relationships:
     target: a-protocol
 ",
         format!("default {}", fixture_str("archimate-epr.schema.yaml")),
-        format!("prof {}", fixture_str("interface-profile.schema.yaml"))
+        format!("prof {}", fixture_str("interface-profile.schema.yaml")),
+        format!("fhir {}", fixture_str("fhir-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics =
-        gulliver::run_model_check_command(&path, &[fixture_str("fhir-lite.schema.yaml")], &[])
-            .expect_err("attaching the stereotype to the wrong metaclass should fail");
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
+        .expect_err("attaching the stereotype to the wrong metaclass should fail");
     assert!(
         diagnostics
             .diagnostics
@@ -179,26 +175,27 @@ fn tagged_values_on_a_stereotype_are_checked() {
     // ordinary property checks.
     let dir = std::env::temp_dir();
     let path = dir.join("gulliver_profile_test_bad_tagged_value.yaml");
+    // archimate-epr/fhir-lite are named too, unused by any type: here —
+    // needed only for interface-profile's own schema-level closure check,
+    // exactly as `load_schemas` always required.
     let yaml = format!(
         "\
 id: bad-tagged-value
 namespace: \"https://example.org/bad2#\"
-schemas: [{:?}]
+schemas: [{:?}, {:?}, {:?}]
 elements:
   - id: a-protocol
     type: Protocol
     properties:
       technology: [CARRIER_PIGEON]
 ",
-        format!("default {}", fixture_str("interface-profile.schema.yaml"))
+        format!("default {}", fixture_str("interface-profile.schema.yaml")),
+        format!("arch {}", fixture_str("archimate-epr.schema.yaml")),
+        format!("fhir {}", fixture_str("fhir-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
-    // interface-profile's own closure still needs archimate-epr/fhir-lite,
-    // even though this model itself only ever writes a `Protocol` (prof:)
-    // element — schemas: supplies the model's own prefix, --schema fills
-    // in the rest of the closure `load_schemas` checks regardless.
-    let diagnostics = gulliver::run_model_check_command(&path, &base_schemas(), &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
         .expect_err("a tagged value outside its enum should fail");
     assert!(
         diagnostics

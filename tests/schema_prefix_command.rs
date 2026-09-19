@@ -14,9 +14,8 @@ fn fixture(name: &str) -> PathBuf {
 
 #[test]
 fn schema_entry_with_no_space_is_rejected() {
-    let diagnostics =
-        gulliver::run_model_check_command(&fixture("schemas-bare-entry.yaml"), &[], &[])
-            .expect_err("a schemas: entry with no default/label prefix should be rejected");
+    let diagnostics = gulliver::run_model_check_command(&fixture("schemas-bare-entry.yaml"), &[])
+        .expect_err("a schemas: entry with no default/label prefix should be rejected");
     assert!(diagnostics.diagnostics.iter().any(|d| {
         d.message
             .contains("must be `default <path>` or `<label> <path>`")
@@ -26,7 +25,7 @@ fn schema_entry_with_no_space_is_rejected() {
 #[test]
 fn schemas_with_no_default_entry_is_rejected() {
     let diagnostics =
-        gulliver::run_model_check_command(&fixture("schemas-missing-default.yaml"), &[], &[])
+        gulliver::run_model_check_command(&fixture("schemas-missing-default.yaml"), &[])
             .expect_err("schemas: naming no default entry should be rejected");
     assert!(
         diagnostics
@@ -38,9 +37,8 @@ fn schemas_with_no_default_entry_is_rejected() {
 
 #[test]
 fn schemas_with_two_default_entries_is_rejected() {
-    let diagnostics =
-        gulliver::run_model_check_command(&fixture("schemas-two-defaults.yaml"), &[], &[])
-            .expect_err("schemas: naming two default entries should be rejected");
+    let diagnostics = gulliver::run_model_check_command(&fixture("schemas-two-defaults.yaml"), &[])
+        .expect_err("schemas: naming two default entries should be rejected");
     assert!(
         diagnostics
             .diagnostics
@@ -52,7 +50,7 @@ fn schemas_with_two_default_entries_is_rejected() {
 #[test]
 fn schemas_with_a_duplicate_label_is_rejected() {
     let diagnostics =
-        gulliver::run_model_check_command(&fixture("schemas-duplicate-label.yaml"), &[], &[])
+        gulliver::run_model_check_command(&fixture("schemas-duplicate-label.yaml"), &[])
             .expect_err(
                 "two entries choosing the same label for two different schemas should be rejected",
             );
@@ -69,7 +67,7 @@ fn a_model_still_composes_two_schemas_with_self_declared_labels() {
     // epr-fhir-exchange.yaml already demonstrates the common multi-schema
     // case with the new grammar — confirms the rewrite didn't change any
     // observable behavior for the already-passing case.
-    let summary = gulliver::run_model_check_command(&fixture("epr-fhir-exchange.yaml"), &[], &[])
+    let summary = gulliver::run_model_check_command(&fixture("epr-fhir-exchange.yaml"), &[])
         .expect("a model with default + one labeled schema should still check cleanly");
     assert_eq!(summary.model_id, "epr-fhir-exchange");
 }

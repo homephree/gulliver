@@ -1,0 +1,15 @@
+# Hand-authored Turtle equivalent of hospital-baseline.yaml — proves a
+# .ttl model (no schemas: field to declare anything in) can still be
+# checked via `gulliver model <path> --schema <schema>`, the one
+# remaining reason that flag exists (see "ttl-model.md").
+@prefix : <https://example.org/hospital#> .
+@prefix schema: <https://gulliver.dev/schema/archimate-lite#> .
+@prefix gul: <https://gulliver.dev/ns#> .
+
+:cap-integrated-record a schema:Capability ;
+    schema:name "Integrated longitudinal care record" .
+:ambulance-clinician a schema:BusinessActor .
+:summary-service a schema:BusinessService .
+:serving-1 a schema:serving ;
+    gul:source :summary-service ;
+    gul:target :ambulance-clinician .

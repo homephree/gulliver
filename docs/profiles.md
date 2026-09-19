@@ -128,7 +128,7 @@ files it's based on directly, in `schemas:`. Naming a schema there does two
 things at once: it derives this model's own prefix from that schema's
 header, *and* folds that schema into the set `model check` validates
 against — so `--schema` is no longer needed at all for
-`gulliver model check hospital-epr.yaml` to run.
+`gulliver model hospital-epr.yaml` to run.
 
 The one thing `schemas:` does **not** do is walk a named schema's own
 `imports:` for you. `hospital-epr.yaml` writes `arch:`, `fhir:`, and
@@ -143,10 +143,10 @@ contributing any prefix the model itself needs.
 `imports:` (a genuinely different field) is unrelated to any of this: it's
 what composes *data* from another *model* (Phase 5's change-set
 composition) — a file path, resolved relative to the importing model's
-own directory, not a `--model`-supplied id. So `hospital-epr.yaml` could
-itself become an import target for a change set that adds or retracts
-some of its bindings, just by naming its path in `imports:` — that's
-`imports:`'s job, and only how it resolves has changed.
+own directory (there is no `--model` flag at all). So `hospital-epr.yaml`
+could itself become an import target for a change set that adds or
+retracts some of its bindings, just by naming its path in `imports:` —
+that's `imports:`'s job, and only how it resolves has changed.
 
 ## Modelling a payload
 

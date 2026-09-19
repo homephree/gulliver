@@ -3,7 +3,7 @@
 Like schemas, a model's representation *is* RDF — YAML authoring (see
 [`yaml-model.md`](yaml-model.md)) is a convenience layer that compiles down
 to it. Load a hand-authored Turtle model directly with
-`gulliver model check my-model.ttl --schema my-schema.yaml` (or `.ttl`) and
+`gulliver model my-model.ttl --schema my-schema.yaml` (or `.ttl`) and
 skip the YAML step entirely.
 
 ## `id` — a gap worth knowing about
@@ -99,7 +99,7 @@ reports the same element and relationship counts.)
 ## Seeing the result
 
 ```
-gulliver model check my-model.ttl --schema my-schema.yaml
+gulliver model my-model.ttl --schema my-schema.yaml
 ```
 
 Same command as YAML, dispatched by file extension (`.ttl`/`.turtle` vs.

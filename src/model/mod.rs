@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
 
-/// File extensions `expand_paths` picks up when a `--schema`/`--model`
+/// File extensions `expand_paths` picks up when a `schema check --schema`
 /// argument names a directory rather than a file.
 const LOADABLE_EXTENSIONS: [&str; 4] = ["yaml", "yml", "ttl", "turtle"];
 
@@ -381,37 +381,42 @@ impl ArchitectureStore {
         }
     }
 
-    /// Loads and checks one or more models. Stage 1 runs *twice*, for two
+    /// Loads and checks `model_path` and every model it transitively
+    /// composes with via `imports:`. Stage 1 runs *twice*, for two
     /// different kinds of file: first every model reachable (transitively,
-    /// via `imports:`) from `model_root_paths`, then — now that every
-    /// model's own `schemas:` list is known — every schema any of them
-    /// names, unioned with `extra_schema_paths` (`--schema`, additive, not
-    /// mandatory). Stage 2 then compiles and checks the schemas first (a
-    /// model's own prefixes are derived by looking their `namespace`/
-    /// `prefix` up directly — no more file reads at this point), then does
-    /// the model-side equivalent: compile, ingest, resolve each model's
-    /// import closure by canonical path (also a plain lookup now), resolve
-    /// any `retract:` into a literal-triple retraction graph (see
-    /// `change_set`), build the data/shapes `GraphView`s, and run
-    /// `checks::check_model`.
+    /// via `imports:`) from `model_path`, then — now that every model's own
+    /// `schemas:` list is known — every schema any of them names, unioned
+    /// with `extra_schema_paths` (`--schema`, additive; the only mechanism
+    /// a `.ttl`/`.turtle` model has, since it has no `schemas:` field of
+    /// its own — a YAML model normally needs this for nothing). Stage 2
+    /// then compiles and checks the schemas first (a model's own prefixes
+    /// are derived by looking their `namespace`/`prefix` up directly — no
+    /// more file reads at this point), then does the model-side
+    /// equivalent: compile, ingest, resolve each model's import closure by
+    /// canonical path (also a plain lookup now), resolve any `retract:`
+    /// into a literal-triple retraction graph (see `change_set`), build
+    /// the data/shapes `GraphView`s, and run `checks::check_model`.
     ///
-    /// Returns one `Model` per model path *discovered* (given, or reached
-    /// via `imports:`), alongside the resolved schema set, since the
-    /// caller (`run_model_check_command`) needs both for its printed
-    /// summary. Reporting only the subject's summary is the caller's
-    /// choice, not something this method decides.
+    /// Returns one `Model` per model path *discovered* (`model_path`
+    /// itself, or reached via `imports:`), alongside the resolved schema
+    /// set, since the caller (`run_model_check_command`) needs both for its
+    /// printed summary. Reporting only the subject's summary is the
+    /// caller's choice, not something this method decides.
     pub fn load_models(
         &self,
-        model_root_paths: &[PathBuf],
+        model_path: &Path,
         extra_schema_paths: &[PathBuf],
     ) -> Result<(Vec<Model>, Vec<Schema>), DiagnosticDocument> {
         // Stage 1a — discover every model transitively reachable via
         // imports:, pure parsing only.
-        let loaded_models = discover(model_root_paths, parse_model_file, model_further_paths)?;
+        let loaded_models = discover(
+            std::slice::from_ref(&model_path.to_path_buf()),
+            parse_model_file,
+            model_further_paths,
+        )?;
 
         // Stage 1b — every schema any discovered model names for itself,
-        // plus whatever --schema supplies. A model's own `schemas:` entry
-        // is exactly as explicit as a file named on the command line.
+        // plus whatever --schema supplies (see the doc comment above).
         let mut schema_root_paths = extra_schema_paths.to_vec();
         for loaded in &loaded_models {
             if let ModelFile::Yaml(source) = &loaded.source {
@@ -426,7 +431,7 @@ impl ArchitectureStore {
         }
         if schema_root_paths.is_empty() {
             return Err(single(
-                "model check requires at least one schema — declared in a model's own \
+                "model check requires at least one schema — declared in the model's own \
                  `schemas:` list, or passed via --schema",
             ));
         }

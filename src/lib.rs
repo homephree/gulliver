@@ -86,30 +86,23 @@ pub struct ModelCheckSummary {
 /// Loads and checks the model at `model_path` — composed with whatever
 /// other models it transitively names in its own `imports:` (each one's
 /// elements and relationships join this model's own view before checking;
-/// see `model::ModelSource::imports`) — against the schemas it needs.
-/// Those schemas come from two places, unioned: every schema any involved
-/// model names in its own `schemas:` (see "yaml-model.md"), and whatever
-/// `schema_paths` (`--schema`) additionally supplies — `--schema` is no
-/// longer mandatory, only additive. `schema_paths` and `model_import_paths`
-/// each accept a directory in place of a single file (see
-/// `model::expand_paths`); `model_import_paths` (`--model`) is purely
-/// additive too — a way to make an extra model available for ad hoc
-/// composition at the command line, without editing `model_path`'s own
-/// `imports:` to reference it. `Err` covers every failure mode across both
-/// steps — a bad schema, a bad model file, or a model that fails to
-/// conform — as a single `DiagnosticDocument`.
+/// see `model::ModelSource::imports`), against the schemas it names in its
+/// own `schemas:` (see "yaml-model.md"), plus whatever `schema_paths`
+/// additionally supplies. `--model` is gone entirely — a model's own
+/// `imports:` replaces it — but `schema_paths` (`--schema`) survives
+/// narrowly: a hand-authored `.ttl`/`.turtle` model has no `schemas:` field
+/// of its own to declare this in, so it's the only mechanism such a model
+/// has. A YAML model already supplies everything itself and normally needs
+/// this for nothing. `Err` covers every failure mode across both steps — a
+/// bad schema, a bad model file, or a model that fails to conform — as a
+/// single `DiagnosticDocument`.
 pub fn run_model_check_command(
     model_path: &Path,
     schema_paths: &[String],
-    model_import_paths: &[String],
 ) -> Result<ModelCheckSummary, DiagnosticDocument> {
     let graph = model::ArchitectureStore::new_in_memory()?;
-
-    let mut model_paths = vec![model_path.to_path_buf()];
-    model_paths.extend(model::expand_paths(model_import_paths));
     let extra_schema_paths = model::expand_paths(schema_paths);
-
-    let (models, schemas) = graph.load_models(&model_paths, &extra_schema_paths)?;
+    let (models, schemas) = graph.load_models(model_path, &extra_schema_paths)?;
     // `load_models` preserves input order, so the subject model is first.
     let model = models
         .into_iter()

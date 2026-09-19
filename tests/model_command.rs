@@ -16,14 +16,26 @@ fn fixture_str(name: &str) -> String {
 
 #[test]
 fn conformant_model_checks_cleanly_against_its_schema() {
-    let summary = gulliver::run_model_check_command(
-        &fixture("hospital-baseline.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
-        &[],
-    )
-    .expect("a conformant model should check cleanly");
+    // hospital-baseline.yaml names its own schema directly — no --schema
+    // flag needed at all.
+    let summary = gulliver::run_model_check_command(&fixture("hospital-baseline.yaml"), &[])
+        .expect("a conformant model should check cleanly");
     assert_eq!(summary.model_id, "hospital-baseline");
     assert_eq!(summary.schema_ids, vec!["archimate-lite".to_string()]);
+    assert_eq!(summary.element_count, 3);
+    assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
+fn a_turtle_model_needs_schema_supplied_via_flag() {
+    // A hand-authored .ttl model has no schemas: field to declare this in
+    // — --schema is the only mechanism it has (see "ttl-model.md").
+    let summary = gulliver::run_model_check_command(
+        &fixture("hospital-baseline.ttl"),
+        &[fixture_str("archimate-lite.schema.yaml")],
+    )
+    .expect("a .ttl model should check cleanly once given a schema via --schema");
+    assert_eq!(summary.model_id, "hospital-baseline");
     assert_eq!(summary.element_count, 3);
     assert_eq!(summary.relationship_count, 1);
 }
@@ -42,7 +54,6 @@ fn non_conforming_model_is_reported_as_diagnostics() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-broken.yaml"),
         &[fixture_str("archimate-lite.schema.yaml")],
-        &[],
     )
     .expect_err("a non-conforming model should fail");
     assert!(!diagnostics.is_empty());
@@ -82,7 +93,7 @@ elements:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
         .expect_err("an undeclared type reference should fail");
     assert!(
         diagnostics
@@ -118,7 +129,7 @@ relationships:
     );
     std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
         .expect_err("a dangling relationship endpoint should fail");
     assert!(
         diagnostics
@@ -139,7 +150,7 @@ fn model_check_requires_at_least_one_schema() {
     )
     .unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
         .expect_err("no schema from either source should be rejected up front");
     assert!(
         diagnostics
@@ -154,7 +165,6 @@ fn missing_model_file_is_reported_as_a_diagnostic_not_a_panic() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("does-not-exist.yaml"),
         &[fixture_str("archimate-lite.schema.yaml")],
-        &[],
     )
     .expect_err("missing file should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);

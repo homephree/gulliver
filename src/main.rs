@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -18,18 +18,44 @@ enum Command {
         action: SchemaAction,
     },
 
-    /// Model operations — `check` is implemented; `test` (fitness tests) is
-    /// still a stub.
-    Model {
-        #[command(subcommand)]
-        action: ModelAction,
-    },
+    /// Model operations. `gulliver model <path>` loads a model — a YAML
+    /// model needs no flags at all, everything it needs is declared in the
+    /// file itself (`schemas:`/`imports:`) — and `--check`/`--test` pick
+    /// what to do with it. `convert` is a separate subcommand: its output
+    /// (raw Turtle) is a different shape entirely, not a check outcome.
+    Model(ModelArgs),
 
     /// Show built-in documentation. Omit the topic to list what's available.
     Doc {
         /// Topic slug, e.g. `yaml-schema` or `ttl-schema`.
         topic: Option<String>,
     },
+}
+
+#[derive(Args)]
+struct ModelArgs {
+    #[command(subcommand)]
+    action: Option<ModelAction>,
+    /// Path to a model file (.yaml/.yml/.json). Required unless a
+    /// subcommand (`convert`) is given instead.
+    path: Option<String>,
+    /// Check the model against the schemas it names in its own `schemas:`
+    /// (see `gulliver doc yaml-model`). This is the default action when
+    /// neither `--check` nor `--test` is given.
+    #[arg(long)]
+    check: bool,
+    /// Run test fixtures against the model (stub) — takes the fixture
+    /// file's path.
+    #[arg(long)]
+    test: Option<String>,
+    /// Schemas to check against — a file, or a directory of
+    /// `.yaml`/`.yml`/`.ttl`/`.turtle` files (not recursive). Only matters
+    /// for a hand-authored `.ttl`/`.turtle` model, which has no `schemas:`
+    /// field of its own to declare this in; a YAML model already supplies
+    /// everything it needs directly and normally needs this flag for
+    /// nothing.
+    #[arg(long = "schema")]
+    schemas: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -57,32 +83,6 @@ enum SchemaAction {
 
 #[derive(Subcommand)]
 enum ModelAction {
-    /// Load a model and check it against one or more schemas.
-    Check {
-        path: String,
-        /// Extra schemas to check against (repeatable) — a file, or a
-        /// directory of `.yaml`/`.yml`/`.ttl`/`.turtle` files (not
-        /// recursive). No longer mandatory: a model names its own schema
-        /// needs via `schemas:` in its own file (see `gulliver doc
-        /// yaml-model`); this flag is purely additive. At least one schema
-        /// is still required overall, from either source.
-        #[arg(long = "schema")]
-        schemas: Vec<String>,
-        /// Other model files this one may declare in `imports:` (repeatable,
-        /// Phase 5) — a file, or a directory of them — supplied so their
-        /// data composes into the view, the same way `--schema` supplies
-        /// what a schema's own `imports:` needs. A model not actually named
-        /// by `path`'s `imports:` is simply unused, same as an unreferenced
-        /// `--schema`.
-        #[arg(long = "model")]
-        models: Vec<String>,
-    },
-    /// Run test fixtures against a model (stub).
-    Test {
-        path: String,
-        #[arg(long = "model")]
-        model: Option<String>,
-    },
     /// Compile a model straight to Turtle text, without ingesting or
     /// validating it. Needs no `--schema` — conversion resolves `type:`
     /// references against the model's own `prefixes`, not a loaded schema.
@@ -101,18 +101,27 @@ fn main() -> ExitCode {
                 run_convert(gulliver::run_convert_schema_command(Path::new(&path)))
             }
         },
-        Command::Model { action } => match action {
-            ModelAction::Check {
-                path,
-                schemas,
-                models,
-            } => run_model_check(&path, &schemas, &models),
-            ModelAction::Test { path, model } => {
-                println!("(stub) would run tests {path} against model: {model:?}");
-                ExitCode::SUCCESS
-            }
-            ModelAction::Convert { path } => {
+        Command::Model(args) => match args.action {
+            Some(ModelAction::Convert { path }) => {
                 run_convert(gulliver::run_convert_model_command(Path::new(&path)))
+            }
+            None => {
+                let Some(path) = args.path else {
+                    eprintln!(
+                        "error: a model path is required (or use `gulliver model convert <path>`)"
+                    );
+                    return ExitCode::FAILURE;
+                };
+                if let Some(fixture) = &args.test {
+                    println!("(stub) would run tests {fixture} against model: {path}");
+                }
+                // `--check` is the default action — it only needs to be
+                // skipped when `--test` was given on its own (test-only).
+                if args.check || args.test.is_none() {
+                    run_model_check(&path, &args.schemas)
+                } else {
+                    ExitCode::SUCCESS
+                }
             }
         },
         Command::Doc { topic } => run_doc(topic.as_deref()),
@@ -136,12 +145,13 @@ fn run_schema_check(path: &str, imports: &[String]) -> ExitCode {
     }
 }
 
-/// CLI entry point for `gulliver model check <path> --schema <path>...
-/// --model <path>...`: same pattern as `run_schema_check` — run the library
-/// pipeline, print whichever outcome came back as YAML, map it to an exit
-/// code.
-fn run_model_check(path: &str, schemas: &[String], models: &[String]) -> ExitCode {
-    match gulliver::run_model_check_command(Path::new(path), schemas, models) {
+/// CLI entry point for `gulliver model <path> --check`: same pattern as
+/// `run_schema_check` — run the library pipeline, print whichever outcome
+/// came back as YAML, map it to an exit code. `--model` is gone entirely
+/// (a model's own `imports:` replaces it); `--schema` survives narrowly,
+/// for `.ttl`/`.turtle` models with no `schemas:` field of their own.
+fn run_model_check(path: &str, schemas: &[String]) -> ExitCode {
+    match gulliver::run_model_check_command(Path::new(path), schemas) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
             ExitCode::SUCCESS

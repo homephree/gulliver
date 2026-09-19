@@ -142,6 +142,25 @@ problem, not this one.
 
 ## Status
 
+**CLI tidy-up, ahead of the REPL/MCP design pass: done.** `gulliver model
+check`/`model test` collapsed into one command, `gulliver model <path>
+[--check] [--test <fixture>]` — no subcommand keyword needed for the
+primary action, matching how little a YAML model needs declared on the
+command line already. `--model` is gone entirely (a model's own
+`imports:` was always the real mechanism; the flag never did anything
+`imports:` couldn't). `--schema` survives, narrowly: a hand-authored
+`.ttl`/`.turtle` model has no `schemas:` field of its own to declare
+anything in, so it's the only mechanism such a model has —
+`tests/fixtures/hospital-baseline.ttl` is the fixture proving it still
+works. `gulliver model convert` stays a separate subcommand (its output,
+raw Turtle, is a different shape entirely, not a check outcome).
+`run_model_check_command`/`ArchitectureStore::load_models` shed the
+`model_import_paths` parameter entirely, not just the CLI flag. Test
+fixtures/cases that existed purely to exercise `--model`, or that
+redundantly re-supplied via `--schema` what a model's own `schemas:`
+already declared, were deleted rather than rewritten — see the "tidy up"
+commit for the exact list.
+
 **Self-declared prefixes, and qualified cross-model references: done.**
 Two follow-on gaps found while designing the upcoming REPL, both closed
 in one pass:

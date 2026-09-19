@@ -3,8 +3,8 @@
 A Gulliver model instantiates the vocabulary declared by one or more schemas:
 elements of the schemas' classes, relationships of the schemas' relationship
 types, connecting elements declared in this same file. You author it in
-YAML, and `gulliver model check <model>` compiles it to RDF and checks it
-against the schemas the model itself names.
+YAML, and `gulliver model <model>` compiles it to RDF and checks it against
+the schemas the model itself names.
 
 **A model names the schema files it's based on, directly, in `schemas:`.**
 This replaced an earlier design where a model instead wrote its own
@@ -19,10 +19,10 @@ schemas: [default archimate-epr.schema.yaml, fhir fhir-lite.schema.yaml]
 ```
 
 ```
-gulliver model check epr-fhir-exchange.yaml
+gulliver model epr-fhir-exchange.yaml
 ```
 
-No `--schema` needed at all — `tests/fixtures/epr-fhir-exchange.yaml` is a
+No flags needed at all — `tests/fixtures/epr-fhir-exchange.yaml` is a
 worked example, an EPR's ArchiMate application layer alongside the FHIR
 clinical data behind it, checking cleanly with nothing but its own path on
 the command line. Its own header comment notes the one thing this
@@ -32,12 +32,12 @@ which see [`profiles.md`](profiles.md): a third schema that imports both
 and declares the crossing relationship, rather than two schemas importing
 each other.
 
-`--schema` still exists, but its job changed: it's now **additive**, not
-mandatory — a way to supply a schema *besides* what a model names for
-itself (see "What `schemas:` does, precisely" below for exactly which
-schemas that needs to cover). It also accepts a directory in place of a
-single file (expanded non-recursively to every `.yaml`/`.yml`/`.ttl`/
-`.turtle` file directly inside it). See `gulliver model check --help`.
+`--schema` still exists, but only for a hand-authored `.ttl`/`.turtle`
+model, which has no `schemas:` field of its own to declare this in — see
+[`ttl-model.md`](ttl-model.md). A YAML model never needs it: everything
+goes in `schemas:` instead. It accepts a directory in place of a single
+file (expanded non-recursively to every `.yaml`/`.yml`/`.ttl`/`.turtle`
+file directly inside it).
 
 A *model* importing another model (Phase 5, [`PHASE-5.md`](../PHASE-5.md))
 is a different kind of composition: its elements and relationships join
@@ -46,7 +46,9 @@ arithmetic and change sets possible without a separate mechanism. That's
 `imports:`, below — a genuinely different field from `schemas:`, doing a
 genuinely different job, but named the same way: file paths, resolved
 relative to this file's own directory, discovered and checked with no
-`--model` flag needed for the common case either.
+flag needed for the common case either. Unlike `schemas:`, there is no
+`--model` flag at all — a model's own `imports:` is the only mechanism,
+full stop.
 
 ## Top-level shape
 
@@ -102,17 +104,13 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
   same kind of file: a model importing another model with nothing else is
   a change set with nothing added or retracted.
 
-  `model check` discovers and ingests every path named here automatically,
-  transitively (a change set on a change set on a baseline resolves from
-  one command, no flags at all) — no `--model` needed for the common case,
-  mirroring exactly how `schemas` removed the need for `--schema`.
-  `--model` still exists, purely additive: a way to make an extra model
-  available (for ad hoc composition at the command line) without editing
-  this file to reference it; an unreferenced one is simply unused, same as
-  an unreferenced `--schema`. An `imports:` entry naming a file that
-  doesn't exist is a plain "failed to read" diagnostic, not a "wasn't
-  supplied" hedge — there's no flag to pass instead, the fix is fixing the
-  path.
+  `gulliver model` discovers and ingests every path named here
+  automatically, transitively (a change set on a change set on a baseline
+  resolves from one command, no flags at all) — there is no `--model`
+  flag at all; edit this list to compose with another model, full stop.
+  An `imports:` entry naming a file that doesn't exist is a plain "failed
+  to read" diagnostic, not a "wasn't supplied" hedge — there's no flag to
+  pass instead, the fix is fixing the path.
 
   **Reaching back into an imported model's own elements: shared namespace,
   or a label.** A relationship's `source`/`target` (and a `retract` entry)
@@ -346,19 +344,21 @@ relationships:
 ## Seeing the result
 
 ```
-gulliver model check hospital-baseline.yaml
+gulliver model hospital-baseline.yaml
 ```
 
 prints a summary (model id, the schema ids it was checked against, element
 and relationship counts) on success, or the collected diagnostics (and a
-non-zero exit code) if the model doesn't conform. At least one schema is
-still required overall, from `schemas:`, `--schema`, or both together —
-checking against none is rejected outright, since there would be nothing
-to check conformance against.
+non-zero exit code) if the model doesn't conform (`--check` is the same
+thing, explicit — it's the default action). At least one schema is still
+required overall, from `schemas:` (or, for a `.ttl`/`.turtle` model only,
+`--schema`) — checking against none is rejected outright, since there
+would be nothing to check conformance against.
 
 To see the actual compiled Turtle instead — e.g. to check how `schemas:`
-resolved into prefixes — use `gulliver model convert hospital-baseline.yaml`.
-Unlike `model check`, `convert` needs no `--schema` **flag**: it does still
-read (never compile or check) each schema `schemas:` names, since that's
-where its prefixes come from — see "What `schemas:` does, precisely" above.
+resolved into prefixes — use `gulliver model convert hospital-baseline.yaml`,
+a separate subcommand (not a flag, since its output is Turtle text, not a
+YAML summary). It needs no `--schema` **flag** either: it does still read
+(never compile or check) each schema `schemas:` names, since that's where
+its prefixes come from — see "What `schemas:` does, precisely" above.
 
