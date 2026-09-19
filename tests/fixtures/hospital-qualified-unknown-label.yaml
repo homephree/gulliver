@@ -1,0 +1,19 @@
+# A relationship target qualified with an import label ("ghost") this
+# model's `imports:` never declares — falls through to the same kind of
+# unresolved placeholder an unknown schema prefix gets, reported by
+# check_model's existing dangling-endpoint diagnostic, not rejected at
+# compile time.
+id: hospital-qualified-unknown-label
+namespace: "https://example.org/unknown-label#"
+schemas: [default archimate-lite.schema.yaml]
+imports: [baseline hospital-baseline.yaml]
+
+elements:
+  - id: w1
+    type: BusinessActor
+
+relationships:
+  - id: r1
+    type: serving
+    source: baseline:summary-service
+    target: ghost:something

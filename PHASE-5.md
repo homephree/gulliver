@@ -142,6 +142,38 @@ problem, not this one.
 
 ## Status
 
+**Self-declared prefixes, and qualified cross-model references: done.**
+Two follow-on gaps found while designing the upcoming REPL, both closed
+in one pass:
+
+- A model's `schemas:` entries now each carry their own model-chosen
+  label (`"<default|label> <path>"`, exactly one `default`) instead of
+  inheriting the schema's own self-declared `prefix:` header. This closes
+  a real collision case the old design had no escape from: two
+  independently-authored schemas that happen to declare the same
+  `prefix:` could never before be composed by one model at all. There's
+  precedent for the fix already in this codebase — a schema's own
+  `references:` map already lets it invent its own label for *another*
+  schema's vocabulary, rather than borrowing that schema's self-declared
+  one (`schema_source.rs`); this brings `ModelSource.schemas` in line
+  with the same pattern. `model::derive_prefixes_from_schemas` and the
+  new `model::insert_unique_label`/`model::check_label_spaces_disjoint`
+  helpers carry the collision checks.
+- `imports:` entries may now optionally carry a label too
+  (`"<label> <path>"`, still backward-compatible with a bare path) —
+  this removes the "a change set can only reference an imported model's
+  elements if it shares that model's `namespace`" constraint:
+  `source:`/`target:`/`retract:` may now be qualified `label:id`,
+  resolved against the labeled import's own namespace via the new
+  `model::derive_import_labels` and `model_compile::resolved_endpoint`.
+  A label only reaches a *direct* `imports:` entry (one hop) — see
+  "yaml-model.md"'s `imports:` section for the worked example
+  (`tests/fixtures/hospital-qualified-change-set.yaml`).
+
+Every existing fixture's `schemas:` list was migrated to the new grammar
+(mechanical — add `default`/keep each entry's existing label); no
+observable behavior changed for the unqualified/bare-form case.
+
 **Retraction: done.** Model-imports-model composition, the provenance log,
 and `retract:` are all implemented — a model really is "a change set with
 nothing retracted" now, not just conceptually. `retract:` resolves

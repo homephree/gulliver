@@ -1,6 +1,6 @@
 id: hospital-baseline
 namespace: "https://example.org/hospital#"
-schemas: [archimate-lite.schema.yaml]
+schemas: [default archimate-lite.schema.yaml]
 
 elements:
   - id: cap-integrated-record

@@ -1,0 +1,11 @@
+# A `retract:` entry qualified with an import label this model's
+# `imports:` never declares — reported directly by
+# `change_set::resolve_retractions`, not deferred to check_model (unlike
+# an unknown label on a relationship endpoint): retraction resolves
+# eagerly, before any check runs, so there's no later pass that could
+# catch a bad label here.
+id: hospital-retract-unknown-label
+namespace: "https://example.org/retract-unknown-label#"
+schemas: [default archimate-lite.schema.yaml]
+imports: [baseline hospital-baseline.yaml]
+retract: [ghost:something]

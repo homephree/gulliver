@@ -76,7 +76,7 @@ namespace: \"https://example.org/broken-import#\"
 schemas: [{:?}]
 imports: [does-not-exist.yaml]
 ",
-            fixture_str("archimate-lite.schema.yaml")
+            format!("default {}", fixture_str("archimate-lite.schema.yaml"))
         ),
     )
     .unwrap();
@@ -147,7 +147,7 @@ namespace: \"https://example.org/mutual-a#\"
 schemas: [{:?}]
 imports: [gulliver_model_composition_test_mutual_b.yaml]
 ",
-            fixture_str("archimate-lite.schema.yaml")
+            format!("default {}", fixture_str("archimate-lite.schema.yaml"))
         ),
     )
     .unwrap();
@@ -160,7 +160,7 @@ namespace: \"https://example.org/mutual-b#\"
 schemas: [{:?}]
 imports: [gulliver_model_composition_test_mutual_a.yaml]
 ",
-            fixture_str("archimate-lite.schema.yaml")
+            format!("default {}", fixture_str("archimate-lite.schema.yaml"))
         ),
     )
     .unwrap();
@@ -207,4 +207,64 @@ fn diamond_shaped_model_imports_do_not_double_count_the_shared_baseline() {
     // counted once despite being reached via both branches.
     assert_eq!(summary.element_count, 4);
     assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
+fn a_labeled_import_reaches_the_baseline_without_sharing_its_namespace() {
+    // hospital-qualified-change-set.yaml has its own, distinct namespace
+    // from hospital-baseline.yaml — only reachable because `imports:
+    // [baseline hospital-baseline.yaml]` gives it a label, letting
+    // `retract:`/`target:` qualify their way in (`baseline:<id>`) instead
+    // of relying on a shared namespace.
+    let summary = gulliver::run_model_check_command(
+        &fixture("hospital-qualified-change-set.yaml"),
+        &[],
+        &[],
+    )
+    .expect(
+        "a labeled import should let a change set reach the baseline without sharing its namespace",
+    );
+    // Baseline's cap-integrated-record + summary-service survive;
+    // ambulance-clinician is retracted; paramedic-clinician is this
+    // model's own addition.
+    assert_eq!(summary.element_count, 3);
+    // Baseline's serving-1 is retracted; serving-2 (crossing into the
+    // baseline via the label) is this model's own addition.
+    assert_eq!(summary.relationship_count, 1);
+    assert_eq!(
+        summary.retracted,
+        vec!["baseline:ambulance-clinician", "baseline:serving-1"]
+    );
+}
+
+#[test]
+fn a_relationship_endpoint_qualified_with_an_unknown_import_label_is_reported() {
+    let diagnostics = gulliver::run_model_check_command(
+        &fixture("hospital-qualified-unknown-label.yaml"),
+        &[],
+        &[],
+    )
+    .expect_err("an endpoint qualified with a label imports: never declares should fail to check");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("expected one of"))
+    );
+}
+
+#[test]
+fn a_retract_entry_qualified_with_an_unknown_import_label_is_reported() {
+    let diagnostics = gulliver::run_model_check_command(
+        &fixture("hospital-retract-unknown-label.yaml"),
+        &[],
+        &[],
+    )
+    .expect_err("a retract entry qualified with an undeclared import label should be reported");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("ghost") && d.message.contains("does not declare"))
+    );
 }

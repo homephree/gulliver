@@ -1,11 +1,11 @@
 # A model spanning two independently-authored schemas at once: the
 # application layer in ArchiMate (archimate-epr.schema.yaml), the clinical data
 # behind it in FHIR (fhir-lite.schema.yaml), both named directly in `schemas:`
-# below — the first listed (archimate-epr) is this model's implicit
-# default, so its element/relationship types are bare
-# (`type: ApplicationComponent`); FHIR ones are qualified
-# (`type: fhir:Patient`) using fhir-lite's own prefix label. Needs no
-# `--schema` flag at all:
+# below — `default` marks archimate-epr as this model's implicit default,
+# so its element/relationship types are bare (`type: ApplicationComponent`);
+# FHIR ones are qualified (`type: fhir:Patient`) using the label this model
+# chose for it (`fhir`), not one borrowed from fhir-lite's own header. Needs
+# no `--schema` flag at all:
 #
 #   gulliver model check epr-fhir-exchange.yaml
 #
@@ -18,7 +18,7 @@
 
 id: epr-fhir-exchange
 namespace: "https://example.org/epr-exchange#"
-schemas: [archimate-epr.schema.yaml, fhir-lite.schema.yaml]
+schemas: [default archimate-epr.schema.yaml, fhir fhir-lite.schema.yaml]
 
 elements:
   - id: epr-system

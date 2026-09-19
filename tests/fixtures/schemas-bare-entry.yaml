@@ -1,0 +1,5 @@
+# The old bare single-token form (no `default`/label prefix) is no longer
+# legal — every entry must say `default` or a real label.
+id: schemas-bare-entry
+namespace: "https://example.org/bare-entry#"
+schemas: [archimate-lite.schema.yaml]

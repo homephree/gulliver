@@ -4,6 +4,6 @@
 # check_model diagnostic, not be silently swept away.
 id: hospital-minus-clinician-dangling
 namespace: "https://example.org/hospital#"
-schemas: [archimate-lite.schema.yaml]
+schemas: [default archimate-lite.schema.yaml]
 imports: [hospital-baseline.yaml]
 retract: [ambulance-clinician]

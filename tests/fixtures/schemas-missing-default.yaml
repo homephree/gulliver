@@ -1,0 +1,6 @@
+# `schemas:` names a schema but no entry says `default` — exactly one
+# entry must, since a model needs an implicit default for bare `type:`
+# references. See `mod.rs`'s `derive_prefixes_from_schemas`.
+id: schemas-missing-default
+namespace: "https://example.org/missing-default#"
+schemas: [fhir fhir-lite.schema.yaml]

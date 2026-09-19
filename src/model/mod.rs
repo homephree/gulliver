@@ -192,7 +192,7 @@ fn schema_further_paths(_file: &SchemaFile, _dir: &Path) -> Vec<PathBuf> {
 
 /// One model file, parsed — the model-side mirror of `SchemaFile`.
 enum ModelFile {
-    Yaml(ModelSource),
+    Yaml(Box<ModelSource>),
     Turtle { id: String, text: String },
 }
 
@@ -201,7 +201,7 @@ fn parse_model_file(path: &Path) -> Result<ModelFile, DiagnosticDocument> {
         Some("yaml") | Some("yml") => {
             let source: ModelSource =
                 loader::load_document(path).map_err(|e| single(e.to_string()))?;
-            Ok(ModelFile::Yaml(source))
+            Ok(ModelFile::Yaml(Box::new(source)))
         }
         Some("ttl") | Some("turtle") => {
             let text = std::fs::read_to_string(path)
@@ -229,7 +229,11 @@ fn parse_model_file(path: &Path) -> Result<ModelFile, DiagnosticDocument> {
 /// own kind (`SchemaFile`, not `ModelFile`), not more work queued here.
 fn model_further_paths(file: &ModelFile, dir: &Path) -> Vec<PathBuf> {
     match file {
-        ModelFile::Yaml(source) => source.imports.iter().map(|p| dir.join(p)).collect(),
+        ModelFile::Yaml(source) => source
+            .imports
+            .iter()
+            .map(|entry| dir.join(entry_path(entry)))
+            .collect(),
         ModelFile::Turtle { .. } => Vec::new(),
     }
 }
@@ -412,7 +416,12 @@ impl ArchitectureStore {
         for loaded in &loaded_models {
             if let ModelFile::Yaml(source) = &loaded.source {
                 let dir = loaded.path.parent().unwrap_or(Path::new(""));
-                schema_root_paths.extend(source.schemas.iter().map(|entry| dir.join(entry)));
+                schema_root_paths.extend(
+                    source
+                        .schemas
+                        .iter()
+                        .map(|entry| dir.join(entry_path(entry))),
+                );
             }
         }
         if schema_root_paths.is_empty() {
@@ -492,6 +501,7 @@ impl ArchitectureStore {
                     &data,
                     &retraction_graph,
                     &model.namespace,
+                    &model.import_prefixes,
                     &model.retract,
                 )?;
                 data = data.with_retracted([retraction_graph]);
@@ -527,17 +537,20 @@ impl ArchitectureStore {
         file: ModelFile,
     ) -> Result<CompiledModel, DiagnosticDocument> {
         match file {
-            ModelFile::Yaml(mut source) => {
+            ModelFile::Yaml(source) => {
+                let mut source = *source;
                 let model_dir = path.parent().unwrap_or(Path::new(""));
                 let (prefixes, default, _schema_paths) =
                     derive_prefixes_from_schemas(model_dir, &source.schemas)?;
                 source.prefixes = prefixes;
                 source.default = default;
+                source.import_prefixes = derive_import_labels(model_dir, &source.imports)?;
+                check_label_spaces_disjoint(&source.prefixes, &source.import_prefixes)?;
                 let import_paths: Vec<PathBuf> = source
                     .imports
                     .iter()
                     .map(|entry| {
-                        let joined = model_dir.join(entry);
+                        let joined = model_dir.join(entry_path(entry));
                         joined.canonicalize().unwrap_or(joined)
                     })
                     .collect();
@@ -551,6 +564,7 @@ impl ArchitectureStore {
                     path,
                     import_paths,
                     namespace: source.namespace,
+                    import_prefixes: source.import_prefixes,
                     log: source.log,
                     retract: source.retract,
                     graph,
@@ -565,6 +579,7 @@ impl ArchitectureStore {
                     path,
                     import_paths: Vec::new(),
                     namespace: String::new(),
+                    import_prefixes: BTreeMap::new(),
                     log: Vec::new(),
                     retract: Vec::new(),
                     graph,
@@ -589,18 +604,87 @@ impl ArchitectureStore {
 /// `(prefixes, default, resolved schema paths)` — `derive_prefixes_from_schemas`'s result.
 pub type DerivedPrefixes = (BTreeMap<String, String>, String, Vec<PathBuf>);
 
-/// Derives a model's `prefixes`/`default` from its `schemas:` list — one
-/// entry per schema *file*, resolved relative to `model_dir`: each schema
-/// contributes its own `(prefix -> namespace)` pair, in the order listed,
-/// with the **first** becoming the implicit default. Reads just each
-/// schema's own header (`namespace`/`prefix`/`references`) — not a full
+/// The path half of a `schemas:`/`imports:` entry — `"<label> <path>"`
+/// splits on the first whitespace and returns the path; a bare entry with
+/// no whitespace (legal only for `imports:` — see `ModelSource::imports`)
+/// returns itself unchanged. Used wherever an entry needs just its path
+/// (discovery, `import_paths`); label extraction does its own splitting
+/// since it additionally needs the label half.
+fn entry_path(raw: &str) -> &str {
+    match raw.split_once(' ') {
+        Some((_label, path)) => path,
+        None => raw,
+    }
+}
+
+/// Inserts `(label, namespace)` into `map`, rejecting a collision — the
+/// same label already mapped to a *different* namespace — but tolerating
+/// the same label/namespace pair inserted twice (the same schema/model
+/// named more than once, harmless). Shared between
+/// `derive_prefixes_from_schemas` (schema labels, including the label a
+/// `default` entry uses internally) and `derive_import_labels`
+/// (model-import labels): both are "this file's own labels must be
+/// locally unique" checks, just for two different kinds of referent.
+fn insert_unique_label(
+    map: &mut BTreeMap<String, String>,
+    label: &str,
+    namespace: &str,
+) -> Result<(), String> {
+    match map.get(label) {
+        Some(existing) if existing != namespace => Err(format!(
+            "label {label:?} collides with another entry already using it for a different \
+             namespace — entries named together must use distinct labels"
+        )),
+        Some(_) => Ok(()),
+        None => {
+            map.insert(label.to_string(), namespace.to_string());
+            Ok(())
+        }
+    }
+}
+
+/// A model's `schemas:` labels and `imports:` labels are two separate
+/// label spaces (`type:` qualifiers resolve against the first, `source:`/
+/// `target:`/`retract:` qualifiers against the second) — but both end up
+/// as `@prefix` declarations in the same compiled Turtle file
+/// (`model_compile::emit_turtle`), so the same label meaning two
+/// different namespaces in each space would silently redeclare one
+/// `@prefix` line over the other. Called wherever both maps are derived
+/// for the same model (`load_models`'s Stage 2, `run_convert_model_command`).
+pub fn check_label_spaces_disjoint(
+    schema_prefixes: &BTreeMap<String, String>,
+    import_prefixes: &BTreeMap<String, String>,
+) -> Result<(), DiagnosticDocument> {
+    for label in import_prefixes.keys() {
+        if schema_prefixes.contains_key(label) {
+            return Err(single(format!(
+                "label {label:?} is used by both a schema (`schemas:`) and a model import \
+                 (`imports:`) — these are separate label spaces, but share one Turtle \
+                 `@prefix` namespace, so one must be renamed"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Derives a model's `prefixes`/`default` from its `schemas:` list. Each
+/// entry is `"<default|label> <path>"` (see `ModelSource::schemas`'s doc
+/// comment for the full grammar and rationale) — exactly one entry must
+/// say the literal keyword `default`; every other entry supplies its own
+/// label, chosen by this model rather than borrowed from the schema's own
+/// `prefix:` header (the `default` entry is the one exception: since it
+/// needs no queryable label of its own, it reuses the schema's own
+/// self-declared `prefix:` internally, purely so `gulliver convert`
+/// keeps emitting a readable CURIE like `arch:Capability` rather than a
+/// bare `default:Capability`). Reads each named schema's `namespace`
+/// header (and, for the `default` entry only, its `prefix`) — not a full
 /// compile or check — so this is cheap enough to call both from
 /// `load_models`'s Stage 2 and from `run_convert_model_command`, which
-/// needs no full schema load at all. Two schemas that happen to use the
-/// same internal label can't both be named by one model this way (reported
-/// as a diagnostic, never silently shadowed). Also returns each named
-/// schema's resolved path, for callers (`run_convert_model_command`) that
-/// want it without re-deriving it themselves.
+/// needs no full schema load at all. Two entries choosing the same label
+/// for two different schemas is rejected (never silently shadowed); the
+/// same label naming the same schema twice is harmless. Also returns each
+/// named schema's resolved path, for callers (`run_convert_model_command`)
+/// that want it without re-deriving it themselves.
 pub fn derive_prefixes_from_schemas(
     model_dir: &Path,
     schema_entries: &[String],
@@ -610,30 +694,74 @@ pub fn derive_prefixes_from_schemas(
     let mut schema_paths = Vec::new();
 
     for entry in schema_entries {
-        let path = model_dir.join(entry);
+        let (label, path_str) = entry.split_once(' ').ok_or_else(|| {
+            single(format!(
+                "schema entry {entry:?} must be `default <path>` or `<label> <path>`"
+            ))
+        })?;
+        let path = model_dir.join(path_str);
         let source: SchemaSource =
             loader::load_document(&path).map_err(|e| single(e.to_string()))?;
 
-        match prefixes.get(&source.prefix) {
-            Some(existing_namespace) if existing_namespace != &source.namespace => {
-                return Err(single(format!(
-                    "schema {entry:?}'s prefix {:?} collides with another schema this model \
-                     already lists — schemas named together must use distinct prefixes",
-                    source.prefix
-                )));
+        let key = if label == "default" {
+            if !default.is_empty() {
+                return Err(single(
+                    "`schemas:` names more than one `default` entry — exactly one schema may \
+                     be the default",
+                ));
             }
-            Some(_) => {} // same label, same namespace — the same schema named twice, harmless
-            None => {
-                if default.is_empty() {
-                    default = source.prefix.clone();
-                }
-                prefixes.insert(source.prefix.clone(), source.namespace.clone());
-            }
+            source.prefix.clone()
+        } else {
+            label.to_string()
+        };
+
+        insert_unique_label(&mut prefixes, &key, &source.namespace)
+            .map_err(|e| single(format!("schema {entry:?}: {e}")))?;
+
+        if label == "default" {
+            default = key;
         }
         schema_paths.push(path.canonicalize().unwrap_or(path));
     }
 
+    if default.is_empty() {
+        return Err(single(
+            "`schemas:` must name exactly one `default` entry — a model needs an implicit \
+             default for bare `type:` references",
+        ));
+    }
+
     Ok((prefixes, default, schema_paths))
+}
+
+/// Derives `label -> namespace` for every `imports:` entry that opted
+/// into the two-token `"<label> <path>"` form (see `ModelSource::imports`'s
+/// doc comment) — a bare, unlabeled entry contributes nothing here (it
+/// stays reachable only via the shared-namespace bare-id convention that
+/// already existed). Reads just each labeled import's own `namespace`
+/// header — not a full model load or check — so this is cheap enough to
+/// call both from `load_models`'s Stage 2 and from
+/// `run_convert_model_command`. Two entries choosing the same label for
+/// two different imports is rejected, mirroring
+/// `derive_prefixes_from_schemas`'s schema-label check.
+pub fn derive_import_labels(
+    model_dir: &Path,
+    import_entries: &[String],
+) -> Result<BTreeMap<String, String>, DiagnosticDocument> {
+    let mut labels = BTreeMap::new();
+
+    for entry in import_entries {
+        let Some((label, path_str)) = entry.split_once(' ') else {
+            continue; // unlabeled entry — nothing to derive
+        };
+        let path = model_dir.join(path_str);
+        let source: ModelSource =
+            loader::load_document(&path).map_err(|e| single(e.to_string()))?;
+        insert_unique_label(&mut labels, label, &source.namespace)
+            .map_err(|e| single(format!("import entry {entry:?}: {e}")))?;
+    }
+
+    Ok(labels)
 }
 
 /// Builds the IRI (RDF's URI-like universal identifier) that names the named
@@ -758,14 +886,16 @@ fn import_closure(start: &str, available: &[CompiledSchema]) -> Result<Vec<Strin
 /// model's own canonical path (how `model_closure` finds it again) and
 /// `import_paths` are its `imports:` entries already resolved to canonical
 /// paths, so the closure walk below is a plain graph walk over paths
-/// already known, never a re-read. `namespace` is needed to resolve
-/// `retract:`'s bare ids into full subject IRIs (see `change_set`); `log`
-/// survives into the `Model` handle untouched.
+/// already known, never a re-read. `namespace`/`import_prefixes` are
+/// needed to resolve `retract:`'s (possibly-qualified) ids into full
+/// subject IRIs (see `change_set`); `log` survives into the `Model`
+/// handle untouched.
 struct CompiledModel {
     id: String,
     path: PathBuf,
     import_paths: Vec<PathBuf>,
     namespace: String,
+    import_prefixes: BTreeMap<String, String>,
     log: Vec<String>,
     retract: Vec<String>,
     graph: NamedNode,

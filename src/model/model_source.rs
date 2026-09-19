@@ -27,23 +27,30 @@ pub struct ModelSource {
     pub namespace: String,
     /// Schema file paths this model is based on, resolved relative to
     /// *this file's own directory* (portable regardless of `model check`'s
-    /// working directory) — in order, since the **first** one is this
-    /// model's implicit default (a bare `type:` resolves against it; every
-    /// other listed schema's own prefix label qualifies a reference to it,
-    /// e.g. `type: fhir:Patient`). `ArchitectureGraph::derive_prefixes_from_schemas`
-    /// reads each one's own `id`/`prefixes`/`default` header — not a full
-    /// compile or check — and populates `prefixes`/`default` below from
-    /// them; this field itself is never read by `model_compile.rs`. Two
-    /// schemas that happen to use the same internal label can't both be
-    /// named here (reported, not silently shadowed) — see "yaml-model.md".
+    /// working directory). Each entry is a two-token string, `"<default|
+    /// label> <path>"`, split on the first whitespace only: exactly one
+    /// entry must say the literal keyword `default` (a bare `type:`
+    /// resolves against it); every other entry supplies its own label,
+    /// **chosen by this model, not borrowed from the schema's own
+    /// `prefix:` header** — `type: fhir:Patient` reaches whichever entry
+    /// said `fhir`. This self-declared-label design mirrors how a
+    /// schema's own `references:` map already lets it invent a local label
+    /// for *another* schema's vocabulary (`schema_source.rs`) — it means
+    /// two independently-authored schemas that happen to declare the same
+    /// `prefix:` header can still be composed by one model, since the
+    /// model no longer inherits either one's self-declared label.
+    /// `model::derive_prefixes_from_schemas` parses this grammar and
+    /// populates `prefixes`/`default` below from it; this field itself is
+    /// never read by `model_compile.rs`. Two entries choosing the same
+    /// label for two *different* schemas is rejected (not silently
+    /// shadowed); the same label naming the same schema twice is harmless.
     /// These schemas are also what `model check` validates this model
     /// against, without needing `--schema` at all — see that flag's own
-    /// doc comment for how it still adds to (or, with `--noimport`,
-    /// narrows) this list.
+    /// doc comment for how it adds to this list.
     #[serde(default)]
     pub schemas: Vec<String>,
     /// Derived from `schemas` immediately after this file is loaded (see
-    /// `ArchitectureGraph::ingest_model_yaml`), never read directly from
+    /// `model::derive_prefixes_from_schemas`), never read directly from
     /// YAML — `#[serde(skip)]` so a model file that still tried to declare
     /// `prefixes`/`default` itself would simply have them ignored rather
     /// than erroring, and so `model_compile.rs`'s own resolution logic
@@ -59,12 +66,24 @@ pub struct ModelSource {
     /// convention as `schemas` above, just naming models instead of
     /// schemas: that model's elements and relationships, and everything it
     /// in turn imports, join this model's own view before checking.
-    /// `ArchitectureGraph::load_models` discovers and ingests every path
-    /// named here automatically — no `--model` flag needed for the common
-    /// case, mirroring exactly how `schemas` removed the need for
-    /// `--schema`. `--model` still exists, purely additive: a way to make
-    /// an extra model available (for ad hoc composition at the command
-    /// line) without editing this file to reference it.
+    /// `model::load_models` discovers and ingests every path named here
+    /// automatically — no `--model` flag needed for the common case,
+    /// mirroring exactly how `schemas` removed the need for `--schema`.
+    /// `--model` still exists, purely additive: a way to make an extra
+    /// model available (for ad hoc composition at the command line)
+    /// without editing this file to reference it.
+    ///
+    /// Unlike `schemas` above, a bare single-token entry (just a path)
+    /// stays legal here — there's no `default` keyword to require, since a
+    /// model already has an unambiguous default for bare ids (its own
+    /// `namespace`, unchanged). An entry may *optionally* take the same
+    /// two-token form, `"<label> <path>"`, to make that import reachable
+    /// by label from `source:`/`target:`/`retract:` (`label:id`) even when
+    /// this model's own `namespace` differs from the imported one's — see
+    /// those fields' doc comments. A label only reaches a *direct* entry
+    /// in this list, not anything reached only transitively through it.
+    /// Duplicate labels within one model's own `imports:` are rejected the
+    /// same way duplicate `schemas:` labels are.
     ///
     /// A schema need is declared via `schemas` above instead — the two
     /// lists are genuinely separate fields, resolved differently (schema
@@ -74,6 +93,13 @@ pub struct ModelSource {
     /// retracted yet.
     #[serde(default)]
     pub imports: Vec<String>,
+    /// Derived from `imports` immediately after this file is loaded (see
+    /// `model::derive_import_labels`) — the model-import mirror of
+    /// `prefixes`: `label -> that import's own namespace`, for entries
+    /// that opted into the two-token form. `#[serde(skip)]` for the same
+    /// reason `prefixes`/`default` are.
+    #[serde(skip)]
+    pub import_prefixes: BTreeMap<String, String>,
     /// Free-text provenance notes — a record of the commands or reasoning
     /// that produced this model/change set from whatever it imports (e.g.
     /// `["retracted epic-epr (cascade)", "added cerner-epr-a"]`). Not
@@ -89,7 +115,10 @@ pub struct ModelSource {
     /// checking — see `PHASE-5.md` and "yaml-model.md"'s `retract:`
     /// section for the full design. Resolved to literal triples (the same
     /// subject/predicate/object being removed, not a bespoke marker) once
-    /// the closure is loaded — see `change_set::resolve_retractions`.
+    /// the closure is loaded — see `change_set::resolve_retractions`. Each
+    /// entry may be a bare id (resolved against this model's own
+    /// `namespace`) or `label:id` (resolved against a labeled `imports:`
+    /// entry's own namespace instead — see that field's doc comment).
     /// Optional, defaults to `[]`: a model with nothing retracted is
     /// exactly today's ordinary model, unchanged.
     #[serde(default)]
@@ -124,6 +153,10 @@ pub struct RelationshipSource {
     pub id: String,
     #[serde(rename = "type")]
     pub type_name: String,
+    /// A bare id resolves against this model's own `namespace`;
+    /// `label:id` resolves against a labeled `imports:` entry's own
+    /// namespace instead — see that field's doc comment.
     pub source: String,
+    /// Same resolution rule as `source` above.
     pub target: String,
 }

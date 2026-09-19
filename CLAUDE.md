@@ -58,20 +58,28 @@ authoritative for intent; this file is authoritative for how we build.
   `references: {label: IRI}` names any *other* schema's vocabulary it
   quotes in a qualified `extends:`/`source:`/`target:`/`range:` (a profile,
   mostly — see `docs/profiles.md`). A model declares no prefix map at all
-  any more: `schemas: [<path>, ...]` (`ModelSource`) names the schema
-  *files* it's based on, and `model::derive_prefixes_from_schemas`
-  reads each one's own `namespace`/`prefix` header to derive the model's
-  prefixes — the first schema listed becomes the model's implicit default.
-  A model additionally keeps a separate `namespace:` for its own
-  element/relationship identity (see `model_source.rs`'s doc comment for
-  why that's not folded into `schemas:` too). Whichever side, a bare name
-  resolves under the default; `prefix:Name` resolves under that prefix
-  instead; resolution is pure string concatenation, never a search — a
-  model's `type:` references are no longer matched by name against loaded
-  `Schema`s at all, which is also why compiling a model needs no `--schema`
-  **flag** (it does read, never validate, whatever `schemas:` names — a
-  real, deliberate narrowing of what "no dependency on a schema" used to
-  mean, see `PHASE-5.md`). This is also what lets `gulliver convert` emit
+  any more: each `schemas:` entry (`ModelSource`) is `"<default|label>
+  <path>"` — a schema *file*, resolved relative to the model's own
+  directory, paired with a label **this model chooses**, not one borrowed
+  from the schema's own `prefix:` header; exactly one entry must say the
+  keyword `default`. `model::derive_prefixes_from_schemas` reads each
+  named schema's `namespace` header (and, only for the `default` entry,
+  its `prefix`, purely so compiled Turtle stays readable) to derive the
+  model's prefixes. Because the label is self-declared per model, two
+  independently-authored schemas that happen to share a `prefix:` header
+  can still be composed by one model — the old "first schema listed is
+  the default, and every model is stuck with each schema's own label"
+  design left no escape from that collision. A model additionally keeps a
+  separate `namespace:` for its own element/relationship identity (see
+  `model_source.rs`'s doc comment for why that's not folded into
+  `schemas:` too). Whichever side, a bare name resolves under the
+  default; `prefix:Name` resolves under that prefix instead; resolution
+  is pure string concatenation, never a search — a model's `type:`
+  references are no longer matched by name against loaded `Schema`s at
+  all, which is also why compiling a model needs no `--schema` **flag**
+  (it does read, never validate, whatever `schemas:` names — a real,
+  deliberate narrowing of what "no dependency on a schema" used to mean,
+  see `PHASE-5.md`). This is also what lets `gulliver convert` emit
   clean, `@prefix`-qualified Turtle using the author's own chosen labels,
   rather than full bracketed IRIs everywhere.
 - **Checks read a `GraphView`, never a named graph.** `checks::check_schema`
@@ -95,21 +103,30 @@ authoritative for intent; this file is authoritative for how we build.
 - **A model's `schemas:` and `imports:` both name files, not ids.**
   `schemas:` (which replaced a model's own hand-authored `prefixes`/
   `default`) lists schema *files*, resolved relative to the model's own
-  directory: `model::derive_prefixes_from_schemas` reads each one's header
-  (`id`/`namespace`/`prefix`) to derive this model's prefixes, and those
-  same files are folded into the schema set `model check` validates
-  against — so `--schema` is no longer mandatory, only additive. This does
-  **not** walk a named schema's own `imports:` for you: a model must name
-  every schema whose prefix it actually writes a `type:` under, directly
-  (see "yaml-model.md"'s "What `schemas:` does, precisely"). `imports:`
-  (Phase 5, `PHASE-5.md`) is a separate field doing a separate job — it
-  composes *data* from other *models* — but resolves the same way: file
-  paths, not ids, discovered by `ArchitectureStore::load_models`
-  breadth-first (a change set's own `imports:` gets ingested, and *its*
-  `imports:` in turn, and so on) so `--model` is additive here too, never
-  mandatory. A schema need and a model need are different fields entirely,
-  so an `imports:` entry naming a nonexistent file is an ordinary "failed
-  to read", not a "wasn't supplied" hedge.
+  directory: `model::derive_prefixes_from_schemas` reads each one's
+  `namespace` header to derive this model's own self-labeled prefixes (see
+  above), and those same files are folded into the schema set `model
+  check` validates against — so `--schema` is no longer mandatory, only
+  additive. This does **not** walk a named schema's own `imports:` for
+  you: a model must name every schema whose prefix it actually writes a
+  `type:` under, directly (see "yaml-model.md"'s "What `schemas:` does,
+  precisely"). `imports:` (Phase 5, `PHASE-5.md`) is a separate field
+  doing a separate job — it composes *data* from other *models* — but
+  resolves the same way: file paths, not ids, discovered by
+  `ArchitectureStore::load_models` breadth-first (a change set's own
+  `imports:` gets ingested, and *its* `imports:` in turn, and so on) so
+  `--model` is additive here too, never mandatory. A schema need and a
+  model need are different fields entirely, so an `imports:` entry naming
+  a nonexistent file is an ordinary "failed to read", not a "wasn't
+  supplied" hedge.
+
+  Unlike `schemas:`, an `imports:` entry's label is optional — a bare path
+  stays legal, addressable only via the shared-namespace bare-id
+  convention `source:`/`target:`/`retract:` always had. A labeled entry
+  (`"<label> <path>"`) additionally becomes addressable as `label:id` from
+  those same fields, reaching directly into that import's own namespace
+  without requiring this model to share it — see `model::change_set` and
+  "yaml-model.md"'s `imports:` section for the worked example.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -227,11 +244,12 @@ both resolved and discovered automatically with no flag at all for the
 common case. Both flags additionally accept a directory (non-recursive,
 `.yaml`/`.yml`/`.ttl`/`.turtle`) in place of a single file.
 
-**Since Phase 5/6:** a model may also declare `retract:` — bare element/
-relationship ids from its own resolved import closure, expanded at
-resolve time (`model::change_set::resolve_retractions`) into a literal
-negative-image graph excluded from every read of that model's view before
-`check_model` runs. "A model is a change set with nothing retracted" — see
+**Since Phase 5/6:** a model may also declare `retract:` — bare (or
+`label:id`-qualified, reaching a labeled `imports:` entry directly) ids
+from its own resolved import closure, expanded at resolve time
+(`model::change_set::resolve_retractions`) into a literal negative-image
+graph excluded from every read of that model's view before `check_model`
+runs. "A model is a change set with nothing retracted" — see
 `PHASE-5.md` and `docs/yaml-model.md`'s `retract:` section.
 
 ## Conventions

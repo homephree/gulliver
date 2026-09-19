@@ -1,0 +1,8 @@
+# archimate-lite's own self-declared prefix is "arch" — used internally
+# as the default entry's own label (see `derive_prefixes_from_schemas`'s
+# doc comment) — and this file's second entry explicitly reuses "arch"
+# for a genuinely different schema (fhir-lite). Two entries choosing the
+# same label for two different namespaces is rejected.
+id: schemas-duplicate-label
+namespace: "https://example.org/duplicate-label#"
+schemas: [default archimate-lite.schema.yaml, arch fhir-lite.schema.yaml]

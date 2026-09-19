@@ -159,6 +159,8 @@ pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocume
         model::derive_prefixes_from_schemas(model_dir, &source.schemas)?;
     source.prefixes = prefixes;
     source.default = default;
+    source.import_prefixes = model::derive_import_labels(model_dir, &source.imports)?;
+    model::check_label_spaces_disjoint(&source.prefixes, &source.import_prefixes)?;
     model::model_compile::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
 }
 
@@ -247,15 +249,16 @@ mod tests {
     fn convert_model_command_needs_no_schema_flag() {
         // No --schema *flag* is needed — the model names its schema file
         // directly via `schemas:`, and `run_convert_model_command` reads
-        // just that schema's header (id/namespace/prefix) to derive its own
-        // prefixes, the same as `ArchitectureGraph::ingest_model_yaml` does.
+        // just that schema's header (id/namespace, and `default`'s own
+        // `prefix`) to derive its own prefixes, the same as
+        // `model::load_models` does.
         write_temp(
             "gulliver_lib_test_convert_model_schema.yaml",
             "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
         );
         let path = write_temp(
             "gulliver_lib_test_convert_model.yaml",
-            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [gulliver_lib_test_convert_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
+            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default gulliver_lib_test_convert_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
         );
         let turtle = run_convert_model_command(&path).expect("should convert");
         assert!(turtle.contains("@prefix : <https://example.org/m#> ."));

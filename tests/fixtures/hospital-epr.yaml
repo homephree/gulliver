@@ -27,7 +27,7 @@
 
 id: hospital-epr
 namespace: "https://example.org/hospital-epr#"
-schemas: [archimate-epr.schema.yaml, fhir-lite.schema.yaml, interface-profile.schema.yaml]
+schemas: [default archimate-epr.schema.yaml, fhir fhir-lite.schema.yaml, prof interface-profile.schema.yaml]
 
 elements:
   # --- Application layer (ArchiMate) ---

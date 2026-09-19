@@ -1,0 +1,5 @@
+# Two entries both say `default` — rejected, exactly one schema may be
+# the default.
+id: schemas-two-defaults
+namespace: "https://example.org/two-defaults#"
+schemas: [default archimate-lite.schema.yaml, default fhir-lite.schema.yaml]

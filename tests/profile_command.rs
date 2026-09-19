@@ -115,7 +115,7 @@ fn model_reports_a_transitively_required_schema_that_was_not_supplied() {
         &path,
         format!(
             "id: names-only-the-profile\nnamespace: \"https://example.org/names-only-the-profile#\"\nschemas: [{:?}]\n",
-            fixture_str("interface-profile.schema.yaml")
+            format!("default {}", fixture_str("interface-profile.schema.yaml"))
         ),
     )
     .unwrap();
@@ -156,8 +156,8 @@ relationships:
     source: some-actor
     target: a-protocol
 ",
-        fixture_str("archimate-epr.schema.yaml"),
-        fixture_str("interface-profile.schema.yaml")
+        format!("default {}", fixture_str("archimate-epr.schema.yaml")),
+        format!("prof {}", fixture_str("interface-profile.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
@@ -190,7 +190,7 @@ elements:
     properties:
       technology: [CARRIER_PIGEON]
 ",
-        fixture_str("interface-profile.schema.yaml")
+        format!("default {}", fixture_str("interface-profile.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 

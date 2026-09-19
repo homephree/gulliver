@@ -1,0 +1,24 @@
+# A change set with its own, DISTINCT namespace (not sharing
+# hospital-baseline.yaml's) — demonstrating that a labeled `imports:`
+# entry removes the "must share the baseline's namespace" constraint:
+# every reference into the baseline (`retract:` and a relationship
+# endpoint) is qualified `baseline:<id>` instead. See `PHASE-5.md` and
+# "yaml-model.md"'s qualified-reference section.
+id: hospital-qualified-change-set
+namespace: "https://example.org/qualified-change-set#"
+schemas: [default archimate-lite.schema.yaml]
+imports: [baseline hospital-baseline.yaml]
+log:
+  - "retracted ambulance-clinician and its serving relationship, qualified"
+  - "added paramedic-clinician, connected to the baseline's own summary-service"
+retract: [baseline:ambulance-clinician, baseline:serving-1]
+
+elements:
+  - id: paramedic-clinician
+    type: BusinessActor
+
+relationships:
+  - id: serving-2
+    type: serving
+    source: baseline:summary-service
+    target: paramedic-clinician

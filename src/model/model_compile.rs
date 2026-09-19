@@ -125,6 +125,18 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
                 )
             },
         );
+        check_endpoint_is_safe(&relationship.source, &mut diagnostics, || {
+            format!(
+                "source {:?} on relationship {:?}",
+                relationship.source, relationship.id
+            )
+        });
+        check_endpoint_is_safe(&relationship.target, &mut diagnostics, || {
+            format!(
+                "target {:?} on relationship {:?}",
+                relationship.target, relationship.id
+            )
+        });
     }
 
     if !diagnostics.is_empty() {
@@ -153,11 +165,40 @@ fn check_reference_is_safe(
     }
 }
 
+/// Validates a relationship's `source`/`target` reference is safe to
+/// embed in Turtle. Unlike `check_reference_is_safe` (used for `type:`,
+/// which names a *class* — validated with `is_valid_local_name`), an
+/// endpoint reference names an *instance id* (kebab-case allowed, per
+/// `is_valid_model_id`): a bare (unqualified) endpoint is validated with
+/// `is_valid_model_id` directly; a qualified `label:id` validates the
+/// label with `is_valid_local_name` (labels are plain identifiers, the
+/// same convention as a schema prefix) and the id half with
+/// `is_valid_model_id`.
+fn check_endpoint_is_safe(
+    reference: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+    describe: impl FnOnce() -> String,
+) {
+    let safe = match reference.split_once(':') {
+        Some((label, id)) => is_valid_local_name(label) && is_valid_model_id(id),
+        None => is_valid_model_id(reference),
+    };
+    if !safe {
+        diagnostics.push(Diagnostic::new(format!(
+            "{} is not a valid identifier",
+            describe()
+        )));
+    }
+}
+
 fn emit_turtle(source: &ModelSource) -> String {
     let mut out = String::new();
     writeln!(out, "@prefix : <{}> .", source.namespace).unwrap();
     for (prefix, namespace) in &source.prefixes {
         writeln!(out, "@prefix {prefix}: <{namespace}> .").unwrap();
+    }
+    for (label, namespace) in &source.import_prefixes {
+        writeln!(out, "@prefix {label}: <{namespace}> .").unwrap();
     }
     writeln!(out, "@prefix gul: <{GULLIVER_NS}> .").unwrap();
     out.push('\n');
@@ -192,16 +233,20 @@ fn emit_turtle(source: &ModelSource) -> String {
         let subject = format!(":{}", relationship.id);
         let resolved =
             resolved_reference(&relationship.type_name, &source.prefixes, &source.default);
-        // Endpoints are emitted verbatim from whatever id was written, with
-        // no check that it names a declared element in this model — a
-        // dangling or nonexistent endpoint just becomes an IRI with no
-        // `rdf:type` triple, which `checks::check_model`'s endpoint-class
-        // check already reports (an empty/wrong type set fails the same
-        // way a wrong-type one does).
+        // Endpoints are emitted from whatever id was written, resolved
+        // against this model's own namespace (bare) or a labeled import's
+        // (`label:id`) — with no check that the result names a declared
+        // element anywhere: a dangling or nonexistent endpoint just
+        // becomes an IRI with no `rdf:type` triple, which
+        // `checks::check_model`'s endpoint-class check already reports
+        // (an empty/wrong type set fails the same way a wrong-type one
+        // does).
+        let source_ref = resolved_endpoint(&relationship.source, &source.import_prefixes);
+        let target_ref = resolved_endpoint(&relationship.target, &source.import_prefixes);
         writeln!(
             out,
-            "{subject} a {} ;\n    gul:source :{} ;\n    gul:target :{} .",
-            resolved.type_ref, relationship.source, relationship.target
+            "{subject} a {} ;\n    gul:source {source_ref} ;\n    gul:target {target_ref} .",
+            resolved.type_ref
         )
         .unwrap();
     }
@@ -271,6 +316,26 @@ fn resolved_reference(
     }
 }
 
+/// Resolves a relationship's `source`/`target` reference for emission —
+/// the endpoint-reference mirror of `resolved_reference`. A bare id
+/// resolves against this model's own namespace (the `:` CURIE prefix,
+/// unchanged from before qualified endpoints existed); `label:id`
+/// resolves against a labeled `imports:` entry's own namespace instead,
+/// emitted as `{label}:{id}` alongside that label's own `@prefix` line
+/// (see `emit_turtle`); a label not found in `import_prefixes` falls back
+/// to the same kind of `gulliver:unresolved-*` placeholder
+/// `resolved_reference` uses for an unknown schema prefix — deferred to
+/// `checks::check_model`'s existing dangling-endpoint diagnostic, never
+/// rejected here (see the module doc comment: one validation path, not
+/// two).
+fn resolved_endpoint(reference: &str, import_prefixes: &BTreeMap<String, String>) -> String {
+    match reference.split_once(':') {
+        Some((label, id)) if import_prefixes.contains_key(label) => format!("{label}:{id}"),
+        Some((label, id)) => format!("<gulliver:unresolved-model-ref/{label}:{id}>"),
+        None => format!(":{reference}"),
+    }
+}
+
 /// Splits a possibly-qualified reference into `(prefix, local)`:
 /// `prefix:LocalName` uses that prefix explicitly; a bare `LocalName`
 /// implies `default`.
@@ -302,6 +367,7 @@ mod tests {
                 .collect(),
             default: "sch".to_string(),
             imports: vec![],
+            import_prefixes: BTreeMap::new(),
             log: vec![],
             retract: vec![],
             elements: vec![],
