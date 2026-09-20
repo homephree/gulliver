@@ -147,6 +147,7 @@ Minimal dependency set — do **not** add more without reason:
 | `serde-saphyr` | YAML deserialization             |
 | `thiserror`    | structured internal errors       |
 | `oxigraph`     | RDF store + SPARQL (`default-features = false` — in-memory only, no rocksdb) |
+| `rustyline`    | REPL (`repl.rs`) line editing — history, tab completion; see below |
 | `rmcp`, `tokio` | MCP server (`mcp.rs`) — `optional = true`, only pulled in by the `mcp` Cargo feature; see below |
 
 Gulliver wraps an RDF toolset rather than defining a native metamodel format
@@ -167,17 +168,26 @@ when that phase arrives.
 Use Rust's **standard test framework** (`#[test]`, `cargo test`). No graph
 library, external schema validator, or codegen at this stage.
 
-**The one deliberate exception to "minimal dependency set":** the MCP
-server (`mcp.rs`, Roadmap item 7) needs `rmcp` (the official Rust MCP SDK)
-and, transitively, `tokio` — real, accepted dependency weight in exchange
-for spec compliance we'd otherwise own by hand. Both are `optional = true`
-in `Cargo.toml`, enabled only by the `mcp` feature (`cargo build --features
+**Two deliberate exceptions to "minimal dependency set":** the MCP server
+(`mcp.rs`, Roadmap item 7) needs `rmcp` (the official Rust MCP SDK) and,
+transitively, `tokio` — real, accepted dependency weight in exchange for
+spec compliance we'd otherwise own by hand. Both are `optional = true` in
+`Cargo.toml`, enabled only by the `mcp` feature (`cargo build --features
 mcp`) — the default `cargo build`/`cargo test` (used for everything else in
 this repo) stay exactly as fast and dependency-light as before; `mcp.rs`
-and its `pub mod mcp;` line in `lib.rs` are `#[cfg(feature = "mcp")]`. The
-REPL (`repl.rs`), by contrast, is a plain blocking stdin/stdout loop over
-the same `session::Session` core — genuinely no new dependency, matching
-the rest of the codebase's synchronous style.
+and its `pub mod mcp;` line in `lib.rs` are `#[cfg(feature = "mcp")]`.
+
+The REPL (`repl.rs`) needs `rustyline` for the same kind of reason: raw
+terminal-mode line editing, history navigation, and completion rendering
+is a well-known "don't reinvent this" problem, and `rustyline` is small,
+mature, and used by exactly this kind of tool. Unlike `rmcp`/`tokio`,
+though, it's a regular (non-optional) dependency — the REPL is core,
+default-build functionality, not opt-in like MCP. `repl.rs` still picks
+between two loops at runtime (`std::io::IsTerminal`): piped/scripted
+input goes through a plain `BufRead::lines()` loop, byte-identical to
+before `rustyline` was added, so every piped-script test and demo in this
+repo keeps working unchanged; only an actual interactive terminal gets
+`rustyline`'s history/completion.
 
 ### YAML parser note
 

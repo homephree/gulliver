@@ -1,8 +1,14 @@
 //! The text front end over `session::Session` — Roadmap item 7
-//! ("interactive mode"). A plain blocking stdin/stdout loop: no new
-//! dependencies, matching the rest of this codebase's synchronous style
-//! (the MCP front end in `mcp.rs` is where the async/SDK dependency
-//! weight lives, gated behind its own Cargo feature).
+//! ("interactive mode"). Two loops live here, chosen by whether stdin is
+//! an actual terminal (`std::io::IsTerminal`): a plain `BufRead::lines()`
+//! loop for piped/scripted input (every test and demo script in this repo
+//! goes through this path, and it must keep behaving identically), and a
+//! `rustyline`-backed interactive loop — history (up-arrow) and tab
+//! completion — for a human typing at a real prompt. Both parse with the
+//! same `tokenize`/`dispatch`; only how a line gets read differs.
+//! `rustyline` is this file's one dependency exception (see CLAUDE.md's
+//! dependency table) — the MCP front end in `mcp.rs` has the other,
+//! `rmcp`/`tokio`, gated behind its own Cargo feature.
 //!
 //! Grammar (one command per line):
 //!
@@ -32,15 +38,33 @@
 
 use crate::render_yaml;
 use crate::session::{SchemaLabel, Session};
+use rustyline::completion::{Completer, FilenameCompleter};
+use rustyline::error::ReadlineError;
+use rustyline::highlight::Highlighter;
+use rustyline::hint::Hinter;
+use rustyline::history::DefaultHistory;
+use rustyline::validate::Validator;
+use rustyline::{Context, Editor, Helper};
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 
-/// Runs the REPL to completion (until `quit`/`exit` or end-of-input),
-/// reading from stdin and printing to stdout. `session` is handed in
-/// (rather than constructed here) so `gulliver repl <path>` can seed it
-/// with an initial `load model` before the loop starts.
-pub fn run(mut session: Session) {
+/// Runs the REPL to completion (until `quit`/`exit` or end-of-input).
+/// `session` is handed in (rather than constructed here) so `gulliver
+/// repl <path>` can seed it with an initial `load model` before the loop
+/// starts. Dispatches to whichever loop matches how stdin is connected —
+/// see the module doc comment.
+pub fn run(session: Session) {
+    if io::stdin().is_terminal() {
+        run_interactive(session);
+    } else {
+        run_piped(session);
+    }
+}
+
+/// The original loop, unchanged: every piped/scripted invocation this
+/// project's tests and demos rely on goes through this path.
+fn run_piped(mut session: Session) {
     let stdin = io::stdin();
     print!("gulliver> ");
     let _ = io::stdout().flush();
@@ -59,6 +83,134 @@ pub fn run(mut session: Session) {
         print!("gulliver> ");
         let _ = io::stdout().flush();
     }
+}
+
+/// The interactive loop: `rustyline` gives history (up-arrow) and tab
+/// completion in exchange for owning raw-terminal-mode line editing.
+fn run_interactive(mut session: Session) {
+    let mut editor: Editor<GulliverHelper, DefaultHistory> =
+        Editor::new().expect("failed to start the line editor");
+    editor.set_helper(Some(GulliverHelper::new()));
+    loop {
+        match editor.readline("gulliver> ") {
+            Ok(line) => {
+                let tokens = tokenize(&line);
+                if tokens.is_empty() {
+                    continue;
+                }
+                let _ = editor.add_history_entry(line.as_str());
+                if matches!(tokens[0].as_str(), "quit" | "exit") {
+                    break;
+                }
+                dispatch(&mut session, &tokens);
+            }
+            // Ctrl-C cancels the current line and reprompts, matching a
+            // shell's own convention — only Ctrl-D (Eof) or a real read
+            // error ends the session.
+            Err(ReadlineError::Interrupted) => continue,
+            Err(ReadlineError::Eof) => break,
+            Err(_) => break,
+        }
+    }
+}
+
+/// Tab completion for the interactive loop. Command/subcommand names come
+/// from `HELP_ENTRIES` — the same table `help` prints from, so the two
+/// can never drift apart. Path-shaped arguments delegate to
+/// `FilenameCompleter`. Completing element/relationship ids against the
+/// live session (for `delete`/`retract`) is out of scope for this pass —
+/// it would need the completer to observe `Session` itself.
+struct GulliverHelper {
+    filename_completer: FilenameCompleter,
+}
+
+impl GulliverHelper {
+    fn new() -> Self {
+        GulliverHelper {
+            filename_completer: FilenameCompleter::new(),
+        }
+    }
+}
+
+impl Completer for GulliverHelper {
+    type Candidate = String;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        ctx: &Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<String>)> {
+        let start = current_word_start(line, pos);
+        let words_before: Vec<&str> = line[..start].split_whitespace().collect();
+
+        if wants_path_completion(&words_before) {
+            return self
+                .filename_completer
+                .complete(line, pos, ctx)
+                .map(|(start, pairs)| {
+                    (
+                        start,
+                        pairs.into_iter().map(|pair| pair.replacement).collect(),
+                    )
+                });
+        }
+
+        let partial = &line[start..pos];
+        Ok((start, command_word_candidates(&words_before, partial)))
+    }
+}
+
+impl Hinter for GulliverHelper {
+    type Hint = String;
+}
+
+impl Highlighter for GulliverHelper {}
+
+impl Validator for GulliverHelper {}
+
+impl Helper for GulliverHelper {}
+
+/// The start (byte offset) of the word under the cursor — scans backward
+/// from `pos` for whitespace, the same notion of "current word" a shell
+/// uses for completion.
+fn current_word_start(line: &str, pos: usize) -> usize {
+    line[..pos]
+        .rfind(char::is_whitespace)
+        .map(|i| i + 1)
+        .unwrap_or(0)
+}
+
+/// Command/subcommand-name candidates for the word at position
+/// `words_before.len()`, sourced from `HELP_ENTRIES`'s own prefixes.
+fn command_word_candidates(words_before: &[&str], partial: &str) -> Vec<String> {
+    let mut candidates: Vec<String> = HELP_ENTRIES
+        .iter()
+        .filter(|entry| {
+            entry.prefix.len() > words_before.len() && entry.prefix.starts_with(words_before)
+        })
+        .map(|entry| entry.prefix[words_before.len()])
+        .filter(|word| word.starts_with(partial))
+        .map(str::to_string)
+        .collect();
+    candidates.sort();
+    candidates.dedup();
+    candidates
+}
+
+/// Whether the word under the cursor is a path-shaped argument. A
+/// deliberately coarse per-command check, not full grammar tracking — a
+/// false positive (e.g. mid-way through `load schema <label>`) just
+/// offers filesystem completions that match nothing, which is harmless.
+fn wants_path_completion(words_before: &[&str]) -> bool {
+    matches!(
+        words_before,
+        ["load", "model", ..]
+            | ["load", "schema", ..]
+            | ["describe", "schema"]
+            | ["describe", "model"]
+            | ["save"]
+    )
 }
 
 fn dispatch(session: &mut Session, tokens: &[String]) {
@@ -119,7 +271,7 @@ fn dispatch(session: &mut Session, tokens: &[String]) {
             Ok(()) => println!("saved {path}"),
             Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
         },
-        ["help"] => print!("{}", HELP),
+        ["help", rest @ ..] => print_help(rest),
         _ => println!("unrecognized command — try `help`"),
     }
 }
@@ -229,25 +381,184 @@ fn tokenize(line: &str) -> Vec<String> {
     tokens
 }
 
-const HELP: &str = "\
-load model [label] <path>
-load schema <default|label> <path>
-add element <id> --type <type> [--prop key=value]...
-add relationship <id> --type <type> --source <id> --target <id>
-delete <id>
-retract <id>
-use <label>
-set id <id>
-set namespace <iri>
-list
-show
-describe schema <path>
-describe model <path>
-check
-save <path>
-help
-quit / exit
-";
+struct HelpEntry {
+    prefix: &'static [&'static str],
+    usage: &'static str,
+    description: &'static str,
+}
+
+/// One entry per REPL command — the single source of truth for both
+/// `help`'s output and (once tab completion is added) its candidate
+/// list, so the two can never drift apart. Descriptions are adapted from
+/// each operation's own doc comment in `session.rs`, not invented fresh.
+const HELP_ENTRIES: &[HelpEntry] = &[
+    HelpEntry {
+        prefix: &["load", "model"],
+        usage: "load model [label] <path>",
+        description: "Adds a model file to imports: — its data composes into this change \
+                       set's view at `check` time. An optional label makes it reachable as \
+                       `label:id` from source:/target:/retract: without sharing its namespace.",
+    },
+    HelpEntry {
+        prefix: &["load", "schema"],
+        usage: "load schema <default|label> <path>",
+        description: "Adds a schema file to schemas: — exactly one loaded schema must be \
+                       `default` (bare type: references resolve against it); every other one \
+                       needs its own label, chosen by you, not borrowed from the schema's own \
+                       header.",
+    },
+    HelpEntry {
+        prefix: &["add", "element"],
+        usage: "add element <id> --type <type> [--prop key=value]...",
+        description: "Adds an element. type is bare (resolves under whichever schema is \
+                       currently `default`) or `label:Name`. Repeat --prop for a \
+                       multi-valued property; quote a value with spaces (--prop \
+                       name=\"Some Value\").",
+    },
+    HelpEntry {
+        prefix: &["add", "relationship"],
+        usage: "add relationship <id> --type <type> --source <id> --target <id>",
+        description: "Adds a relationship connecting two elements. source/target are bare \
+                       (this change set's own namespace) or `label:id` (a labeled import).",
+    },
+    HelpEntry {
+        prefix: &["delete"],
+        usage: "delete <id>",
+        description: "Removes an element or relationship *added this session*. For \
+                       something that came from an imported model, use `retract` instead.",
+    },
+    HelpEntry {
+        prefix: &["retract"],
+        usage: "retract <id>",
+        description: "Marks an id (bare, or `label:id` for a labeled import) to be excluded \
+                       from the checked view. Whether it actually matches anything is decided \
+                       at `check` time, not here.",
+    },
+    HelpEntry {
+        prefix: &["use"],
+        usage: "use <label>",
+        description: "Changes which loaded schema is `default`. Elements already added keep \
+                       resolving against whichever schema was default when they were added — \
+                       switching the default never reinterprets them.",
+    },
+    HelpEntry {
+        prefix: &["set", "id"],
+        usage: "set id <id>",
+        description: "Sets this change set's own id.",
+    },
+    HelpEntry {
+        prefix: &["set", "namespace"],
+        usage: "set namespace <iri>",
+        description: "Sets this change set's own namespace — the base IRI bare element/\
+                       relationship ids are appended to.",
+    },
+    HelpEntry {
+        prefix: &["list"],
+        usage: "list",
+        description: "Shows this session's current state: schemas, imports, element/\
+                       relationship counts, retractions. Only ever reflects what *this \
+                       session* has itself added or loaded — never an imported model's own \
+                       content (see `show`/`describe` for what those mean).",
+    },
+    HelpEntry {
+        prefix: &["show"],
+        usage: "show",
+        description: "Renders the full change set built so far as YAML — every element and \
+                       relationship, not just counts. Exactly what `save` would write, \
+                       without touching disk.",
+    },
+    HelpEntry {
+        prefix: &["describe", "schema"],
+        usage: "describe schema <path>",
+        description: "Shows a schema file's own declared content — classes, properties, \
+                       relationship types, enums — whether or not it has been loaded yet.",
+    },
+    HelpEntry {
+        prefix: &["describe", "model"],
+        usage: "describe model <path>",
+        description: "Shows a model file's own declared elements/relationships, without \
+                       resolving *its* imports — the shallow view of that one file, not the \
+                       fully composed one.",
+    },
+    HelpEntry {
+        prefix: &["check"],
+        usage: "check",
+        description: "Checks the change set as it stands right now against its schemas, via \
+                       the same pipeline `gulliver model` uses.",
+    },
+    HelpEntry {
+        prefix: &["save"],
+        usage: "save <path>",
+        description: "Writes the change set to `path` as YAML — always an explicit path, \
+                       never back over whatever was loaded: a change set is a new artifact, \
+                       not a mutation of its baseline.",
+    },
+    HelpEntry {
+        prefix: &["help"],
+        usage: "help [command...]",
+        description: "Lists every command, or (given one, e.g. `help describe model`) shows \
+                       that command's own usage and description.",
+    },
+    HelpEntry {
+        prefix: &["quit"],
+        usage: "quit / exit",
+        description: "Ends the session. Nothing is saved automatically — run `save <path>` \
+                       first if you want to keep what you built.",
+    },
+];
+
+enum HelpLookup {
+    /// `help` with no arguments — every command's usage line.
+    All,
+    /// `rest` matched one entry exactly — its usage and description.
+    Entry(&'static HelpEntry),
+    /// `rest` is a prefix of one or more entries but not an exact match
+    /// itself (`help describe` matching both `describe schema`/`describe
+    /// model`) — just their usage lines.
+    Menu(Vec<&'static HelpEntry>),
+    /// Nothing matched at all.
+    NotFound,
+}
+
+/// Pure lookup, kept separate from `print_help` so it's directly
+/// testable without capturing stdout.
+fn lookup_help(rest: &[&str]) -> HelpLookup {
+    if rest.is_empty() {
+        return HelpLookup::All;
+    }
+    if let Some(entry) = HELP_ENTRIES.iter().find(|entry| entry.prefix == rest) {
+        return HelpLookup::Entry(entry);
+    }
+    let matches: Vec<&'static HelpEntry> = HELP_ENTRIES
+        .iter()
+        .filter(|entry| entry.prefix.starts_with(rest))
+        .collect();
+    if matches.is_empty() {
+        HelpLookup::NotFound
+    } else {
+        HelpLookup::Menu(matches)
+    }
+}
+
+fn print_help(rest: &[&str]) {
+    match lookup_help(rest) {
+        HelpLookup::All => {
+            for entry in HELP_ENTRIES {
+                println!("{}", entry.usage);
+            }
+        }
+        HelpLookup::Entry(entry) => {
+            println!("{}", entry.usage);
+            println!("{}", entry.description);
+        }
+        HelpLookup::Menu(entries) => {
+            for entry in entries {
+                println!("{}", entry.usage);
+            }
+        }
+        HelpLookup::NotFound => println!("no help for that — try `help`"),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -307,5 +618,66 @@ mod tests {
             (type_name.as_str(), source.as_str(), target.as_str()),
             ("serving", "a", "b")
         );
+    }
+
+    #[test]
+    fn help_with_no_arguments_lists_everything() {
+        assert!(matches!(lookup_help(&[]), HelpLookup::All));
+    }
+
+    #[test]
+    fn help_with_an_exact_compound_command_shows_one_entry() {
+        match lookup_help(&["describe", "model"]) {
+            HelpLookup::Entry(entry) => assert_eq!(entry.usage, "describe model <path>"),
+            _ => panic!("expected an exact entry match for `describe model`"),
+        }
+    }
+
+    #[test]
+    fn help_with_a_family_prefix_shows_a_menu() {
+        match lookup_help(&["describe"]) {
+            HelpLookup::Menu(entries) => assert_eq!(entries.len(), 2),
+            _ => panic!("expected a menu of describe schema/describe model"),
+        }
+    }
+
+    #[test]
+    fn help_with_an_unrecognized_command_reports_not_found() {
+        assert!(matches!(lookup_help(&["nonsense"]), HelpLookup::NotFound));
+    }
+
+    #[test]
+    fn current_word_start_finds_the_word_under_the_cursor() {
+        assert_eq!(current_word_start("describe mo", 11), 9);
+        assert_eq!(current_word_start("lo", 2), 0);
+        assert_eq!(current_word_start("load model ", 11), 11);
+    }
+
+    #[test]
+    fn command_word_candidates_completes_the_first_word() {
+        let candidates = command_word_candidates(&[], "de");
+        assert_eq!(candidates, vec!["delete", "describe"]);
+    }
+
+    #[test]
+    fn command_word_candidates_completes_a_compound_second_word() {
+        let candidates = command_word_candidates(&["load"], "");
+        assert_eq!(candidates, vec!["model", "schema"]);
+    }
+
+    #[test]
+    fn command_word_candidates_is_empty_past_a_commands_own_words() {
+        assert!(command_word_candidates(&["quit"], "").is_empty());
+    }
+
+    #[test]
+    fn wants_path_completion_matches_the_expected_commands() {
+        assert!(wants_path_completion(&["load", "model"]));
+        assert!(wants_path_completion(&["load", "schema", "default"]));
+        assert!(wants_path_completion(&["describe", "schema"]));
+        assert!(wants_path_completion(&["describe", "model"]));
+        assert!(wants_path_completion(&["save"]));
+        assert!(!wants_path_completion(&["describe"]));
+        assert!(!wants_path_completion(&["delete"]));
     }
 }

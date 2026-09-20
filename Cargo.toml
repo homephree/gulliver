@@ -10,6 +10,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde-saphyr = "0.0.29"
 serde_json = "1.0.151"
 thiserror = "2.0.19"
+rustyline = "18"
 rmcp = { version = "0.3", features = ["server", "macros", "transport-io"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"], optional = true }
 
