@@ -1,0 +1,9 @@
+# Names no `schemas:` of its own at all — a pure composition on top of
+# `hospital-baseline.yaml`, which already supplies (and is checked
+# against) its own default schema. Adds no elements/relationships of its
+# own, so it has no bare `type:` that would ever need a default to
+# resolve against. See `a_model_naming_no_schemas_of_its_own_is_not_rejected`
+# in `tests/schema_prefix_command.rs`.
+id: schemas-empty-pure-import
+namespace: "https://example.org/pure-import#"
+imports: [hospital-baseline.yaml]

@@ -287,6 +287,29 @@ fn describe_model_renders_a_model_files_own_content_without_resolving_its_import
 }
 
 #[test]
+fn a_session_that_only_imports_a_schemad_model_checks_without_its_own_schema() {
+    // The exact reported repro: `load model <path>` then `check`, with
+    // no `load schema` at all — the session's own change set adds
+    // nothing and names no schema of its own, but the model it imports
+    // (hospital-baseline.yaml) already has one. This used to fail with
+    // "`schemas:` must name exactly one `default` entry", even though
+    // this session has no bare `type:` of its own that would ever need
+    // one.
+    let mut session = Session::new();
+    session
+        .load_model(&fixture("hospital-baseline.yaml"), None)
+        .unwrap();
+    session.set_id("pure-import-test");
+    session.set_namespace("https://example.org/pure-import-test#");
+
+    let summary = session.check().expect(
+        "a change set that only imports an already-schema'd model needs no default of its own",
+    );
+    assert_eq!(summary.element_count, 3);
+    assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
 fn loading_the_same_path_twice_is_a_harmless_no_op() {
     // A real scenario: `gulliver repl <path>` loads it once, and someone
     // types `load model <path>` again not realizing it already happened

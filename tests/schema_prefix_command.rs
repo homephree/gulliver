@@ -63,6 +63,23 @@ fn schemas_with_a_duplicate_label_is_rejected() {
 }
 
 #[test]
+fn a_model_naming_no_schemas_of_its_own_is_not_rejected() {
+    // Unlike "some entries but none default" (genuinely ambiguous, see
+    // `schemas_with_no_default_entry_is_rejected` above), naming *zero*
+    // schemas is legitimate on its own — e.g. a change set that only
+    // composes an already-schema'd import via `imports:` and adds
+    // nothing of its own has no bare `type:` of its own to resolve, so
+    // it needs no default either. `model_compile::compile_to_turtle`
+    // already documented this as the intended behavior; the check here
+    // is that `derive_prefixes_from_schemas` actually lets it through.
+    let summary =
+        gulliver::run_model_check_command(&fixture("schemas-empty-pure-import.yaml"), &[])
+            .expect("naming zero schemas of its own should not be rejected outright");
+    assert_eq!(summary.element_count, 3);
+    assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
 fn a_model_still_composes_two_schemas_with_self_declared_labels() {
     // epr-fhir-exchange.yaml already demonstrates the common multi-schema
     // case with the new grammar — confirms the rewrite didn't change any

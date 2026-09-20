@@ -729,7 +729,14 @@ pub fn derive_prefixes_from_schemas(
         schema_paths.push(path.canonicalize().unwrap_or(path));
     }
 
-    if default.is_empty() {
+    // Zero entries is legitimate — a model that names no schema of its
+    // own (e.g. a change set that only composes an already-schema'd
+    // import, per `imports:`, and adds nothing of its own) needs no
+    // default either; `model_compile::compile_to_turtle` already treats
+    // an empty `default`/`prefixes` pair as "schemas: named nothing at
+    // all," not an error. Only *some* entries with none marked `default`
+    // is the genuinely ambiguous case worth rejecting here.
+    if !schema_entries.is_empty() && default.is_empty() {
         return Err(single(
             "`schemas:` must name exactly one `default` entry — a model needs an implicit \
              default for bare `type:` references",
