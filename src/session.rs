@@ -270,6 +270,57 @@ impl Session {
         self.source.log.push(note.to_string());
     }
 
+    /// Ids of every element/relationship this session has itself added —
+    /// the same reach `delete` has, and what a bare id in `describe id`/
+    /// `retract` resolves against. For tab completion (`repl.rs`'s
+    /// `GulliverHelper`), not anything validated — order matches
+    /// insertion, duplicates can't occur (`add_element`/`add_relationship`
+    /// reject them).
+    pub fn own_ids(&self) -> Vec<&str> {
+        self.source
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .chain(self.source.relationships.iter().map(|r| r.id.as_str()))
+            .collect()
+    }
+
+    /// Every *labeled* loaded import's own label — an unlabeled import
+    /// contributes nothing here, since it was never reachable as
+    /// `label:id` in the first place (see `ModelSource::imports`'s doc
+    /// comment). For tab completion, same as `own_ids`.
+    pub fn import_labels(&self) -> Vec<&str> {
+        self.source
+            .imports
+            .iter()
+            .filter_map(|entry| entry.split_once(' ').map(|(label, _)| label))
+            .collect()
+    }
+
+    /// Ids declared directly in a labeled import's own file — the same
+    /// file `describe_imported_id` reads, but best-effort for tab
+    /// completion: an unknown label or an unreadable/malformed file just
+    /// yields no candidates rather than an error.
+    pub fn imported_ids(&self, label: &str) -> Vec<String> {
+        let Some(entry) = self
+            .source
+            .imports
+            .iter()
+            .find(|entry| entry_label(entry) == label)
+        else {
+            return Vec::new();
+        };
+        let Ok(source) = loader::load_document::<ModelSource>(Path::new(entry_path(entry))) else {
+            return Vec::new();
+        };
+        source
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .chain(source.relationships.iter().map(|r| r.id.clone()))
+            .collect()
+    }
+
     pub fn list(&self) -> SessionSummary {
         SessionSummary {
             id: self.source.id.clone(),

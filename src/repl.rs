@@ -46,9 +46,11 @@ use rustyline::hint::Hinter;
 use rustyline::history::DefaultHistory;
 use rustyline::validate::Validator;
 use rustyline::{Context, Editor, Helper};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
+use std::rc::Rc;
 
 /// Runs the REPL to completion (until `quit`/`exit` or end-of-input).
 /// `session` is handed in (rather than constructed here) so `gulliver
@@ -88,10 +90,16 @@ fn run_piped(mut session: Session) {
 
 /// The interactive loop: `rustyline` gives history (up-arrow) and tab
 /// completion in exchange for owning raw-terminal-mode line editing.
-fn run_interactive(mut session: Session) {
+/// `session` is shared with `GulliverHelper` via `Rc<RefCell<_>>` — both
+/// the loop (via `dispatch`) and the completer (for id completion) need
+/// it, and everything here runs on one thread, so `Rc<RefCell<_>>` is
+/// enough; no need for the `Arc<Mutex<_>>` the MCP front end uses under
+/// `tokio`.
+fn run_interactive(session: Session) {
+    let session = Rc::new(RefCell::new(session));
     let mut editor: Editor<GulliverHelper, DefaultHistory> =
         Editor::new().expect("failed to start the line editor");
-    editor.set_helper(Some(GulliverHelper::new()));
+    editor.set_helper(Some(GulliverHelper::new(Rc::clone(&session))));
     loop {
         match editor.readline("gulliver> ") {
             Ok(line) => {
@@ -103,7 +111,7 @@ fn run_interactive(mut session: Session) {
                 if matches!(tokens[0].as_str(), "quit" | "exit") {
                     break;
                 }
-                dispatch(&mut session, &tokens);
+                dispatch(&mut session.borrow_mut(), &tokens);
             }
             // Ctrl-C cancels the current line and reprompts, matching a
             // shell's own convention — only Ctrl-D (Eof) or a real read
@@ -115,20 +123,82 @@ fn run_interactive(mut session: Session) {
     }
 }
 
+/// Which command position a word being completed is in, for id
+/// completion — `describe id`/`retract` can reach a labeled import
+/// (`label:id`) as well as this session's own ids, but `delete` only
+/// ever reaches this session's own (see its own doc comment).
+#[derive(Clone, Copy)]
+enum IdCompletionKind {
+    OwnOnly,
+    OwnAndImports,
+}
+
+/// Whether `words_before` is a position where the word being typed is an
+/// id, and if so, what it can resolve against.
+fn id_completion_kind(words_before: &[&str]) -> Option<IdCompletionKind> {
+    match words_before {
+        ["describe", "id"] | ["retract"] => Some(IdCompletionKind::OwnAndImports),
+        ["delete"] => Some(IdCompletionKind::OwnOnly),
+        _ => None,
+    }
+}
+
+/// Id candidates for `partial` against the live `session` — a bare
+/// partial completes against `own_ids` (plus, for `OwnAndImports`, each
+/// loaded label as `"label:"`, inviting a drill-in); a `label:rest`
+/// partial completes against that label's own imported ids instead. Kept
+/// as a free function (rather than a `GulliverHelper` method) so it's
+/// testable directly against a `Session`, without a `rustyline::Context`.
+fn id_candidates(session: &Session, kind: IdCompletionKind, partial: &str) -> Vec<String> {
+    if let (IdCompletionKind::OwnAndImports, Some((label, rest))) = (kind, partial.split_once(':'))
+    {
+        let mut candidates: Vec<String> = session
+            .imported_ids(label)
+            .into_iter()
+            .filter(|id| id.starts_with(rest))
+            .map(|id| format!("{label}:{id}"))
+            .collect();
+        candidates.sort();
+        candidates.dedup();
+        return candidates;
+    }
+
+    let mut candidates: Vec<String> = session
+        .own_ids()
+        .into_iter()
+        .filter(|id| id.starts_with(partial))
+        .map(str::to_string)
+        .collect();
+    if matches!(kind, IdCompletionKind::OwnAndImports) {
+        candidates.extend(
+            session
+                .import_labels()
+                .into_iter()
+                .map(|label| format!("{label}:"))
+                .filter(|labeled| labeled.starts_with(partial)),
+        );
+    }
+    candidates.sort();
+    candidates.dedup();
+    candidates
+}
+
 /// Tab completion for the interactive loop. Command/subcommand names come
 /// from `HELP_ENTRIES` — the same table `help` prints from, so the two
 /// can never drift apart. Path-shaped arguments delegate to
-/// `FilenameCompleter`. Completing element/relationship ids against the
-/// live session (for `delete`/`retract`) is out of scope for this pass —
-/// it would need the completer to observe `Session` itself.
+/// `FilenameCompleter`. Id-shaped arguments (`describe id`/`delete`/
+/// `retract`) complete against the live `session`'s own state via
+/// `id_candidates`.
 struct GulliverHelper {
     filename_completer: FilenameCompleter,
+    session: Rc<RefCell<Session>>,
 }
 
 impl GulliverHelper {
-    fn new() -> Self {
+    fn new(session: Rc<RefCell<Session>>) -> Self {
         GulliverHelper {
             filename_completer: FilenameCompleter::new(),
+            session,
         }
     }
 }
@@ -144,6 +214,11 @@ impl Completer for GulliverHelper {
     ) -> rustyline::Result<(usize, Vec<String>)> {
         let start = current_word_start(line, pos);
         let words_before: Vec<&str> = line[..start].split_whitespace().collect();
+
+        if let Some(kind) = id_completion_kind(&words_before) {
+            let partial = &line[start..pos];
+            return Ok((start, id_candidates(&self.session.borrow(), kind, partial)));
+        }
 
         if wants_path_completion(&words_before) {
             return self
@@ -597,6 +672,12 @@ fn print_help(rest: &[&str]) {
 mod tests {
     use super::*;
 
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
     #[test]
     fn tokenize_splits_on_whitespace() {
         assert_eq!(
@@ -749,6 +830,74 @@ mod tests {
         assert!(wants_path_completion(&["save"]));
         assert!(!wants_path_completion(&["describe"]));
         assert!(!wants_path_completion(&["delete"]));
+    }
+
+    #[test]
+    fn id_completion_kind_matches_the_expected_positions() {
+        assert!(matches!(
+            id_completion_kind(&["describe", "id"]),
+            Some(IdCompletionKind::OwnAndImports)
+        ));
+        assert!(matches!(
+            id_completion_kind(&["retract"]),
+            Some(IdCompletionKind::OwnAndImports)
+        ));
+        assert!(matches!(
+            id_completion_kind(&["delete"]),
+            Some(IdCompletionKind::OwnOnly)
+        ));
+        assert!(id_completion_kind(&["describe", "schema"]).is_none());
+        assert!(id_completion_kind(&["add", "element"]).is_none());
+    }
+
+    #[test]
+    fn id_candidates_completes_own_ids() {
+        let mut session = Session::new();
+        session
+            .add_element("actor1", "BusinessActor", BTreeMap::new())
+            .unwrap();
+        session
+            .add_element("actor2", "BusinessActor", BTreeMap::new())
+            .unwrap();
+        session
+            .add_relationship("rel1", "serving", "actor1", "actor2")
+            .unwrap();
+
+        let candidates = id_candidates(&session, IdCompletionKind::OwnOnly, "act");
+        assert_eq!(candidates, vec!["actor1", "actor2"]);
+    }
+
+    #[test]
+    fn id_candidates_offers_import_labels_for_a_bare_partial() {
+        let mut session = Session::new();
+        session
+            .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+            .unwrap();
+
+        let candidates = id_candidates(&session, IdCompletionKind::OwnAndImports, "");
+        assert!(candidates.contains(&"baseline:".to_string()));
+    }
+
+    #[test]
+    fn id_candidates_completes_inside_a_labeled_import_after_the_colon() {
+        let mut session = Session::new();
+        session
+            .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+            .unwrap();
+
+        let candidates = id_candidates(&session, IdCompletionKind::OwnAndImports, "baseline:amb");
+        assert_eq!(candidates, vec!["baseline:ambulance-clinician"]);
+    }
+
+    #[test]
+    fn id_candidates_own_only_never_offers_import_labels() {
+        let mut session = Session::new();
+        session
+            .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+            .unwrap();
+
+        let candidates = id_candidates(&session, IdCompletionKind::OwnOnly, "");
+        assert!(candidates.is_empty());
     }
 
     #[test]
