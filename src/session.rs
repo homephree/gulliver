@@ -343,6 +343,60 @@ impl Session {
         describe_source::<ModelSource>(path)
     }
 
+    /// Looks up one element or relationship by id and renders just that
+    /// one declaration as YAML — the "one entity" complement to `show`'s
+    /// "the whole change set" and `describe_schema`/`describe_model`'s
+    /// "one whole file". A bare id is looked up among what *this session*
+    /// has itself added (the same reach `delete` has); `label:id` looks
+    /// it up in that labeled import's own file instead — one file's own
+    /// declared content, not walking *that* file's own further imports
+    /// (the same shallow contract `describe_model` already has).
+    pub fn describe_id(&self, id: &str) -> Result<String, Diagnostic> {
+        match id.split_once(':') {
+            None => self.describe_own_id(id),
+            Some((label, rest)) => self.describe_imported_id(label, rest, id),
+        }
+    }
+
+    fn describe_own_id(&self, id: &str) -> Result<String, Diagnostic> {
+        if let Some(element) = self.source.elements.iter().find(|e| e.id == id) {
+            return render_one(element);
+        }
+        if let Some(relationship) = self.source.relationships.iter().find(|r| r.id == id) {
+            return render_one(relationship);
+        }
+        Err(Diagnostic::new(format!(
+            "{id:?} was not added this session — if it's from a labeled import, use \
+             `label:id`"
+        )))
+    }
+
+    fn describe_imported_id(
+        &self,
+        label: &str,
+        rest: &str,
+        full_id: &str,
+    ) -> Result<String, Diagnostic> {
+        let entry = self
+            .source
+            .imports
+            .iter()
+            .find(|entry| entry_label(entry) == label)
+            .ok_or_else(|| Diagnostic::new(format!("no loaded import has label {label:?}")))?;
+        let source: ModelSource = loader::load_document(Path::new(entry_path(entry)))
+            .map_err(|e| Diagnostic::new(e.to_string()))?;
+        if let Some(element) = source.elements.iter().find(|e| e.id == rest) {
+            return render_one(element);
+        }
+        if let Some(relationship) = source.relationships.iter().find(|r| r.id == rest) {
+            return render_one(relationship);
+        }
+        Err(Diagnostic::new(format!(
+            "{full_id:?} was not found directly in {label:?}'s own file — it may exist only \
+             via that import's own further imports, which this does not walk"
+        )))
+    }
+
     fn to_yaml(&self) -> Result<String, DiagnosticDocument> {
         serde_saphyr::to_string(&self.source)
             .map_err(|e| single(format!("failed to render this session as YAML: {e}")))
@@ -429,6 +483,13 @@ where
                 .map_err(|e| Diagnostic::new(format!("failed to render {}: {e}", path.display())))
         }
     }
+}
+
+/// Renders one element/relationship declaration in isolation — the
+/// shared tail of `describe_own_id`/`describe_imported_id`.
+fn render_one<T: Serialize>(value: &T) -> Result<String, Diagnostic> {
+    serde_saphyr::to_string(value)
+        .map_err(|e| Diagnostic::new(format!("failed to render this declaration: {e}")))
 }
 
 fn canonicalize(path: &Path) -> Result<PathBuf, Diagnostic> {

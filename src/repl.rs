@@ -26,6 +26,7 @@
 //! show
 //! describe schema <path>
 //! describe model <path>
+//! describe id <id>
 //! check
 //! save <path>
 //! help
@@ -283,6 +284,10 @@ fn dispatch(session: &mut Session, tokens: &[String]) {
             Ok(yaml) => print!("{yaml}"),
             Err(diagnostic) => println!("{}", diagnostic.message),
         },
+        ["describe", "id", id] => match session.describe_id(id) {
+            Ok(yaml) => print!("{yaml}"),
+            Err(diagnostic) => println!("{}", diagnostic.message),
+        },
         ["check"] => match session.check() {
             Ok(summary) => print!("{}", render_yaml(&summary)),
             Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
@@ -501,6 +506,14 @@ const HELP_ENTRIES: &[HelpEntry] = &[
                        fully composed one.",
     },
     HelpEntry {
+        prefix: &["describe", "id"],
+        usage: "describe id <id>",
+        description: "Shows one element or relationship's own declaration as YAML. A bare id \
+                       looks it up among what this session has itself added; `label:id` \
+                       looks it up in that labeled import's own file instead — one file's \
+                       own declared content, not walking that file's further imports.",
+    },
+    HelpEntry {
         prefix: &["check"],
         usage: "check",
         description: "Checks the change set as it stands right now against its schemas, via \
@@ -656,8 +669,8 @@ mod tests {
     #[test]
     fn help_with_a_family_prefix_shows_a_menu() {
         match lookup_help(&["describe"]) {
-            HelpLookup::Menu(entries) => assert_eq!(entries.len(), 2),
-            _ => panic!("expected a menu of describe schema/describe model"),
+            HelpLookup::Menu(entries) => assert_eq!(entries.len(), 3),
+            _ => panic!("expected a menu of describe schema/describe model/describe id"),
         }
     }
 

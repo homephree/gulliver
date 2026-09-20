@@ -310,6 +310,76 @@ fn a_session_that_only_imports_a_schemad_model_checks_without_its_own_schema() {
 }
 
 #[test]
+fn describe_id_renders_a_session_added_elements_own_declaration() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+
+    let yaml = session
+        .describe_id("actor1")
+        .expect("a session-added element should describe cleanly");
+    assert!(yaml.contains("id: actor1"));
+    assert!(yaml.contains("BusinessActor"));
+}
+
+#[test]
+fn describe_id_reaches_into_a_labeled_imports_own_file() {
+    let mut session = Session::new();
+    session
+        .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+        .unwrap();
+
+    let yaml = session
+        .describe_id("baseline:ambulance-clinician")
+        .expect("an id declared directly in a labeled import's own file should describe cleanly");
+    assert!(yaml.contains("id: ambulance-clinician"));
+}
+
+#[test]
+fn describe_id_reports_an_unknown_label_clearly() {
+    let session = Session::new();
+    let error = session
+        .describe_id("ghost:foo")
+        .expect_err("a label nothing was loaded under should be rejected");
+    assert!(error.message.contains("no loaded import has label"));
+}
+
+#[test]
+fn describe_id_reports_a_bare_id_not_added_this_session() {
+    let session = Session::new();
+    let error = session
+        .describe_id("nope")
+        .expect_err("an id this session never added should be rejected, not panic");
+    assert!(error.message.contains("was not added this session"));
+}
+
+#[test]
+fn describe_id_does_not_walk_a_labeled_imports_own_further_imports() {
+    // hospital-plus-telehealth.yaml imports hospital-baseline.yaml and
+    // adds telehealth-portal itself — describe_id on a labeled import
+    // only ever reads that one file's own declared content, so an id
+    // that exists only via *its* further imports must not be found here.
+    let mut session = Session::new();
+    session
+        .load_model(&fixture("hospital-plus-telehealth.yaml"), Some("plus"))
+        .unwrap();
+
+    let yaml = session
+        .describe_id("plus:telehealth-portal")
+        .expect("an id declared directly in the labeled file itself should describe cleanly");
+    assert!(yaml.contains("id: telehealth-portal"));
+
+    let error = session.describe_id("plus:ambulance-clinician").expect_err(
+        "an id only reachable via the labeled file's own further imports should not be found",
+    );
+    assert!(error.message.contains("further imports"));
+}
+
+#[test]
 fn loading_the_same_path_twice_is_a_harmless_no_op() {
     // A real scenario: `gulliver repl <path>` loads it once, and someone
     // types `load model <path>` again not realizing it already happened

@@ -273,6 +273,20 @@ impl GulliverServer {
         }
     }
 
+    #[tool(
+        description = "Show one element or relationship's own declaration as YAML — a bare id from this session's own state, label:id from a labeled import's own file"
+    )]
+    fn describe_id(
+        &self,
+        Parameters(IdParams { id }): Parameters<IdParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let session = self.session.lock().unwrap();
+        match session.describe_id(&id) {
+            Ok(yaml) => ok(yaml),
+            Err(diagnostic) => err(diagnostic.message),
+        }
+    }
+
     #[tool(description = "Check the change set as it stands right now")]
     fn check(&self) -> Result<CallToolResult, McpError> {
         let session = self.session.lock().unwrap();
