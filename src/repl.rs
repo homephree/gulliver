@@ -157,7 +157,10 @@ impl Completer for GulliverHelper {
         }
 
         let partial = &line[start..pos];
-        Ok((start, command_word_candidates(&words_before, partial)))
+        Ok((
+            start,
+            command_word_candidates(completion_target(&words_before), partial),
+        ))
     }
 }
 
@@ -179,6 +182,20 @@ fn current_word_start(line: &str, pos: usize) -> usize {
         .rfind(char::is_whitespace)
         .map(|i| i + 1)
         .unwrap_or(0)
+}
+
+/// The word family to complete against for a given `words_before` state.
+/// Normally that's `words_before` itself, but `help <command...>` is
+/// asking *about* a command rather than being one — `help load <TAB>`
+/// should offer the same next word plain `load <TAB>` would
+/// (`model`/`schema`), not treat `help` as part of the command being
+/// completed. A leading `help` is stripped before matching against
+/// `HELP_ENTRIES`, mirroring `lookup_help`'s own `rest` handling.
+fn completion_target<'a>(words_before: &'a [&'a str]) -> &'a [&'a str] {
+    match words_before.split_first() {
+        Some((&"help", rest)) => rest,
+        _ => words_before,
+    }
 }
 
 /// Command/subcommand-name candidates for the word at position
@@ -671,6 +688,43 @@ mod tests {
     }
 
     #[test]
+    fn completion_target_passes_through_when_not_completing_help() {
+        assert_eq!(completion_target(&["load"]), &["load"]);
+        assert_eq!(completion_target(&[]), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn completion_target_strips_a_leading_help() {
+        assert_eq!(completion_target(&["help"]), Vec::<&str>::new());
+        assert_eq!(completion_target(&["help", "load"]), &["load"]);
+    }
+
+    #[test]
+    fn help_tab_completes_top_level_commands_after_bare_help() {
+        let candidates = command_word_candidates(completion_target(&["help"]), "");
+        assert_eq!(
+            candidates,
+            vec![
+                "add", "check", "delete", "describe", "help", "list", "load", "quit", "retract",
+                "save", "set", "show", "use",
+            ]
+        );
+    }
+
+    #[test]
+    fn help_tab_completes_a_compound_commands_second_word() {
+        let candidates = command_word_candidates(completion_target(&["help", "load"]), "");
+        assert_eq!(candidates, vec!["model", "schema"]);
+    }
+
+    #[test]
+    fn help_tab_completes_nothing_past_a_full_match() {
+        let candidates =
+            command_word_candidates(completion_target(&["help", "describe", "schema"]), "");
+        assert!(candidates.is_empty());
+    }
+
+    #[test]
     fn wants_path_completion_matches_the_expected_commands() {
         assert!(wants_path_completion(&["load", "model"]));
         assert!(wants_path_completion(&["load", "schema", "default"]));
@@ -679,5 +733,15 @@ mod tests {
         assert!(wants_path_completion(&["save"]));
         assert!(!wants_path_completion(&["describe"]));
         assert!(!wants_path_completion(&["delete"]));
+    }
+
+    #[test]
+    fn wants_path_completion_never_fires_under_a_help_prefix() {
+        // `help describe schema <TAB>` has nothing left to complete —
+        // help never takes a path argument, so this must not offer
+        // filesystem completions the way `describe schema <TAB>` does.
+        assert!(!wants_path_completion(&["help", "describe", "schema"]));
+        assert!(!wants_path_completion(&["help", "load", "model"]));
+        assert!(!wants_path_completion(&["help", "save"]));
     }
 }
