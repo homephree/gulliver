@@ -303,6 +303,37 @@ impl Session {
             .map_err(|e| single(format!("failed to write {}: {e}", path.display())))
     }
 
+    /// Renders the change set as it stands right now — exactly the text
+    /// `save` would write, without touching disk. For previewing what
+    /// you've built so far (`list`'s counts, without the actual
+    /// elements/relationships, are often not enough to remember what's
+    /// there — see the design discussion this responds to).
+    pub fn show(&self) -> Result<String, DiagnosticDocument> {
+        self.to_yaml()
+    }
+
+    /// Renders a schema *file's* own declared content as YAML — its
+    /// classes, properties, relationship types, enums — whether or not
+    /// it's been `load_schema`d into this (or any) session yet. This is
+    /// the shallow tier of "list a model": what the file itself says, not
+    /// the fully resolved/composed view `check_model` actually evaluates
+    /// (that's a bigger, separate capability — see `model::mod`'s doc
+    /// comment on views, Roadmap item 8). A `.ttl`/`.turtle` schema has no
+    /// YAML to re-render, so its raw text is returned instead — always
+    /// *something* readable for a file that exists, never a hard failure
+    /// just because it's the other format.
+    pub fn describe_schema(path: &Path) -> Result<String, Diagnostic> {
+        describe_source::<SchemaSource>(path)
+    }
+
+    /// The model-side mirror of `describe_schema` — a model file's own
+    /// `elements:`/`relationships:`, not resolving *its own* `imports:`
+    /// (that would mean walking its transitive closure, the same bigger
+    /// capability `describe_schema`'s doc comment defers).
+    pub fn describe_model(path: &Path) -> Result<String, Diagnostic> {
+        describe_source::<ModelSource>(path)
+    }
+
     fn to_yaml(&self) -> Result<String, DiagnosticDocument> {
         serde_saphyr::to_string(&self.source)
             .map_err(|e| single(format!("failed to render this session as YAML: {e}")))
@@ -366,6 +397,29 @@ fn entry_path(entry: &str) -> &str {
 fn entry_default_label(entry: &str) -> Option<String> {
     let source: SchemaSource = loader::load_document(Path::new(entry_path(entry))).ok()?;
     Some(source.prefix)
+}
+
+/// Shared implementation behind `describe_schema`/`describe_model`: for a
+/// YAML/JSON file, parse as `T` and re-render as clean YAML (normalizing
+/// formatting, dropping comments — the same trade-off `save` already
+/// makes for a change set); for a `.ttl`/`.turtle` file, return its raw
+/// text unchanged, since there's no YAML form to parse it into at all —
+/// always *something* readable for a file that exists, never a hard
+/// failure just because it's the other format.
+fn describe_source<T>(path: &Path) -> Result<String, Diagnostic>
+where
+    T: serde::de::DeserializeOwned + Serialize,
+{
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("ttl") | Some("turtle") => std::fs::read_to_string(path)
+            .map_err(|e| Diagnostic::new(format!("failed to read {}: {e}", path.display()))),
+        _ => {
+            let source: T =
+                loader::load_document(path).map_err(|e| Diagnostic::new(e.to_string()))?;
+            serde_saphyr::to_string(&source)
+                .map_err(|e| Diagnostic::new(format!("failed to render {}: {e}", path.display())))
+        }
+    }
 }
 
 fn canonicalize(path: &Path) -> Result<PathBuf, Diagnostic> {

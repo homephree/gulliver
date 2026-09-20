@@ -17,6 +17,9 @@
 //! set id <id>
 //! set namespace <iri>
 //! list
+//! show
+//! describe schema <path>
+//! describe model <path>
 //! check
 //! save <path>
 //! help
@@ -96,6 +99,18 @@ fn dispatch(session: &mut Session, tokens: &[String]) {
             session.set_namespace(namespace);
         }
         ["list"] => print!("{}", render_yaml(&session.list())),
+        ["show"] => match session.show() {
+            Ok(yaml) => print!("{yaml}"),
+            Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
+        },
+        ["describe", "schema", path] => match Session::describe_schema(Path::new(path)) {
+            Ok(yaml) => print!("{yaml}"),
+            Err(diagnostic) => println!("{}", diagnostic.message),
+        },
+        ["describe", "model", path] => match Session::describe_model(Path::new(path)) {
+            Ok(yaml) => print!("{yaml}"),
+            Err(diagnostic) => println!("{}", diagnostic.message),
+        },
         ["check"] => match session.check() {
             Ok(summary) => print!("{}", render_yaml(&summary)),
             Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
@@ -210,6 +225,9 @@ use <label>
 set id <id>
 set namespace <iri>
 list
+show
+describe schema <path>
+describe model <path>
 check
 save <path>
 help

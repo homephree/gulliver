@@ -227,3 +227,61 @@ fn list_reports_the_current_state() {
     assert_eq!(summary.relationship_count, 0);
     assert_eq!(summary.retract, vec!["some-base-id".to_string()]);
 }
+
+#[test]
+fn show_renders_the_full_accumulated_content_as_yaml() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session.set_id("show-test");
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+
+    let yaml = session
+        .show()
+        .expect("a valid session should render as YAML");
+    assert!(yaml.contains("id: show-test"));
+    assert!(yaml.contains("actor1"));
+    // The derived prefix maps must never leak into what's shown, only
+    // what was actually authored (schemas:/elements:/etc).
+    assert!(!yaml.contains("import_prefixes"));
+}
+
+#[test]
+fn describe_schema_renders_a_yaml_schema_files_own_content() {
+    let yaml = Session::describe_schema(&fixture("archimate-lite.schema.yaml"))
+        .expect("an existing schema file should describe cleanly");
+    assert!(yaml.contains("id: archimate-lite"));
+    assert!(yaml.contains("Capability"));
+    assert!(yaml.contains("BusinessActor"));
+}
+
+#[test]
+fn describe_schema_returns_raw_text_for_a_turtle_schema() {
+    let yaml = Session::describe_schema(&fixture("archimate-lite.schema.ttl"))
+        .expect("an existing Turtle schema should describe cleanly too");
+    // No YAML envelope to parse it into — the raw Turtle comes back as-is.
+    assert!(yaml.contains("@prefix"));
+}
+
+#[test]
+fn describe_schema_reports_a_missing_file_clearly() {
+    let error = Session::describe_schema(Path::new("/does/not/exist.yaml"))
+        .expect_err("a nonexistent schema file should be reported, not panic");
+    assert!(error.message.contains("failed to read"));
+}
+
+#[test]
+fn describe_model_renders_a_model_files_own_content_without_resolving_its_imports() {
+    let yaml = Session::describe_model(&fixture("hospital-plus-telehealth.yaml"))
+        .expect("an existing model file should describe cleanly");
+    assert!(yaml.contains("id: hospital-plus-telehealth"));
+    assert!(yaml.contains("telehealth-portal"));
+    // hospital-plus-telehealth.yaml imports hospital-baseline.yaml (which
+    // declares ambulance-clinician among its own elements) but never
+    // mentions that element itself, directly or indirectly — describe is
+    // shallow, it must not resolve/inline the import's own elements.
+    assert!(!yaml.contains("ambulance-clinician"));
+}

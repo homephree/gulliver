@@ -236,6 +236,43 @@ impl GulliverServer {
         ok(render_yaml(&session.list()))
     }
 
+    #[tool(
+        description = "Show the change set's full current content as YAML (all elements/relationships) — exactly what `save` would write"
+    )]
+    fn show(&self) -> Result<CallToolResult, McpError> {
+        let session = self.session.lock().unwrap();
+        match session.show() {
+            Ok(yaml) => ok(yaml),
+            Err(diagnostics) => err(render_yaml(&diagnostics)),
+        }
+    }
+
+    #[tool(
+        description = "Show a schema file's own declared content (classes, properties, relationship types, enums) as YAML — whether or not it has been loaded yet"
+    )]
+    fn describe_schema(
+        &self,
+        Parameters(PathParams { path }): Parameters<PathParams>,
+    ) -> Result<CallToolResult, McpError> {
+        match Session::describe_schema(Path::new(&path)) {
+            Ok(yaml) => ok(yaml),
+            Err(diagnostic) => err(diagnostic.message),
+        }
+    }
+
+    #[tool(
+        description = "Show a model file's own declared content (elements/relationships, not resolving its own imports) as YAML — whether or not it has been loaded yet"
+    )]
+    fn describe_model(
+        &self,
+        Parameters(PathParams { path }): Parameters<PathParams>,
+    ) -> Result<CallToolResult, McpError> {
+        match Session::describe_model(Path::new(&path)) {
+            Ok(yaml) => ok(yaml),
+            Err(diagnostic) => err(diagnostic.message),
+        }
+    }
+
     #[tool(description = "Check the change set as it stands right now")]
     fn check(&self) -> Result<CallToolResult, McpError> {
         let session = self.session.lock().unwrap();

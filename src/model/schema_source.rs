@@ -1,16 +1,21 @@
 //! The YAML/JSON-facing shape of a schema, before it is compiled to RDF.
 //! See "RDF wrapping design.md" for the mapping onto RDF/SHACL.
 //!
-//! These are *pre-validation, as-authored* shapes — deserialize targets only
-//! (`Deserialize`, no `Serialize`), never printed or round-tripped. They are
-//! compiled (`turtle::compile_to_turtle`) and checked (`checks::check_schema`)
-//! into the *post-validation domain handle*, `Schema` in `mod.rs`.
+//! These are *pre-validation, as-authored* shapes. They are compiled
+//! (`turtle::compile_to_turtle`) and checked (`checks::check_schema`) into
+//! the *post-validation domain handle*, `Schema` in `mod.rs` — but they're
+//! also `Serialize`, so `session::Session::describe_schema` can render one
+//! straight back out as YAML for a REPL/MCP caller that only has a path,
+//! not the file's own text (see that function's doc comment). The derived
+//! fields (`prefixes`, `default`) stay `#[serde(skip)]`, which applies to
+//! serialization too, so a described schema shows only what was actually
+//! authored.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Top-level deserialization target for one schema YAML/JSON file.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct SchemaSource {
     pub id: String,
     pub version: String,
@@ -100,7 +105,7 @@ impl SchemaSource {
 
 /// One `classes:` entry — an element type as authored, pre-inheritance-
 /// resolution.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct ClassSource {
     pub name: String,
     #[serde(default)]
@@ -110,7 +115,7 @@ pub struct ClassSource {
 }
 
 /// One property on a `ClassSource`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct PropertySource {
     pub name: String,
     /// `"string"`, `"integer"`, `"boolean"`, or the name of a class/enum
@@ -124,7 +129,7 @@ pub struct PropertySource {
 
 /// One `relationships:` entry — a named relationship type with its permitted
 /// source and target element types.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct RelationshipSource {
     pub name: String,
     pub source: Vec<String>,
@@ -132,7 +137,7 @@ pub struct RelationshipSource {
 }
 
 /// One `enums:` entry — a named set of permissible values.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct EnumSource {
     pub name: String,
     pub values: Vec<String>,
