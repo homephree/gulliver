@@ -238,14 +238,17 @@ fn dispatch(session: &mut Session, tokens: &[String]) {
             [path] => report_load(path, session.load_model(Path::new(path), None)),
             _ => println!("usage: load model [label] <path>"),
         },
-        ["load", "schema", label, path] => {
-            let schema_label = if *label == "default" {
-                SchemaLabel::Default
-            } else {
-                SchemaLabel::Named((*label).to_string())
-            };
-            report_load(path, session.load_schema(Path::new(path), schema_label));
-        }
+        ["load", "schema", rest @ ..] => match rest {
+            [label, path] => {
+                let schema_label = if *label == "default" {
+                    SchemaLabel::Default
+                } else {
+                    SchemaLabel::Named((*label).to_string())
+                };
+                report_load(path, session.load_schema(Path::new(path), schema_label));
+            }
+            _ => println!("usage: load schema <default|label> <path>"),
+        },
         ["add", "element", id, rest @ ..] => match parse_type_and_props(rest) {
             Ok((type_name, properties)) => {
                 report_unit(session.add_element(id, &type_name, properties))
