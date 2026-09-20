@@ -139,11 +139,18 @@ fn main() -> ExitCode {
         },
         Command::Repl { path } => {
             let mut session = gulliver::session::Session::new();
-            if let Some(path) = &path
-                && let Err(diagnostic) = session.load_model(Path::new(path), None)
-            {
-                eprintln!("{}", diagnostic.message);
-                return ExitCode::FAILURE;
+            if let Some(path) = &path {
+                match session.load_model(Path::new(path), None) {
+                    // Printed, not silent — so it's never ambiguous
+                    // whether this already happened, the way a silent
+                    // load invited someone to type `load model <path>`
+                    // again "just in case" and get a literal duplicate.
+                    Ok(()) => println!("loaded {path}"),
+                    Err(diagnostic) => {
+                        eprintln!("{}", diagnostic.message);
+                        return ExitCode::FAILURE;
+                    }
+                }
             }
             gulliver::repl::run(session);
             ExitCode::SUCCESS

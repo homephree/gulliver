@@ -106,23 +106,32 @@ impl Session {
             Some(label) => format!("{label} {}", absolute.display()),
             None => absolute.display().to_string(),
         };
-        self.source.imports.push(entry);
+        // Loading the exact same path under the exact same label twice
+        // (e.g. `gulliver repl <path>`'s own initial load, then typing
+        // `load model <path>` again out of habit) is harmless — treat it
+        // as a no-op rather than a literal duplicate `imports:` entry.
+        if !self.source.imports.contains(&entry) {
+            self.source.imports.push(entry);
+        }
         Ok(())
     }
 
     /// The schema-side mirror of `load_model` — adds to `schemas:`. Whether
     /// this collides with an existing `default`/label is left to `check`
     /// (see the module doc comment); the only thing validated immediately
-    /// is that the path resolves to a real file.
+    /// is that the path resolves to a real file, and that a plain repeat
+    /// of the exact same entry (see `load_model`) is a no-op, not a
+    /// duplicate.
     pub fn load_schema(&mut self, path: &Path, label: SchemaLabel) -> Result<(), Diagnostic> {
         let absolute = canonicalize(path)?;
         let label = match label {
             SchemaLabel::Default => "default".to_string(),
             SchemaLabel::Named(label) => label,
         };
-        self.source
-            .schemas
-            .push(format!("{label} {}", absolute.display()));
+        let entry = format!("{label} {}", absolute.display());
+        if !self.source.schemas.contains(&entry) {
+            self.source.schemas.push(entry);
+        }
         Ok(())
     }
 

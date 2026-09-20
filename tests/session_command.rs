@@ -285,3 +285,24 @@ fn describe_model_renders_a_model_files_own_content_without_resolving_its_import
     // shallow, it must not resolve/inline the import's own elements.
     assert!(!yaml.contains("ambulance-clinician"));
 }
+
+#[test]
+fn loading_the_same_path_twice_is_a_harmless_no_op() {
+    // A real scenario: `gulliver repl <path>` loads it once, and someone
+    // types `load model <path>` again not realizing it already happened
+    // — this must not produce a literal duplicate imports:/schemas: entry.
+    let mut session = Session::new();
+    let path = fixture("hospital-baseline.yaml");
+    session.load_model(&path, None).unwrap();
+    session.load_model(&path, None).unwrap();
+    assert_eq!(session.list().imports.len(), 1);
+
+    let schema_path = fixture("archimate-lite.schema.yaml");
+    session
+        .load_schema(&schema_path, SchemaLabel::Default)
+        .unwrap();
+    session
+        .load_schema(&schema_path, SchemaLabel::Default)
+        .unwrap();
+    assert_eq!(session.list().schemas.len(), 1);
+}

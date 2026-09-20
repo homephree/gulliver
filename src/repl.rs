@@ -65,17 +65,17 @@ fn dispatch(session: &mut Session, tokens: &[String]) {
     let words: Vec<&str> = tokens.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["load", "model", rest @ ..] => match rest {
-            [label, path] => report_unit(session.load_model(Path::new(path), Some(label))),
-            [path] => report_unit(session.load_model(Path::new(path), None)),
+            [label, path] => report_load(path, session.load_model(Path::new(path), Some(label))),
+            [path] => report_load(path, session.load_model(Path::new(path), None)),
             _ => println!("usage: load model [label] <path>"),
         },
         ["load", "schema", label, path] => {
-            let label = if *label == "default" {
+            let schema_label = if *label == "default" {
                 SchemaLabel::Default
             } else {
                 SchemaLabel::Named((*label).to_string())
             };
-            report_unit(session.load_schema(Path::new(path), label));
+            report_load(path, session.load_schema(Path::new(path), schema_label));
         }
         ["add", "element", id, rest @ ..] => match parse_type_and_props(rest) {
             Ok((type_name, properties)) => {
@@ -127,6 +127,21 @@ fn dispatch(session: &mut Session, tokens: &[String]) {
 fn report_unit(result: Result<(), crate::diagnostic::Diagnostic>) {
     if let Err(diagnostic) = result {
         println!("{}", diagnostic.message);
+    }
+}
+
+/// Like `report_unit`, but `load model`/`load schema` print a
+/// confirmation on success too — unlike `add`/`delete`/`retract`, a
+/// silent `load` is genuinely ambiguous (did it already run? is this
+/// path already loaded?), which is exactly what led to a duplicate
+/// `imports:` entry in practice: `gulliver repl <path>`'s own initial
+/// load followed by someone typing `load model <path>` again "just in
+/// case" (see `Session::load_model`'s doc comment on why that's now a
+/// harmless no-op rather than a literal duplicate either way).
+fn report_load(path: &str, result: Result<(), crate::diagnostic::Diagnostic>) {
+    match result {
+        Ok(()) => println!("loaded {path}"),
+        Err(diagnostic) => println!("{}", diagnostic.message),
     }
 }
 
