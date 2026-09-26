@@ -245,7 +245,7 @@ mod tests {
         // directly via `schemas:`, and `run_convert_model_command` reads
         // just that schema's header (id/namespace, and `default`'s own
         // `prefix`) to derive its own prefixes, the same as
-        // `model::load_models` does.
+        // checking a model does.
         write_temp(
             "gulliver_lib_test_convert_model_schema.yaml",
             "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",

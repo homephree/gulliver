@@ -127,8 +127,8 @@ impl GraphView {
 
 /// Internal result of `check_schema`: the element/relationship names found,
 /// paired with whatever diagnostics the checks raised. Not itself a command
-/// output type — `ArchitectureGraph::finish_load_schema` (`mod.rs`) consumes
-/// it to build a `Schema` on success, or returns the diagnostics on failure.
+/// output type — `Workspace::check_schemas` (`workspace.rs`) caches it, and
+/// builds a `Schema` from it on success or reports its diagnostics.
 /// It never reaches a command's printed output directly.
 pub struct SchemaCheck {
     pub element_types: Vec<String>,
@@ -927,7 +927,7 @@ mod tests {
     }
 
     /// For `check_model` tests: one store holding a schema graph and a
-    /// model graph side by side, as `ArchitectureGraph` would set up.
+    /// model graph side by side, as `Workspace` sets up.
     fn store_with_schema_and_model(
         schema_turtle: &str,
         model_turtle: &str,

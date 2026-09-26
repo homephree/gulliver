@@ -175,12 +175,12 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
 Naming a schema in `schemas:` reads only its **header** — `id`,
 `namespace` (and, for the entry marked `default`, also its own `prefix:`,
 purely so `gulliver convert` still emits a readable CURIE for it rather
-than the bare keyword — see `mod.rs`'s `derive_prefixes_from_schemas`) —
+than the bare keyword — see `workspace.rs`'s `derive_prefixes_from_schemas`) —
 to derive this model's own prefix for it, and separately ensures that
 schema is loaded and checked (its shapes are what `model check` validates
 this model against). It does **not** walk that schema's own `imports:` to
 discover further schemas for you — those are a *schema-level* concern,
-resolved by `load_schemas`'s own closure check, exactly as it always was.
+resolved by the schema-level closure check, exactly as it always was.
 
 In practice this means: **name every schema whose prefix you actually
 write a `type:` under**, directly. A model that names only a profile

@@ -376,7 +376,7 @@ mod tests {
             // `namespace`/`prefix` aren't read by `compile_to_turtle` at
             // all — only the derived `prefixes`/`default` below are (real
             // callers populate those two from `namespace`/`prefix`/
-            // `references`, see `ArchitectureGraph::ingest_schema`) — so
+            // `references`, see `SchemaSource::derive_prefixes`) — so
             // these two are left at plausible-but-unused placeholder
             // values for these compiler-only unit tests.
             namespace: "https://example.org/test#".to_string(),

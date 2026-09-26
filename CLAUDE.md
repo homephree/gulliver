@@ -62,7 +62,7 @@ authoritative for intent; this file is authoritative for how we build.
   <path>"` — a schema *file*, resolved relative to the model's own
   directory, paired with a label **this model chooses**, not one borrowed
   from the schema's own `prefix:` header; exactly one entry must say the
-  keyword `default`. `model::derive_prefixes_from_schemas` reads each
+  keyword `default`. `workspace.rs`'s `derive_prefixes_from_schemas` reads each
   named schema's `namespace` header (and, only for the `default` entry,
   its `prefix`, purely so compiled Turtle stays readable) to derive the
   model's prefixes. Because the label is self-declared per model, two
@@ -103,7 +103,7 @@ authoritative for intent; this file is authoritative for how we build.
 - **A model's `schemas:` and `imports:` both name files, not ids.**
   `schemas:` (which replaced a model's own hand-authored `prefixes`/
   `default`) lists schema *files*, resolved relative to the model's own
-  directory: `model::derive_prefixes_from_schemas` reads each one's
+  directory: `workspace.rs`'s `derive_prefixes_from_schemas` reads each one's
   `namespace` header to derive this model's own self-labeled prefixes (see
   above), and those same files are folded into the schema set `model
   check` validates against — so `--schema` is no longer mandatory, only
@@ -113,7 +113,7 @@ authoritative for intent; this file is authoritative for how we build.
   precisely"). `imports:` (Phase 5, `PHASE-5.md`) is a separate field
   doing a separate job — it composes *data* from other *models* — but
   resolves the same way: file paths, not ids, discovered by
-  `ArchitectureStore::load_models` breadth-first (a change set's own
+  `Workspace::load_model_tree` breadth-first (a change set's own
   `imports:` gets ingested, and *its* `imports:` in turn, and so on) so
   `--model` is additive here too, never mandatory. A schema need and a
   model need are different fields entirely, so an `imports:` entry naming
@@ -214,11 +214,14 @@ src/
   loader.rs             # load_document<T>(path) -> Result<T, LoadError>; picks decoder by extension
   diagnostic.rs          # Diagnostic, DiagnosticDocument — every command's failure shape
   docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
-  session.rs              # Session — an in-progress ModelSource; the shared core behind repl.rs/mcp.rs
-  repl.rs                 # text front end over Session (Roadmap item 7) — no new dependencies
-  mcp.rs                  # MCP front end over Session, #[cfg(feature = "mcp")] — rmcp/tokio live here only
+  session.rs              # Session — a Workspace plus an in-progress ModelSource (the change set)
+  command.rs              # Command + COMMANDS: every session command described once, and executed
+  repl.rs                 # text front end: line → Command (help/completion from COMMANDS); rustyline
+  mcp.rs                  # MCP front end: tool list/calls from COMMANDS, #[cfg(feature = "mcp")]
   model/
-    mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops here
+    mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
+    files.rs               # FileCache: every schema/model file parsed once, by canonical path
+    workspace.rs           # Workspace: load (compile + ingest once), resolve closures, check, cache
     schema_source.rs        # SchemaSource: YAML-facing schema shape
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
     model_source.rs          # ModelSource: YAML-facing model shape
@@ -313,19 +316,38 @@ runs. "A model is a change set with nothing retracted" — see
 
 **Since Roadmap item 7 ("interactive mode"):** `gulliver repl`/`gulliver
 mcp` build a change set one operation at a time, via a shared
-`session::Session` core — a `Session` *is* an in-progress `ModelSource`
-(`load model`/`load schema` push onto `imports`/`schemas`, `add
-element`/`add relationship` push onto `elements`/`relationships`,
-`retract` pushes onto `retract`), and `check` reuses
-`run_model_check_command` unmodified via a temp-file round trip rather
-than any bespoke in-memory discovery path. `ModelSource`/`ElementSource`/
-`RelationshipSource` gained `Serialize` for this (the derived fields stay
-`#[serde(skip)]`, so they never leak into a saved file) — the writer was
-already there, `serde_saphyr::to_string`, same as every other command's
-YAML output. A `type:` reference is resolved and stored fully qualified
-the moment it's added (never left bare), because `use <label>` can move
-which schema is `default` later, and an already-added element must not
-silently reinterpret when it does.
+`session::Session` core. Loading, compiling and checking are layered, and
+every command — CLI one-shots included — goes through the same layers:
+
+- **`model::files::FileCache`** — each schema/model file parsed once,
+  keyed by canonical path. Nothing else reads a model or schema file.
+- **`model::workspace::Workspace`** — owns the one oxigraph store; loads
+  each schema/model (compile + ingest) exactly once, resolves import
+  closures, and caches check results (a schema's for good; a model's
+  until more schemas are loaded, since they're all part of its shapes
+  view). The `run_*_command` functions in `lib.rs` are thin wrappers over
+  a one-shot `Workspace`.
+- **`session::Session`** — a `Workspace` plus the in-progress change set,
+  itself a `ModelSource` (`load model`/`load schema` push onto
+  `imports`/`schemas` *and* load the file; `add …`, `retract` push onto
+  their fields). `check` recompiles only the change set, into fixed
+  graphs of its own that are replaced each time, and reuses everything
+  it names. Files are cached for the session; `reload` re-reads them.
+- **`command::COMMANDS`** — each session command described once (MCP
+  tool name, REPL words, usage, prose, argument types); `Command::execute`
+  is the one dispatcher. The REPL parses a line into a `Command`, the MCP
+  server deserializes a tool call into one, and REPL `help`, tab
+  completion and the MCP tool list are all generated from the same
+  table. clap (`main.rs`) stays the model for the CLI's one-shot
+  commands.
+
+`ModelSource`/`ElementSource`/`RelationshipSource` derive `Serialize` so a
+change set can be shown and saved (the derived fields stay
+`#[serde(skip)]`, so they never leak into a saved file). A `type:`
+reference is resolved and stored fully qualified the moment it's added
+(never left bare), because `use <label>` can move which schema is
+`default` later, and an already-added element must not silently
+reinterpret when it does.
 
 ## Conventions
 

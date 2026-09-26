@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 
 /// Top-level deserialization target for one model YAML/JSON file — also
 /// `Serialize`, so an in-progress change set (`session::Session`) can be
-/// written back out as YAML (`session::Session::save`, and `check`'s own
-/// scratch-file round trip). The derived fields (`prefixes`, `default`,
+/// shown and written back out as YAML (`session::Session::show`/`save`).
+/// The derived fields (`prefixes`, `default`,
 /// `import_prefixes`) are `#[serde(skip)]`, which applies to serialization
 /// too, so they never appear in a saved file — only what a human (or a
 /// REPL/MCP session) actually authored round-trips.
@@ -45,7 +45,7 @@ pub struct ModelSource {
     /// two independently-authored schemas that happen to declare the same
     /// `prefix:` header can still be composed by one model, since the
     /// model no longer inherits either one's self-declared label.
-    /// `model::derive_prefixes_from_schemas` parses this grammar and
+    /// `workspace.rs`'s `derive_prefixes_from_schemas` parses this grammar and
     /// populates `prefixes`/`default` below from it; this field itself is
     /// never read by `model_compile.rs`. Two entries choosing the same
     /// label for two *different* schemas is rejected (not silently
@@ -56,7 +56,7 @@ pub struct ModelSource {
     #[serde(default)]
     pub schemas: Vec<String>,
     /// Derived from `schemas` immediately after this file is loaded (see
-    /// `model::derive_prefixes_from_schemas`), never read directly from
+    /// `workspace.rs`'s `derive_prefixes_from_schemas`), never read directly from
     /// YAML — `#[serde(skip)]` so a model file that still tried to declare
     /// `prefixes`/`default` itself would simply have them ignored rather
     /// than erroring, and so `model_compile.rs`'s own resolution logic
@@ -72,12 +72,9 @@ pub struct ModelSource {
     /// convention as `schemas` above, just naming models instead of
     /// schemas: that model's elements and relationships, and everything it
     /// in turn imports, join this model's own view before checking.
-    /// `model::load_models` discovers and ingests every path named here
-    /// automatically — no `--model` flag needed for the common case,
-    /// mirroring exactly how `schemas` removed the need for `--schema`.
-    /// `--model` still exists, purely additive: a way to make an extra
-    /// model available (for ad hoc composition at the command line)
-    /// without editing this file to reference it.
+    /// `Workspace::load_model_tree` discovers and ingests every path named
+    /// here automatically — there's no `--model` flag; this field is the
+    /// only way one model composes with another.
     ///
     /// Unlike `schemas` above, a bare entry (just a path) stays legal here
     /// — there's no `default` keyword to require, since a model already
@@ -85,7 +82,7 @@ pub struct ModelSource {
     /// unchanged) — but only if that import's own `namespace` actually
     /// *is* this model's own: a bare id is always resolved by
     /// concatenating this model's own namespace, never a search, so
-    /// `model::derive_import_labels` rejects a bare entry whose namespace
+    /// `workspace.rs`'s `derive_import_labels` rejects a bare entry whose namespace
     /// differs. An entry may *optionally* take the two-part form,
     /// `"<label>:<path>"`, to make that import reachable by label from
     /// `source:`/`target:`/`retract:` (`label:id`) even when this model's
@@ -104,7 +101,7 @@ pub struct ModelSource {
     #[serde(default)]
     pub imports: Vec<String>,
     /// Derived from `imports` immediately after this file is loaded (see
-    /// `model::derive_import_labels`) — the model-import mirror of
+    /// `workspace.rs`'s `derive_import_labels`) — the model-import mirror of
     /// `prefixes`: `label -> that import's own namespace`, for entries
     /// that opted into the two-token form. `#[serde(skip)]` for the same
     /// reason `prefixes`/`default` are.

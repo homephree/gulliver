@@ -53,7 +53,7 @@ pub struct SchemaSource {
     #[serde(default)]
     pub references: BTreeMap<String, String>,
     /// Derived from `namespace`/`prefix`/`references` immediately after
-    /// this file is loaded (see `ArchitectureGraph::ingest_schema`), never
+    /// this file is loaded (see `derive_prefixes` below), never
     /// read directly from YAML — `#[serde(skip)]` for the same reason
     /// `model_source::ModelSource::prefixes`/`default` are: so
     /// `turtle.rs`'s resolution logic (`reference_turtle`,
@@ -88,9 +88,8 @@ impl SchemaSource {
     /// Populates the derived `prefixes`/`default` from `namespace`/
     /// `prefix`/`references` — call once, right after deserializing and
     /// before `turtle::compile_to_turtle`. Every caller that loads a
-    /// `SchemaSource` from YAML needs this (`ArchitectureGraph::
-    /// ingest_schema` for `schema check`/`model check`,
-    /// `run_convert_schema_command` for `schema convert`) — it's not done
+    /// `SchemaSource` from YAML needs this (`workspace.rs`'s
+    /// `schema_turtle`, behind checking and converting alike) — it's not done
     /// automatically at deserialize time because `namespace`/`prefix`/
     /// `references` are the only fields serde actually populates from the
     /// file; `prefixes`/`default` stay whatever `#[serde(skip)]`'s
