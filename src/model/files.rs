@@ -36,10 +36,16 @@ pub fn parse_schema_file(path: &Path) -> Result<SchemaFile, DiagnosticDocument> 
             id: file_stem(path, "schema"),
             text: read_text(path)?,
         }),
-        _ => Err(single(format!(
-            "unsupported schema file extension: {}",
-            path.display()
-        ))),
+        // Read first, as `loader` does, so a missing file says so.
+        _ => Err(read_text(path).map_or_else(
+            |missing| missing,
+            |_| {
+                single(format!(
+                    "unsupported schema file extension: {}",
+                    path.display()
+                ))
+            },
+        )),
     }
 }
 
@@ -51,10 +57,16 @@ pub fn parse_model_file(path: &Path) -> Result<ModelFile, DiagnosticDocument> {
             id: file_stem(path, "model"),
             text: read_text(path)?,
         }),
-        _ => Err(single(format!(
-            "unsupported model file extension: {}",
-            path.display()
-        ))),
+        // Read first, as `loader` does, so a missing file says so.
+        _ => Err(read_text(path).map_or_else(
+            |missing| missing,
+            |_| {
+                single(format!(
+                    "unsupported model file extension: {}",
+                    path.display()
+                ))
+            },
+        )),
     }
 }
 

@@ -440,3 +440,78 @@ fn loading_the_same_path_twice_is_a_harmless_no_op() {
         .unwrap();
     assert_eq!(session.list().schemas.len(), 1);
 }
+
+#[test]
+fn a_second_check_replaces_the_change_set_rather_than_adding_to_it() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session.set_id("replace-test");
+    session.set_namespace("https://example.org/replace-test#");
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+    session
+        .add_element("actor2", "BusinessActor", BTreeMap::new())
+        .unwrap();
+    assert_eq!(session.check().unwrap().element_count, 2);
+
+    session.delete("actor2").unwrap();
+    assert_eq!(
+        session.check().unwrap().element_count,
+        1,
+        "the deleted element's triples must not survive into the next check"
+    );
+}
+
+#[test]
+fn retractions_are_rebuilt_not_accumulated_across_checks() {
+    let mut session = Session::new();
+    session
+        .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+        .unwrap();
+    session.set_id("retract-twice");
+    session.set_namespace("https://example.org/retract-twice#");
+    assert_eq!(session.check().unwrap().element_count, 3);
+
+    session.retract("baseline:cap-integrated-record").unwrap();
+    assert_eq!(session.check().unwrap().element_count, 2);
+    assert_eq!(session.check().unwrap().element_count, 2);
+}
+
+#[test]
+fn an_import_edited_on_disk_is_picked_up_by_reload_not_before() {
+    let dir = std::env::temp_dir().join("gulliver_session_reload_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let import = dir.join("editable.yaml");
+    let schema = fixture("archimate-lite.schema.yaml");
+    let write_import = |elements: &str| {
+        std::fs::write(
+            &import,
+            format!(
+                "id: editable\nnamespace: \"https://example.org/editable#\"\n\
+                 schemas: [\"default:{}\"]\nelements:\n{elements}",
+                schema.display()
+            ),
+        )
+        .unwrap();
+    };
+    write_import("  - id: a\n    type: BusinessActor\n");
+
+    let mut session = Session::new();
+    session.load_model(&import, Some("ed")).unwrap();
+    session.set_id("reload-test");
+    session.set_namespace("https://example.org/reload-test#");
+    assert_eq!(session.check().unwrap().element_count, 1);
+
+    write_import("  - id: a\n    type: BusinessActor\n  - id: b\n    type: BusinessActor\n");
+    assert_eq!(
+        session.check().unwrap().element_count,
+        1,
+        "a loaded file is cached for the session"
+    );
+
+    session.reload().unwrap();
+    assert_eq!(session.check().unwrap().element_count, 2);
+}

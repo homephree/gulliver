@@ -30,10 +30,6 @@ pub struct Workspace {
     /// In load order — which is also the order `schema_ids` are reported.
     schemas: Vec<LoadedSchema>,
     models: Vec<LoadedModel>,
-    /// The graphs the last `check_change_set` wrote, cleared before the
-    /// next one writes — so changing the change set's id between checks
-    /// leaves nothing stale behind.
-    change_set_graphs: Option<[NamedNode; 2]>,
 }
 
 struct LoadedSchema {
@@ -89,7 +85,6 @@ impl Workspace {
             files: FileCache::default(),
             schemas: Vec::new(),
             models: Vec::new(),
-            change_set_graphs: None,
         })
     }
 
@@ -257,8 +252,9 @@ impl Workspace {
 
     /// Checks an in-memory change set (a REPL/MCP session's). Everything it
     /// names is loaded once and reused; only the change set itself is
-    /// recompiled, its previous graph replaced rather than added to.
-    /// Relative `schemas:`/`imports:` entries resolve against `dir`.
+    /// recompiled, into graphs of its own (`change_set_graphs`) that are
+    /// replaced rather than added to. Relative `schemas:`/`imports:`
+    /// entries resolve against `dir`.
     pub fn check_change_set(
         &mut self,
         source: &ModelSource,
@@ -283,20 +279,13 @@ impl Workspace {
                 .chain([prepared.id.as_str()]),
             "model",
         )?;
-        let graph = model_graph_iri(&prepared.id).map_err(to_doc)?;
-        let retract_graph = model_retract_graph_iri(&prepared.id).map_err(to_doc)?;
-        if let Some(previous) = self.change_set_graphs.take() {
-            for graph in &previous {
-                self.store.clear_graph(graph).map_err(to_doc)?;
-            }
-        }
+        let [graph, retract_graph] = change_set_graphs();
         self.store.clear_graph(&graph).map_err(to_doc)?;
         self.ingest(&graph, &turtle)?;
-        self.change_set_graphs = Some([graph.clone(), retract_graph]);
 
         let header = model_header(&prepared, dir);
         let mut diagnostics = DiagnosticDocument::default();
-        let own = self.run_model_check(&header, &graph);
+        let own = self.run_model_check(&header, &graph, &retract_graph);
         if let Err(found) = &own {
             diagnostics.extend(found.diagnostics.iter().cloned());
         }
@@ -418,7 +407,8 @@ impl Workspace {
             return result.clone();
         }
         let model = &self.models[index];
-        let result = self.run_model_check(&model.header, &model.graph);
+        let retract_graph = model_retract_graph_iri(&model.header.id).map_err(to_doc)?;
+        let result = self.run_model_check(&model.header, &model.graph, &retract_graph);
         self.models[index].check = Some((schema_count, result.clone()));
         result
     }
@@ -426,7 +416,12 @@ impl Workspace {
     /// Checks one model's data view — its own graph plus everything it
     /// transitively imports, minus its own retractions — against every
     /// loaded schema's shapes.
-    fn run_model_check(&self, header: &ModelHeader, graph: &NamedNode) -> ModelResult {
+    fn run_model_check(
+        &self,
+        header: &ModelHeader,
+        graph: &NamedNode,
+        retract_graph: &NamedNode,
+    ) -> ModelResult {
         let mut graphs = vec![graph.clone()];
         for path in self.closure_order(&header.import_paths) {
             if let Some(model) = self.model(&path) {
@@ -434,18 +429,17 @@ impl Workspace {
             }
         }
         let mut data = GraphView::union(graphs);
+        self.store.clear_graph(retract_graph).map_err(to_doc)?;
         if !header.retract.is_empty() {
-            let retract_graph = model_retract_graph_iri(&header.id).map_err(to_doc)?;
-            self.store.clear_graph(&retract_graph).map_err(to_doc)?;
             change_set::resolve_retractions(
                 &self.store.store,
                 &data,
-                &retract_graph,
+                retract_graph,
                 &header.namespace,
                 &header.import_prefixes,
                 &header.retract,
             )?;
-            data = data.with_retracted([retract_graph]);
+            data = data.with_retracted([retract_graph.clone()]);
         }
         let shapes = GraphView::union(self.schemas.iter().map(|s| s.graph.clone()));
         let result = checks::check_model(&self.store.store, &data, &shapes);
@@ -801,6 +795,17 @@ fn model_graph_iri(id: &str) -> Result<NamedNode, ModelError> {
             source,
         }
     })
+}
+
+/// The in-memory change set's own graph and retraction graph — fixed,
+/// rather than named by its id like an on-disk model's, so changing the id
+/// between checks can never leave a stale graph behind, or share one with
+/// a model loaded later under the same id.
+fn change_set_graphs() -> [NamedNode; 2] {
+    [
+        NamedNode::new_unchecked("gulliver:session/change-set"),
+        NamedNode::new_unchecked("gulliver:session/change-set/retract"),
+    ]
 }
 
 /// The graph a model's *retraction* triples live in — kept separate from

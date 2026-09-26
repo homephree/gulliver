@@ -291,7 +291,7 @@ impl GulliverServer {
 
     #[tool(description = "Check the change set as it stands right now")]
     fn check(&self) -> Result<CallToolResult, McpError> {
-        let session = self.session.lock().unwrap();
+        let mut session = self.session.lock().unwrap();
         match session.check() {
             Ok(summary) => ok(render_yaml(&summary)),
             Err(diagnostics) => err(render_yaml(&diagnostics)),
