@@ -180,6 +180,15 @@ ownership: nothing but `ArchitectureGraph` can insert, and once a schema/model
 graph is loaded we treat it as frozen — "changing" it means materialising a new
 graph.
 
+**As built:** the owner is `ArchitectureStore`, and loading lives in
+`model::workspace::Workspace`, which ingests each schema/model file's graph
+exactly once per session and never touches it again. Two deliberate
+exceptions, both confined to the workspace: an interactive session's
+in-progress change set is recompiled on every `check` into fixed graphs of its
+own (`gulliver:session/change-set`, plus its retraction graph), cleared and
+re-ingested rather than added to; and `reload` discards the whole store to
+pick up files edited on disk. Loaded files' graphs stay frozen.
+
 ## Model arithmetic
 
 **Superseded by Phase 5 (`PHASE-5.md`) — kept here for history.** The
