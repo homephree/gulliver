@@ -33,8 +33,8 @@ pub struct ModelSource {
     pub namespace: String,
     /// Schema file paths this model is based on, resolved relative to
     /// *this file's own directory* (portable regardless of `model check`'s
-    /// working directory). Each entry is a two-token string, `"<default|
-    /// label> <path>"`, split on the first whitespace only: exactly one
+    /// working directory). Each entry is a two-part string, `"<default|
+    /// label>:<path>"`, split on the first colon only: exactly one
     /// entry must say the literal keyword `default` (a bare `type:`
     /// resolves against it); every other entry supplies its own label,
     /// **chosen by this model, not borrowed from the schema's own
@@ -79,15 +79,19 @@ pub struct ModelSource {
     /// model available (for ad hoc composition at the command line)
     /// without editing this file to reference it.
     ///
-    /// Unlike `schemas` above, a bare single-token entry (just a path)
-    /// stays legal here — there's no `default` keyword to require, since a
-    /// model already has an unambiguous default for bare ids (its own
-    /// `namespace`, unchanged). An entry may *optionally* take the same
-    /// two-token form, `"<label> <path>"`, to make that import reachable
-    /// by label from `source:`/`target:`/`retract:` (`label:id`) even when
-    /// this model's own `namespace` differs from the imported one's — see
-    /// those fields' doc comments. A label only reaches a *direct* entry
-    /// in this list, not anything reached only transitively through it.
+    /// Unlike `schemas` above, a bare entry (just a path) stays legal here
+    /// — there's no `default` keyword to require, since a model already
+    /// has an unambiguous default for bare ids (its own `namespace`,
+    /// unchanged) — but only if that import's own `namespace` actually
+    /// *is* this model's own: a bare id is always resolved by
+    /// concatenating this model's own namespace, never a search, so
+    /// `model::derive_import_labels` rejects a bare entry whose namespace
+    /// differs. An entry may *optionally* take the two-part form,
+    /// `"<label>:<path>"`, to make that import reachable by label from
+    /// `source:`/`target:`/`retract:` (`label:id`) even when this model's
+    /// own `namespace` differs from the imported one's — see those
+    /// fields' doc comments. A label only reaches a *direct* entry in
+    /// this list, not anything reached only transitively through it.
     /// Duplicate labels within one model's own `imports:` are rejected the
     /// same way duplicate `schemas:` labels are.
     ///

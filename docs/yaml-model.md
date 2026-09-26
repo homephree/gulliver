@@ -15,7 +15,7 @@ says so once, in the file — and picks its **own** label for each one,
 rather than borrowing whatever prefix the schema happens to call itself:
 
 ```yaml
-schemas: [default archimate-epr.schema.yaml, fhir fhir-lite.schema.yaml]
+schemas: [default:archimate-epr.schema.yaml, fhir:fhir-lite.schema.yaml]
 ```
 
 ```
@@ -55,8 +55,8 @@ full stop.
 ```yaml
 id: <string>
 namespace: <IRI>
-schemas: [<default|label> <path>, ...]   # schema files this model is based on
-imports: [<path> | <label> <path>, ...]  # optional, defaults to [] — other model files to compose with
+schemas: [<default|label>:<path>, ...]   # schema files this model is based on
+imports: [<path> | <label>:<path>, ...]  # optional, defaults to [] — other model files to compose with
 elements: [...]        # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
@@ -73,7 +73,7 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
   names vocabulary (what classes/relationship types those things are
   instances of). Conflating them would make the common case more verbose,
   not less — see "RDF wrapping design.md" for the reasoning.
-- **`schemas`** — each entry is `"<default|label> <path>"`: a schema file
+- **`schemas`** — each entry is `"<default|label>:<path>"`: a schema file
   path, resolved relative to *this file's own directory* (so the list is
   portable regardless of what directory you run `gulliver` from), prefixed
   with either the literal keyword `default` or a label — **chosen by this
@@ -125,7 +125,7 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
 
   ```yaml
   namespace: "https://example.org/my-change-set#"   # doesn't match the baseline's
-  imports: [baseline hospital-baseline.yaml]
+  imports: [baseline:hospital-baseline.yaml]
   retract: [baseline:ambulance-clinician]
 
   relationships:
@@ -184,7 +184,7 @@ resolved by `load_schemas`'s own closure check, exactly as it always was.
 
 In practice this means: **name every schema whose prefix you actually
 write a `type:` under**, directly. A model that names only a profile
-(`schemas: [default interface-profile.schema.yaml]`) and writes no
+(`schemas: [default:interface-profile.schema.yaml]`) and writes no
 bare/qualified reference into the base vocabularies it constrains can rely
 on the profile's *own* `imports:` to require those at the schema-checking
 level — but the moment the model itself writes `type: fhir:Bundle`, it
@@ -326,7 +326,7 @@ first one** — one run of `model check` reports everything wrong at once.
 ```yaml
 id: hospital-baseline
 namespace: "https://example.org/hospital#"
-schemas: [default archimate-lite.schema.yaml]
+schemas: [default:archimate-lite.schema.yaml]
 
 elements:
   - id: cap-integrated-record

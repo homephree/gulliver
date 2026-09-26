@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The label a `load_schema` entry gets, mirroring `schemas:`'s own
-/// `"<default|label> <path>"` grammar (`model_source::ModelSource::schemas`).
+/// `"<default|label>:<path>"` grammar (`model_source::ModelSource::schemas`).
 pub enum SchemaLabel {
     /// This becomes *the* default — a bare `type:` resolves against it.
     Default,
@@ -103,7 +103,7 @@ impl Session {
     pub fn load_model(&mut self, path: &Path, label: Option<&str>) -> Result<(), Diagnostic> {
         let absolute = canonicalize(path)?;
         let entry = match label {
-            Some(label) => format!("{label} {}", absolute.display()),
+            Some(label) => format!("{label}:{}", absolute.display()),
             None => absolute.display().to_string(),
         };
         // Loading the exact same path under the exact same label twice
@@ -128,7 +128,7 @@ impl Session {
             SchemaLabel::Default => "default".to_string(),
             SchemaLabel::Named(label) => label,
         };
-        let entry = format!("{label} {}", absolute.display());
+        let entry = format!("{label}:{}", absolute.display());
         if !self.source.schemas.contains(&entry) {
             self.source.schemas.push(entry);
         }
@@ -249,11 +249,11 @@ impl Session {
             let path = entry_path(&self.source.schemas[default_index]).to_string();
             let source: SchemaSource = loader::load_document(Path::new(&path))
                 .map_err(|e| Diagnostic::new(e.to_string()))?;
-            self.source.schemas[default_index] = format!("{} {path}", source.prefix);
+            self.source.schemas[default_index] = format!("{}:{path}", source.prefix);
         }
 
         let path = entry_path(&self.source.schemas[target_index]).to_string();
-        self.source.schemas[target_index] = format!("default {path}");
+        self.source.schemas[target_index] = format!("default:{path}");
         Ok(())
     }
 
@@ -293,7 +293,7 @@ impl Session {
         self.source
             .imports
             .iter()
-            .filter_map(|entry| entry.split_once(' ').map(|(label, _)| label))
+            .filter_map(|entry| entry.split_once(':').map(|(label, _)| label))
             .collect()
     }
 
@@ -531,14 +531,14 @@ impl Session {
 }
 
 /// The label half of a `schemas:`/`imports:` entry — the mirror of
-/// `model::mod::entry_path`, for the same `"<label> <path>"` grammar.
+/// `model::mod::entry_path`, for the same `"<label>:<path>"` grammar.
 fn entry_label(entry: &str) -> &str {
-    entry.split_once(' ').map_or(entry, |(label, _)| label)
+    entry.split_once(':').map_or(entry, |(label, _)| label)
 }
 
 /// The path half — see `entry_label`.
 fn entry_path(entry: &str) -> &str {
-    entry.split_once(' ').map_or(entry, |(_, path)| path)
+    entry.split_once(':').map_or(entry, |(_, path)| path)
 }
 
 /// Reads a `default`-tagged schema entry's own file to find the label a

@@ -120,7 +120,7 @@ elements:
   - id: w1
     type: WidgetAProfile
 ",
-            format!("default {}", profile_path.to_str().unwrap())
+            format!("default:{}", profile_path.to_str().unwrap())
         ),
     )
     .unwrap();

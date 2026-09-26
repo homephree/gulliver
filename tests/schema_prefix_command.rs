@@ -13,12 +13,12 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 #[test]
-fn schema_entry_with_no_space_is_rejected() {
+fn schema_entry_with_no_colon_is_rejected() {
     let diagnostics = gulliver::run_model_check_command(&fixture("schemas-bare-entry.yaml"), &[])
         .expect_err("a schemas: entry with no default/label prefix should be rejected");
     assert!(diagnostics.diagnostics.iter().any(|d| {
         d.message
-            .contains("must be `default <path>` or `<label> <path>`")
+            .contains("must be `default:<path>` or `<label>:<path>`")
     }));
 }
 

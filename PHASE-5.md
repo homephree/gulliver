@@ -311,6 +311,18 @@ mismatch eagerly, at load time, mirroring `schemas:`'s own `default`
 requirement — see `docs/yaml-model.md`'s `imports:` section and
 `tests/fixtures/hospital-mismatched-namespace.yaml`.
 
+**Second follow-up, same session:** the `"<label> <path>"`/`"<default|
+label> <path>"` grammar above (space-separated) turned out to have a
+real, silent failure mode — a bare, unlabeled path containing a space of
+its own would be misparsed, since the split just looks for the *first*
+space in the whole entry regardless of intent. Changed the separator to
+a colon throughout — `"<label>:<path>"` — which also reads more like the
+`prefix:LocalName` CURIE syntax already used everywhere else in this
+system (`type:`/`source:`/`target:`/`retract:`), rather than introducing
+a second, inconsistent convention. Every fixture and doc example was
+migrated mechanically (space to colon, no behavior change beyond fixing
+the space-in-a-path case).
+
 `ModelSource` also gained `log: Vec<String>`, `#[serde(default)]` — ahead
 of the rest of this phase, at explicit request: free-text provenance notes
 carried straight through to `Model::log` and printed in

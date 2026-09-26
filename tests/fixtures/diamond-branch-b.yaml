@@ -1,6 +1,6 @@
 id: diamond-branch-b
 namespace: "https://example.org/diamond#"
-schemas: [default archimate-lite.schema.yaml]
+schemas: [default:archimate-lite.schema.yaml]
 imports: [diamond-shared-baseline.yaml]
 
 elements:

@@ -18,7 +18,7 @@
 
 id: epr-fhir-exchange
 namespace: "https://example.org/epr-exchange#"
-schemas: [default archimate-epr.schema.yaml, fhir fhir-lite.schema.yaml]
+schemas: [default:archimate-epr.schema.yaml, fhir:fhir-lite.schema.yaml]
 
 elements:
   - id: epr-system

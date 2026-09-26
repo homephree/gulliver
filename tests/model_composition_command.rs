@@ -63,7 +63,7 @@ namespace: \"https://example.org/broken-import#\"
 schemas: [{:?}]
 imports: [does-not-exist.yaml]
 ",
-            format!("default {}", fixture_str("archimate-lite.schema.yaml"))
+            format!("default:{}", fixture_str("archimate-lite.schema.yaml"))
         ),
     )
     .unwrap();
@@ -120,7 +120,7 @@ namespace: \"https://example.org/mutual#\"
 schemas: [{:?}]
 imports: [gulliver_model_composition_test_mutual_b.yaml]
 ",
-            format!("default {}", fixture_str("archimate-lite.schema.yaml"))
+            format!("default:{}", fixture_str("archimate-lite.schema.yaml"))
         ),
     )
     .unwrap();
@@ -133,7 +133,7 @@ namespace: \"https://example.org/mutual#\"
 schemas: [{:?}]
 imports: [gulliver_model_composition_test_mutual_a.yaml]
 ",
-            format!("default {}", fixture_str("archimate-lite.schema.yaml"))
+            format!("default:{}", fixture_str("archimate-lite.schema.yaml"))
         ),
     )
     .unwrap();

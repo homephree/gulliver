@@ -610,14 +610,14 @@ impl ArchitectureStore {
 /// `(prefixes, default, resolved schema paths)` — `derive_prefixes_from_schemas`'s result.
 pub type DerivedPrefixes = (BTreeMap<String, String>, String, Vec<PathBuf>);
 
-/// The path half of a `schemas:`/`imports:` entry — `"<label> <path>"`
-/// splits on the first whitespace and returns the path; a bare entry with
-/// no whitespace (legal only for `imports:` — see `ModelSource::imports`)
-/// returns itself unchanged. Used wherever an entry needs just its path
+/// The path half of a `schemas:`/`imports:` entry — `"<label>:<path>"`
+/// splits on the first colon and returns the path; a bare entry with no
+/// colon (legal only for `imports:` — see `ModelSource::imports`) returns
+/// itself unchanged. Used wherever an entry needs just its path
 /// (discovery, `import_paths`); label extraction does its own splitting
 /// since it additionally needs the label half.
 fn entry_path(raw: &str) -> &str {
-    match raw.split_once(' ') {
+    match raw.split_once(':') {
         Some((_label, path)) => path,
         None => raw,
     }
@@ -674,7 +674,7 @@ pub fn check_label_spaces_disjoint(
 }
 
 /// Derives a model's `prefixes`/`default` from its `schemas:` list. Each
-/// entry is `"<default|label> <path>"` (see `ModelSource::schemas`'s doc
+/// entry is `"<default|label>:<path>"` (see `ModelSource::schemas`'s doc
 /// comment for the full grammar and rationale) — exactly one entry must
 /// say the literal keyword `default`; every other entry supplies its own
 /// label, chosen by this model rather than borrowed from the schema's own
@@ -700,9 +700,9 @@ pub fn derive_prefixes_from_schemas(
     let mut schema_paths = Vec::new();
 
     for entry in schema_entries {
-        let (label, path_str) = entry.split_once(' ').ok_or_else(|| {
+        let (label, path_str) = entry.split_once(':').ok_or_else(|| {
             single(format!(
-                "schema entry {entry:?} must be `default <path>` or `<label> <path>`"
+                "schema entry {entry:?} must be `default:<path>` or `<label>:<path>`"
             ))
         })?;
         let path = model_dir.join(path_str);
@@ -748,7 +748,7 @@ pub fn derive_prefixes_from_schemas(
 }
 
 /// Derives `label -> namespace` for every `imports:` entry that opted
-/// into the two-token `"<label> <path>"` form (see `ModelSource::imports`'s
+/// into the two-token `"<label>:<path>"` form (see `ModelSource::imports`'s
 /// doc comment) — a bare, unlabeled entry contributes nothing here, but
 /// still must be *read*: a bare `source:`/`target:`/`retract:` id always
 /// resolves by concatenating `own_namespace` (pure string concatenation,
@@ -770,7 +770,7 @@ pub fn derive_import_labels(
     let mut labels = BTreeMap::new();
 
     for entry in import_entries {
-        let Some((label, path_str)) = entry.split_once(' ') else {
+        let Some((label, path_str)) = entry.split_once(':') else {
             let path = model_dir.join(entry);
             let source: ModelSource =
                 loader::load_document(&path).map_err(|e| single(e.to_string()))?;
@@ -779,7 +779,7 @@ pub fn derive_import_labels(
                     "import {entry:?} has its own namespace {:?}, different from this model's \
                      own namespace {own_namespace:?} — an unlabeled import must share this \
                      model's namespace (a bare id always resolves against it directly); give \
-                     this import its own label instead: \"<label> {entry}\"",
+                     this import its own label instead: \"<label>:{entry}\"",
                     source.namespace
                 )));
             }

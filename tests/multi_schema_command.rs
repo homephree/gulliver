@@ -81,7 +81,7 @@ elements:
     properties:
       name: [\"Jones\"]
 ",
-        format!("default {}", fixture_str("archimate-epr.schema.yaml"))
+        format!("default:{}", fixture_str("archimate-epr.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
@@ -127,8 +127,8 @@ relationships:
     source: epr-system
     target: patient-jones
 ",
-        format!("default {}", fixture_str("archimate-epr.schema.yaml")),
-        format!("fhir {}", fixture_str("fhir-lite.schema.yaml"))
+        format!("default:{}", fixture_str("archimate-epr.schema.yaml")),
+        format!("fhir:{}", fixture_str("fhir-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 

@@ -5,4 +5,4 @@
 # same label for two different namespaces is rejected.
 id: schemas-duplicate-label
 namespace: "https://example.org/duplicate-label#"
-schemas: [default archimate-lite.schema.yaml, arch fhir-lite.schema.yaml]
+schemas: [default:archimate-lite.schema.yaml, arch:fhir-lite.schema.yaml]

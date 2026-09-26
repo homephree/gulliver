@@ -265,7 +265,7 @@ mod tests {
         );
         let path = write_temp(
             "gulliver_lib_test_convert_model.yaml",
-            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default gulliver_lib_test_convert_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
+            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:gulliver_lib_test_convert_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
         );
         let turtle = run_convert_model_command(&path).expect("should convert");
         assert!(turtle.contains("@prefix : <https://example.org/m#> ."));

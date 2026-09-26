@@ -89,7 +89,7 @@ elements:
   - id: x
     type: Nonexistent
 ",
-        format!("default {}", fixture_str("archimate-lite.schema.yaml"))
+        format!("default:{}", fixture_str("archimate-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
@@ -125,7 +125,7 @@ relationships:
     source: summary-service
     target: nonexistent-actor
 ",
-        format!("default {}", fixture_str("archimate-lite.schema.yaml"))
+        format!("default:{}", fixture_str("archimate-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 

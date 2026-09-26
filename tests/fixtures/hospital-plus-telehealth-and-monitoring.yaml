@@ -8,7 +8,7 @@
 # supplied.
 id: hospital-plus-telehealth-and-monitoring
 namespace: "https://example.org/hospital#"
-schemas: [default archimate-lite.schema.yaml]
+schemas: [default:archimate-lite.schema.yaml]
 imports: [hospital-plus-telehealth.yaml]
 log:
   - "imported hospital-plus-telehealth"

@@ -8,5 +8,5 @@
 # does.
 id: hospital-mismatched-namespace
 namespace: "https://example.org/mismatched-namespace#"
-schemas: [default archimate-lite.schema.yaml]
+schemas: [default:archimate-lite.schema.yaml]
 imports: [hospital-baseline.yaml]

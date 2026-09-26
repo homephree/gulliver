@@ -58,7 +58,7 @@ authoritative for intent; this file is authoritative for how we build.
   `references: {label: IRI}` names any *other* schema's vocabulary it
   quotes in a qualified `extends:`/`source:`/`target:`/`range:` (a profile,
   mostly — see `docs/profiles.md`). A model declares no prefix map at all
-  any more: each `schemas:` entry (`ModelSource`) is `"<default|label>
+  any more: each `schemas:` entry (`ModelSource`) is `"<default|label>:
   <path>"` — a schema *file*, resolved relative to the model's own
   directory, paired with a label **this model chooses**, not one borrowed
   from the schema's own `prefix:` header; exactly one entry must say the
@@ -129,7 +129,7 @@ authoritative for intent; this file is authoritative for how we build.
   namespace, never a search, so a mismatch would silently produce a
   wrong IRI — caught eagerly here instead, the same "resolved
   mechanically, checked eagerly" treatment `schemas:`'s own `default`
-  requirement already gets). A labeled entry (`"<label> <path>"`)
+  requirement already gets). A labeled entry (`"<label>:<path>"`)
   additionally becomes addressable as `label:id` from those same fields,
   reaching directly into that import's own namespace without requiring
   this model to share it — see `model::change_set` and "yaml-model.md"'s
