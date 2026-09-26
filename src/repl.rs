@@ -24,8 +24,8 @@
 //! set namespace <iri>
 //! list
 //! show
-//! describe schema <path>
-//! describe model <path>
+//! describe schema <path|label>
+//! describe model <path|label>
 //! describe id <id>
 //! check
 //! save <path>
@@ -183,6 +183,24 @@ fn id_candidates(session: &Session, kind: IdCompletionKind, partial: &str) -> Ve
     candidates
 }
 
+/// Label candidates `describe schema`/`describe model` can additionally
+/// offer alongside a path — a loaded schema/model is reachable by the
+/// label it was given at load time too (see `Session::describe_schema`/
+/// `describe_model`). A free function for the same testability reason as
+/// `id_candidates`.
+fn label_candidates(session: &Session, words_before: &[&str], partial: &str) -> Vec<String> {
+    let labels: Vec<&str> = match words_before {
+        ["describe", "schema"] => session.schema_labels(),
+        ["describe", "model"] => session.import_labels(),
+        _ => Vec::new(),
+    };
+    labels
+        .into_iter()
+        .filter(|label| label.starts_with(partial))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Tab completion for the interactive loop. Command/subcommand names come
 /// from `HELP_ENTRIES` — the same table `help` prints from, so the two
 /// can never drift apart. Path-shaped arguments delegate to
@@ -221,15 +239,29 @@ impl Completer for GulliverHelper {
         }
 
         if wants_path_completion(&words_before) {
-            return self
-                .filename_completer
-                .complete(line, pos, ctx)
-                .map(|(start, pairs)| {
-                    (
-                        start,
-                        pairs.into_iter().map(|pair| pair.replacement).collect(),
-                    )
-                });
+            let (fname_start, pairs) = self.filename_completer.complete(line, pos, ctx)?;
+            let mut candidates: Vec<String> =
+                pairs.into_iter().map(|pair| pair.replacement).collect();
+
+            // Labels never contain '/', so only worth trying alongside a
+            // path when the partial doesn't already look like one — a
+            // loaded schema/model can be described by the label it was
+            // given at load time as well as by its file path (see
+            // `Session::describe_schema`/`describe_model`). Uses the
+            // *same* start FilenameCompleter chose, which matches
+            // `current_word_start` exactly whenever partial has no '/'
+            // (the only case labels are offered in anyway).
+            let partial = &line[start..pos];
+            if !partial.contains('/') {
+                candidates.extend(label_candidates(
+                    &self.session.borrow(),
+                    &words_before,
+                    partial,
+                ));
+            }
+            candidates.sort();
+            candidates.dedup();
+            return Ok((fname_start, candidates));
         }
 
         let partial = &line[start..pos];
@@ -351,11 +383,11 @@ fn dispatch(session: &mut Session, tokens: &[String]) {
             Ok(yaml) => print!("{yaml}"),
             Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
         },
-        ["describe", "schema", path] => match Session::describe_schema(Path::new(path)) {
+        ["describe", "schema", arg] => match session.describe_schema(arg) {
             Ok(yaml) => print!("{yaml}"),
             Err(diagnostic) => println!("{}", diagnostic.message),
         },
-        ["describe", "model", path] => match Session::describe_model(Path::new(path)) {
+        ["describe", "model", arg] => match session.describe_model(arg) {
             Ok(yaml) => print!("{yaml}"),
             Err(diagnostic) => println!("{}", diagnostic.message),
         },
@@ -569,16 +601,20 @@ const HELP_ENTRIES: &[HelpEntry] = &[
     },
     HelpEntry {
         prefix: &["describe", "schema"],
-        usage: "describe schema <path>",
-        description: "Shows a schema file's own declared content — classes, properties, \
-                       relationship types, enums — whether or not it has been loaded yet.",
+        usage: "describe schema <path|label>",
+        description: "Shows a schema's own declared content — classes, properties, \
+                       relationship types, enums. Takes a file path (loaded or not), or the \
+                       label a schema was already loaded under this session with `load \
+                       schema` — tried first, so a loaded label always wins over a \
+                       same-named path.",
     },
     HelpEntry {
         prefix: &["describe", "model"],
-        usage: "describe model <path>",
-        description: "Shows a model file's own declared elements/relationships, without \
-                       resolving *its* imports — the shallow view of that one file, not the \
-                       fully composed one.",
+        usage: "describe model <path|label>",
+        description: "Shows a model's own declared elements/relationships, without resolving \
+                       *its* imports — the shallow view of that one file, not the fully \
+                       composed one. Takes a file path (loaded or not), or the label a model \
+                       was already loaded under this session with `load model`.",
     },
     HelpEntry {
         prefix: &["describe", "id"],
@@ -742,7 +778,7 @@ mod tests {
     #[test]
     fn help_with_an_exact_compound_command_shows_one_entry() {
         match lookup_help(&["describe", "model"]) {
-            HelpLookup::Entry(entry) => assert_eq!(entry.usage, "describe model <path>"),
+            HelpLookup::Entry(entry) => assert_eq!(entry.usage, "describe model <path|label>"),
             _ => panic!("expected an exact entry match for `describe model`"),
         }
     }
@@ -898,6 +934,44 @@ mod tests {
 
         let candidates = id_candidates(&session, IdCompletionKind::OwnOnly, "");
         assert!(candidates.is_empty());
+    }
+
+    #[test]
+    fn label_candidates_completes_a_loaded_schema_label() {
+        let mut session = Session::new();
+        session
+            .load_schema(
+                &fixture("fhir-lite.schema.yaml"),
+                SchemaLabel::Named("fhir".to_string()),
+            )
+            .unwrap();
+
+        let candidates = label_candidates(&session, &["describe", "schema"], "fh");
+        assert_eq!(candidates, vec!["fhir"]);
+    }
+
+    #[test]
+    fn label_candidates_completes_a_loaded_import_label() {
+        let mut session = Session::new();
+        session
+            .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+            .unwrap();
+
+        let candidates = label_candidates(&session, &["describe", "model"], "");
+        assert_eq!(candidates, vec!["baseline"]);
+    }
+
+    #[test]
+    fn label_candidates_is_empty_outside_describe_schema_or_model() {
+        let mut session = Session::new();
+        session
+            .load_schema(
+                &fixture("fhir-lite.schema.yaml"),
+                SchemaLabel::Named("fhir".to_string()),
+            )
+            .unwrap();
+
+        assert!(label_candidates(&session, &["load", "schema"], "").is_empty());
     }
 
     #[test]

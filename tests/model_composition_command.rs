@@ -107,12 +107,16 @@ fn mutually_importing_models_do_not_hang_and_still_check() {
     let dir = std::env::temp_dir();
     let path_a = dir.join("gulliver_model_composition_test_mutual_a.yaml");
     let path_b = dir.join("gulliver_model_composition_test_mutual_b.yaml");
+    // Both share one namespace: an unlabeled import must match the
+    // importing model's own namespace (see `derive_import_labels`) — a
+    // mutual import is otherwise unrelated to that check, so there's no
+    // reason for these two to disagree.
     std::fs::write(
         &path_a,
         format!(
             "\
 id: mutual-a
-namespace: \"https://example.org/mutual-a#\"
+namespace: \"https://example.org/mutual#\"
 schemas: [{:?}]
 imports: [gulliver_model_composition_test_mutual_b.yaml]
 ",
@@ -125,7 +129,7 @@ imports: [gulliver_model_composition_test_mutual_b.yaml]
         format!(
             "\
 id: mutual-b
-namespace: \"https://example.org/mutual-b#\"
+namespace: \"https://example.org/mutual#\"
 schemas: [{:?}]
 imports: [gulliver_model_composition_test_mutual_a.yaml]
 ",

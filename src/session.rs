@@ -297,6 +297,18 @@ impl Session {
             .collect()
     }
 
+    /// Every loaded schema's own label — unlike `import_labels`, every
+    /// `schemas:` entry always has one (`load schema` never allows an
+    /// unlabeled entry: it's always `default` or a chosen name). For tab
+    /// completion, same as `own_ids`.
+    pub fn schema_labels(&self) -> Vec<&str> {
+        self.source
+            .schemas
+            .iter()
+            .map(|entry| entry_label(entry))
+            .collect()
+    }
+
     /// Ids declared directly in a labeled import's own file — the same
     /// file `describe_imported_id` reads, but best-effort for tab
     /// completion: an unknown label or an unreadable/malformed file just
@@ -372,7 +384,7 @@ impl Session {
         self.to_yaml()
     }
 
-    /// Renders a schema *file's* own declared content as YAML — its
+    /// Renders a schema file's own declared content as YAML — its
     /// classes, properties, relationship types, enums — whether or not
     /// it's been `load_schema`d into this (or any) session yet. This is
     /// the shallow tier of "list a model": what the file itself says, not
@@ -382,16 +394,43 @@ impl Session {
     /// YAML to re-render, so its raw text is returned instead — always
     /// *something* readable for a file that exists, never a hard failure
     /// just because it's the other format.
-    pub fn describe_schema(path: &Path) -> Result<String, Diagnostic> {
-        describe_source::<SchemaSource>(path)
+    ///
+    /// `arg` is tried as a label this session already loaded a schema
+    /// under first (`load schema <label> <path>`'s own `<label>`) — the
+    /// common case once something is already loaded, since remembering a
+    /// path you typed once is more friction than remembering the label
+    /// you chose for it. Only if no loaded schema has that label is `arg`
+    /// treated as a literal path instead, so a plain `describe schema
+    /// <path>` (nothing loaded yet, or describing a file that was never
+    /// loaded at all) keeps working exactly as before.
+    pub fn describe_schema(&self, arg: &str) -> Result<String, Diagnostic> {
+        match self
+            .source
+            .schemas
+            .iter()
+            .find(|entry| entry_label(entry) == arg)
+        {
+            Some(entry) => describe_source::<SchemaSource>(Path::new(entry_path(entry))),
+            None => describe_source::<SchemaSource>(Path::new(arg)),
+        }
     }
 
     /// The model-side mirror of `describe_schema` — a model file's own
     /// `elements:`/`relationships:`, not resolving *its own* `imports:`
     /// (that would mean walking its transitive closure, the same bigger
-    /// capability `describe_schema`'s doc comment defers).
-    pub fn describe_model(path: &Path) -> Result<String, Diagnostic> {
-        describe_source::<ModelSource>(path)
+    /// capability `describe_schema`'s doc comment defers). Same label-
+    /// first, then-literal-path resolution as `describe_schema`, against
+    /// this session's `imports:` instead of `schemas:`.
+    pub fn describe_model(&self, arg: &str) -> Result<String, Diagnostic> {
+        match self
+            .source
+            .imports
+            .iter()
+            .find(|entry| entry_label(entry) == arg)
+        {
+            Some(entry) => describe_source::<ModelSource>(Path::new(entry_path(entry))),
+            None => describe_source::<ModelSource>(Path::new(arg)),
+        }
     }
 
     /// Looks up one element or relationship by id and renders just that

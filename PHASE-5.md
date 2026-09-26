@@ -298,6 +298,19 @@ change set introduces itself. This isn't a bug to fix — it's the same
 in `tests/fixtures/hospital-plus-telehealth.yaml`, which deliberately
 shares `hospital-baseline.yaml`'s namespace.
 
+**Follow-up, later this same session:** the resolution rule above is
+still exactly right and unchanged — what was missing was catching the
+*mistake* of relying on it by accident. An unlabeled `imports:` entry
+whose own namespace silently differed from the importing model's used to
+be accepted outright, only surfacing (if at all) as a generic dangling-
+endpoint or "matches nothing in this model's import closure" diagnostic
+the moment something actually referenced it by bare id — a confusing way
+to discover "you forgot to label this import." `derive_import_labels`
+now reads every unlabeled entry's own `namespace` too and rejects a
+mismatch eagerly, at load time, mirroring `schemas:`'s own `default`
+requirement — see `docs/yaml-model.md`'s `imports:` section and
+`tests/fixtures/hospital-mismatched-namespace.yaml`.
+
 `ModelSource` also gained `log: Vec<String>`, `#[serde(default)]` — ahead
 of the rest of this phase, at explicit request: free-text provenance notes
 carried straight through to `Model::log` and printed in

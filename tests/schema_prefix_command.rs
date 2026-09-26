@@ -80,6 +80,23 @@ fn a_model_naming_no_schemas_of_its_own_is_not_rejected() {
 }
 
 #[test]
+fn an_unlabeled_import_with_a_mismatched_namespace_is_rejected() {
+    // A bare source:/target:/retract: id always resolves against *this*
+    // model's own namespace (pure string concatenation, never a search)
+    // — so an unlabeled import whose own namespace differs is a trap:
+    // silently wrong the moment anything references it, unless caught
+    // here, eagerly, mirroring the schemas:/default check above.
+    let diagnostics =
+        gulliver::run_model_check_command(&fixture("hospital-mismatched-namespace.yaml"), &[])
+            .expect_err("an unlabeled import with a different namespace should be rejected");
+    assert!(diagnostics.diagnostics.iter().any(|d| {
+        d.message
+            .contains("different from this model's own namespace")
+            && d.message.contains("give this import its own label")
+    }));
+}
+
+#[test]
 fn a_model_still_composes_two_schemas_with_self_declared_labels() {
     // epr-fhir-exchange.yaml already demonstrates the common multi-schema
     // case with the new grammar — confirms the rewrite didn't change any

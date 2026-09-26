@@ -122,11 +122,18 @@ authoritative for intent; this file is authoritative for how we build.
 
   Unlike `schemas:`, an `imports:` entry's label is optional — a bare path
   stays legal, addressable only via the shared-namespace bare-id
-  convention `source:`/`target:`/`retract:` always had. A labeled entry
-  (`"<label> <path>"`) additionally becomes addressable as `label:id` from
-  those same fields, reaching directly into that import's own namespace
-  without requiring this model to share it — see `model::change_set` and
-  "yaml-model.md"'s `imports:` section for the worked example.
+  convention `source:`/`target:`/`retract:` always had, but only if that
+  import's own namespace actually *is* the model's own: `derive_import_
+  labels` reads and rejects an unlabeled entry whose namespace differs
+  (a bare id is always resolved by concatenating this model's own
+  namespace, never a search, so a mismatch would silently produce a
+  wrong IRI — caught eagerly here instead, the same "resolved
+  mechanically, checked eagerly" treatment `schemas:`'s own `default`
+  requirement already gets). A labeled entry (`"<label> <path>"`)
+  additionally becomes addressable as `label:id` from those same fields,
+  reaching directly into that import's own namespace without requiring
+  this model to share it — see `model::change_set` and "yaml-model.md"'s
+  `imports:` section for the worked example.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema

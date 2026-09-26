@@ -156,7 +156,8 @@ pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocume
         model::derive_prefixes_from_schemas(model_dir, &source.schemas)?;
     source.prefixes = prefixes;
     source.default = default;
-    source.import_prefixes = model::derive_import_labels(model_dir, &source.imports)?;
+    source.import_prefixes =
+        model::derive_import_labels(model_dir, &source.imports, &source.namespace)?;
     model::check_label_spaces_disjoint(&source.prefixes, &source.import_prefixes)?;
     model::model_compile::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
 }

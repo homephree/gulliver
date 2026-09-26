@@ -144,6 +144,16 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
   `tests/fixtures/hospital-qualified-change-set.yaml` for the labeled case
   with two distinct namespaces.
 
+  **An unlabeled `imports:` entry whose namespace doesn't match is
+  rejected, not just wrong.** Since a bare id is always resolved by pure
+  string concatenation against *this* file's own `namespace` — never a
+  search — an unlabeled import whose own namespace differs would produce
+  a wrong IRI the moment anything referenced it. `derive_import_labels`
+  catches this eagerly, at load time (mirroring `schemas:`'s own
+  `default`-requirement check): give the import its own label instead —
+  see `tests/fixtures/hospital-mismatched-namespace.yaml` for the
+  rejection and its message.
+
 - **`retract`** — optional, defaults to `[]`. A list of element or
   relationship ids from this model's resolved import closure whose triples
   should be excluded from the view before checking. Each entry is a bare

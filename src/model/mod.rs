@@ -549,7 +549,8 @@ impl ArchitectureStore {
                     derive_prefixes_from_schemas(model_dir, &source.schemas)?;
                 source.prefixes = prefixes;
                 source.default = default;
-                source.import_prefixes = derive_import_labels(model_dir, &source.imports)?;
+                source.import_prefixes =
+                    derive_import_labels(model_dir, &source.imports, &source.namespace)?;
                 check_label_spaces_disjoint(&source.prefixes, &source.import_prefixes)?;
                 let import_paths: Vec<PathBuf> = source
                     .imports
@@ -748,23 +749,41 @@ pub fn derive_prefixes_from_schemas(
 
 /// Derives `label -> namespace` for every `imports:` entry that opted
 /// into the two-token `"<label> <path>"` form (see `ModelSource::imports`'s
-/// doc comment) — a bare, unlabeled entry contributes nothing here (it
-/// stays reachable only via the shared-namespace bare-id convention that
-/// already existed). Reads just each labeled import's own `namespace`
-/// header — not a full model load or check — so this is cheap enough to
-/// call both from `load_models`'s Stage 2 and from
-/// `run_convert_model_command`. Two entries choosing the same label for
-/// two different imports is rejected, mirroring
-/// `derive_prefixes_from_schemas`'s schema-label check.
+/// doc comment) — a bare, unlabeled entry contributes nothing here, but
+/// still must be *read*: a bare `source:`/`target:`/`retract:` id always
+/// resolves by concatenating `own_namespace` (pure string concatenation,
+/// never a search — see `CLAUDE.md`), so an unlabeled import whose own
+/// namespace differs from `own_namespace` would silently produce a wrong
+/// IRI the moment anything referenced it — caught here instead, eagerly,
+/// mirroring `derive_prefixes_from_schemas`'s own `default`-requirement
+/// check. Reads just each import's own `namespace` header — not a full
+/// model load or check — so this is cheap enough to call both from
+/// `load_models`'s Stage 2 and from `run_convert_model_command`. Two
+/// *labeled* entries choosing the same label for two different imports is
+/// rejected, mirroring `derive_prefixes_from_schemas`'s schema-label
+/// check.
 pub fn derive_import_labels(
     model_dir: &Path,
     import_entries: &[String],
+    own_namespace: &str,
 ) -> Result<BTreeMap<String, String>, DiagnosticDocument> {
     let mut labels = BTreeMap::new();
 
     for entry in import_entries {
         let Some((label, path_str)) = entry.split_once(' ') else {
-            continue; // unlabeled entry — nothing to derive
+            let path = model_dir.join(entry);
+            let source: ModelSource =
+                loader::load_document(&path).map_err(|e| single(e.to_string()))?;
+            if source.namespace != own_namespace {
+                return Err(single(format!(
+                    "import {entry:?} has its own namespace {:?}, different from this model's \
+                     own namespace {own_namespace:?} — an unlabeled import must share this \
+                     model's namespace (a bare id always resolves against it directly); give \
+                     this import its own label instead: \"<label> {entry}\"",
+                    source.namespace
+                )));
+            }
+            continue; // unlabeled, matching namespace — nothing to derive
         };
         let path = model_dir.join(path_str);
         let source: ModelSource =

@@ -251,7 +251,9 @@ fn show_renders_the_full_accumulated_content_as_yaml() {
 
 #[test]
 fn describe_schema_renders_a_yaml_schema_files_own_content() {
-    let yaml = Session::describe_schema(&fixture("archimate-lite.schema.yaml"))
+    let session = Session::new();
+    let yaml = session
+        .describe_schema(fixture("archimate-lite.schema.yaml").to_str().unwrap())
         .expect("an existing schema file should describe cleanly");
     assert!(yaml.contains("id: archimate-lite"));
     assert!(yaml.contains("Capability"));
@@ -260,7 +262,9 @@ fn describe_schema_renders_a_yaml_schema_files_own_content() {
 
 #[test]
 fn describe_schema_returns_raw_text_for_a_turtle_schema() {
-    let yaml = Session::describe_schema(&fixture("archimate-lite.schema.ttl"))
+    let session = Session::new();
+    let yaml = session
+        .describe_schema(fixture("archimate-lite.schema.ttl").to_str().unwrap())
         .expect("an existing Turtle schema should describe cleanly too");
     // No YAML envelope to parse it into — the raw Turtle comes back as-is.
     assert!(yaml.contains("@prefix"));
@@ -268,14 +272,35 @@ fn describe_schema_returns_raw_text_for_a_turtle_schema() {
 
 #[test]
 fn describe_schema_reports_a_missing_file_clearly() {
-    let error = Session::describe_schema(Path::new("/does/not/exist.yaml"))
+    let session = Session::new();
+    let error = session
+        .describe_schema("/does/not/exist.yaml")
         .expect_err("a nonexistent schema file should be reported, not panic");
     assert!(error.message.contains("failed to read"));
 }
 
 #[test]
+fn describe_schema_by_a_loaded_label_finds_the_same_content_as_by_path() {
+    let mut session = Session::new();
+    session
+        .load_schema(
+            &fixture("fhir-lite.schema.yaml"),
+            SchemaLabel::Named("fhir".to_string()),
+        )
+        .unwrap();
+
+    let yaml = session
+        .describe_schema("fhir")
+        .expect("a label loaded this session should resolve to its schema's own content");
+    assert!(yaml.contains("id: fhir-lite"));
+    assert!(yaml.contains("Patient"));
+}
+
+#[test]
 fn describe_model_renders_a_model_files_own_content_without_resolving_its_imports() {
-    let yaml = Session::describe_model(&fixture("hospital-plus-telehealth.yaml"))
+    let session = Session::new();
+    let yaml = session
+        .describe_model(fixture("hospital-plus-telehealth.yaml").to_str().unwrap())
         .expect("an existing model file should describe cleanly");
     assert!(yaml.contains("id: hospital-plus-telehealth"));
     assert!(yaml.contains("telehealth-portal"));
@@ -287,6 +312,20 @@ fn describe_model_renders_a_model_files_own_content_without_resolving_its_import
 }
 
 #[test]
+fn describe_model_by_a_loaded_label_finds_the_same_content_as_by_path() {
+    let mut session = Session::new();
+    session
+        .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+        .unwrap();
+
+    let yaml = session
+        .describe_model("baseline")
+        .expect("a label loaded this session should resolve to its model's own content");
+    assert!(yaml.contains("id: hospital-baseline"));
+    assert!(yaml.contains("ambulance-clinician"));
+}
+
+#[test]
 fn a_session_that_only_imports_a_schemad_model_checks_without_its_own_schema() {
     // The exact reported repro: `load model <path>` then `check`, with
     // no `load schema` at all — the session's own change set adds
@@ -294,13 +333,15 @@ fn a_session_that_only_imports_a_schemad_model_checks_without_its_own_schema() {
     // (hospital-baseline.yaml) already has one. This used to fail with
     // "`schemas:` must name exactly one `default` entry", even though
     // this session has no bare `type:` of its own that would ever need
-    // one.
+    // one. Namespace matches the baseline's own — an unlabeled import
+    // must share it (see `derive_import_labels`), and this session adds
+    // nothing of its own that would want a distinct identity anyway.
     let mut session = Session::new();
     session
         .load_model(&fixture("hospital-baseline.yaml"), None)
         .unwrap();
     session.set_id("pure-import-test");
-    session.set_namespace("https://example.org/pure-import-test#");
+    session.set_namespace("https://example.org/hospital#");
 
     let summary = session.check().expect(
         "a change set that only imports an already-schema'd model needs no default of its own",

@@ -248,26 +248,28 @@ impl GulliverServer {
     }
 
     #[tool(
-        description = "Show a schema file's own declared content (classes, properties, relationship types, enums) as YAML — whether or not it has been loaded yet"
+        description = "Show a schema's own declared content (classes, properties, relationship types, enums) as YAML — path takes a file path, or the label a schema was already load_schema'd under this session"
     )]
     fn describe_schema(
         &self,
         Parameters(PathParams { path }): Parameters<PathParams>,
     ) -> Result<CallToolResult, McpError> {
-        match Session::describe_schema(Path::new(&path)) {
+        let session = self.session.lock().unwrap();
+        match session.describe_schema(&path) {
             Ok(yaml) => ok(yaml),
             Err(diagnostic) => err(diagnostic.message),
         }
     }
 
     #[tool(
-        description = "Show a model file's own declared content (elements/relationships, not resolving its own imports) as YAML — whether or not it has been loaded yet"
+        description = "Show a model's own declared content (elements/relationships, not resolving its own imports) as YAML — path takes a file path, or the label a model was already load_model'd under this session"
     )]
     fn describe_model(
         &self,
         Parameters(PathParams { path }): Parameters<PathParams>,
     ) -> Result<CallToolResult, McpError> {
-        match Session::describe_model(Path::new(&path)) {
+        let session = self.session.lock().unwrap();
+        match session.describe_model(&path) {
             Ok(yaml) => ok(yaml),
             Err(diagnostic) => err(diagnostic.message),
         }
