@@ -29,16 +29,18 @@
 //! describe id <id>
 //! check
 //! save <path>
+//! reload
 //! help
 //! quit / exit
 //! ```
 //!
-//! Every command maps directly to one `Session` method — see that
-//! module's doc comment for what each one actually does; this file is
-//! purely the text-parsing seam.
+//! Every line but `help`/`quit` is looked up in `command::COMMANDS`,
+//! parsed into a `command::Command` and executed — the same commands, prose
+//! and dispatcher the MCP server uses. This file is purely line reading,
+//! tokenizing, help and tab completion.
 
-use crate::render_yaml;
-use crate::session::{SchemaLabel, Session};
+use crate::command::{self, ArgError};
+use crate::session::Session;
 use rustyline::completion::{Completer, FilenameCompleter};
 use rustyline::error::ReadlineError;
 use rustyline::highlight::Highlighter;
@@ -47,9 +49,7 @@ use rustyline::history::DefaultHistory;
 use rustyline::validate::Validator;
 use rustyline::{Context, Editor, Helper};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::Path;
 use std::rc::Rc;
 
 /// Runs the REPL to completion (until `quit`/`exit` or end-of-input).
@@ -202,7 +202,7 @@ fn label_candidates(session: &Session, words_before: &[&str], partial: &str) -> 
 }
 
 /// Tab completion for the interactive loop. Command/subcommand names come
-/// from `HELP_ENTRIES` — the same table `help` prints from, so the two
+/// from `help_entries()` — the same table `help` prints from, so the two
 /// can never drift apart. Path-shaped arguments delegate to
 /// `FilenameCompleter`. Id-shaped arguments (`describe id`/`delete`/
 /// `retract`) complete against the live `session`'s own state via
@@ -298,7 +298,7 @@ fn current_word_start(line: &str, pos: usize) -> usize {
 /// should offer the same next word plain `load <TAB>` would
 /// (`model`/`schema`), not treat `help` as part of the command being
 /// completed. A leading `help` is stripped before matching against
-/// `HELP_ENTRIES`, mirroring `lookup_help`'s own `rest` handling.
+/// `help_entries()`, mirroring `lookup_help`'s own `rest` handling.
 fn completion_target<'a>(words_before: &'a [&'a str]) -> &'a [&'a str] {
     match words_before.split_first() {
         Some((&"help", rest)) => rest,
@@ -307,10 +307,9 @@ fn completion_target<'a>(words_before: &'a [&'a str]) -> &'a [&'a str] {
 }
 
 /// Command/subcommand-name candidates for the word at position
-/// `words_before.len()`, sourced from `HELP_ENTRIES`'s own prefixes.
+/// `words_before.len()`, sourced from `help_entries()`'s own prefixes.
 fn command_word_candidates(words_before: &[&str], partial: &str) -> Vec<String> {
-    let mut candidates: Vec<String> = HELP_ENTRIES
-        .iter()
+    let mut candidates: Vec<String> = help_entries()
         .filter(|entry| {
             entry.prefix.len() > words_before.len() && entry.prefix.starts_with(words_before)
         })
@@ -340,149 +339,21 @@ fn wants_path_completion(words_before: &[&str]) -> bool {
 
 fn dispatch(session: &mut Session, tokens: &[String]) {
     let words: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        ["load", "model", rest @ ..] => match rest {
-            [label, path] => report_load(path, session.load_model(Path::new(path), Some(label))),
-            [path] => report_load(path, session.load_model(Path::new(path), None)),
-            _ => println!("usage: load model [label] <path>"),
-        },
-        ["load", "schema", rest @ ..] => match rest {
-            [label, path] => {
-                let schema_label = if *label == "default" {
-                    SchemaLabel::Default
-                } else {
-                    SchemaLabel::Named((*label).to_string())
-                };
-                report_load(path, session.load_schema(Path::new(path), schema_label));
-            }
-            _ => println!("usage: load schema <default|label> <path>"),
-        },
-        ["add", "element", id, rest @ ..] => match parse_type_and_props(rest) {
-            Ok((type_name, properties)) => {
-                report_unit(session.add_element(id, &type_name, properties))
-            }
-            Err(message) => println!("{message}"),
-        },
-        ["add", "relationship", id, rest @ ..] => match parse_relationship(rest) {
-            Ok((type_name, source, target)) => {
-                report_unit(session.add_relationship(id, &type_name, &source, &target))
-            }
-            Err(message) => println!("{message}"),
-        },
-        ["delete", id] => report_unit(session.delete(id)),
-        ["retract", id] => report_unit(session.retract(id)),
-        ["use", label] => report_unit(session.use_default(label)),
-        ["set", "id", id] => {
-            session.set_id(id);
-        }
-        ["set", "namespace", namespace] => {
-            session.set_namespace(namespace);
-        }
-        ["list"] => print!("{}", render_yaml(&session.list())),
-        ["show"] => match session.show() {
-            Ok(yaml) => print!("{yaml}"),
-            Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
-        },
-        ["describe", "schema", arg] => match session.describe_schema(arg) {
-            Ok(yaml) => print!("{yaml}"),
-            Err(diagnostic) => println!("{}", diagnostic.message),
-        },
-        ["describe", "model", arg] => match session.describe_model(arg) {
-            Ok(yaml) => print!("{yaml}"),
-            Err(diagnostic) => println!("{}", diagnostic.message),
-        },
-        ["describe", "id", id] => match session.describe_id(id) {
-            Ok(yaml) => print!("{yaml}"),
-            Err(diagnostic) => println!("{}", diagnostic.message),
-        },
-        ["check"] => match session.check() {
-            Ok(summary) => print!("{}", render_yaml(&summary)),
-            Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
-        },
-        ["save", path] => match session.save(Path::new(path)) {
-            Ok(()) => println!("saved {path}"),
-            Err(diagnostics) => print!("{}", render_yaml(&diagnostics)),
-        },
-        ["help", rest @ ..] => print_help(rest),
-        _ => println!("unrecognized command — try `help`"),
+    if let ["help", rest @ ..] = words.as_slice() {
+        print_help(rest);
+        return;
     }
-}
-
-fn report_unit(result: Result<(), crate::diagnostic::Diagnostic>) {
-    if let Err(diagnostic) = result {
-        println!("{}", diagnostic.message);
+    let Some((spec, args)) = command::lookup(&words) else {
+        println!("unrecognized command — try `help`");
+        return;
+    };
+    match (spec.from_words)(args) {
+        Ok(command) => match command.execute(session) {
+            Ok(output) | Err(output) => print!("{}", output.render()),
+        },
+        Err(ArgError::Usage) => println!("usage: {}", spec.usage),
+        Err(ArgError::Invalid(message)) => println!("{message}"),
     }
-}
-
-/// Like `report_unit`, but `load model`/`load schema` print a
-/// confirmation on success too — unlike `add`/`delete`/`retract`, a
-/// silent `load` is genuinely ambiguous (did it already run? is this
-/// path already loaded?), which is exactly what led to a duplicate
-/// `imports:` entry in practice: `gulliver repl <path>`'s own initial
-/// load followed by someone typing `load model <path>` again "just in
-/// case" (see `Session::load_model`'s doc comment on why that's now a
-/// harmless no-op rather than a literal duplicate either way).
-fn report_load(path: &str, result: Result<(), crate::diagnostic::Diagnostic>) {
-    match result {
-        Ok(()) => println!("loaded {path}"),
-        Err(diagnostic) => println!("{}", diagnostic.message),
-    }
-}
-
-/// Parses `--type <type> [--prop key=value]...` for `add element`.
-fn parse_type_and_props(rest: &[&str]) -> Result<(String, BTreeMap<String, Vec<String>>), String> {
-    let mut type_name = None;
-    let mut properties: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i] {
-            "--type" => {
-                type_name = Some(next_arg(rest, &mut i, "--type")?);
-            }
-            "--prop" => {
-                let pair = next_arg(rest, &mut i, "--prop")?;
-                let (key, value) = pair
-                    .split_once('=')
-                    .ok_or_else(|| format!("--prop {pair:?} must be key=value"))?;
-                properties
-                    .entry(key.to_string())
-                    .or_default()
-                    .push(value.to_string());
-            }
-            other => return Err(format!("unrecognized argument: {other}")),
-        }
-    }
-    let type_name = type_name.ok_or("add element requires --type")?;
-    Ok((type_name, properties))
-}
-
-/// Parses `--type <type> --source <id> --target <id>` for `add relationship`.
-fn parse_relationship(rest: &[&str]) -> Result<(String, String, String), String> {
-    let mut type_name = None;
-    let mut source = None;
-    let mut target = None;
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i] {
-            "--type" => type_name = Some(next_arg(rest, &mut i, "--type")?),
-            "--source" => source = Some(next_arg(rest, &mut i, "--source")?),
-            "--target" => target = Some(next_arg(rest, &mut i, "--target")?),
-            other => return Err(format!("unrecognized argument: {other}")),
-        }
-    }
-    let type_name = type_name.ok_or("add relationship requires --type")?;
-    let source = source.ok_or("add relationship requires --source")?;
-    let target = target.ok_or("add relationship requires --target")?;
-    Ok((type_name, source, target))
-}
-
-/// Reads the value following a `--flag` token, advancing `i` past both.
-fn next_arg(rest: &[&str], i: &mut usize, flag: &str) -> Result<String, String> {
-    let value = rest
-        .get(*i + 1)
-        .ok_or_else(|| format!("{flag} needs a value"))?;
-    *i += 2;
-    Ok(value.to_string())
 }
 
 /// Splits one REPL line into whitespace-separated tokens, honoring
@@ -513,130 +384,16 @@ fn tokenize(line: &str) -> Vec<String> {
     tokens
 }
 
+#[derive(Clone, Copy)]
 struct HelpEntry {
     prefix: &'static [&'static str],
     usage: &'static str,
     description: &'static str,
 }
 
-/// One entry per REPL command — the single source of truth for both
-/// `help`'s output and (once tab completion is added) its candidate
-/// list, so the two can never drift apart. Descriptions are adapted from
-/// each operation's own doc comment in `session.rs`, not invented fresh.
-const HELP_ENTRIES: &[HelpEntry] = &[
-    HelpEntry {
-        prefix: &["load", "model"],
-        usage: "load model [label] <path>",
-        description: "Adds a model file to imports: — its data composes into this change \
-                       set's view at `check` time. An optional label makes it reachable as \
-                       `label:id` from source:/target:/retract: without sharing its namespace.",
-    },
-    HelpEntry {
-        prefix: &["load", "schema"],
-        usage: "load schema <default|label> <path>",
-        description: "Adds a schema file to schemas: — exactly one loaded schema must be \
-                       `default` (bare type: references resolve against it); every other one \
-                       needs its own label, chosen by you, not borrowed from the schema's own \
-                       header.",
-    },
-    HelpEntry {
-        prefix: &["add", "element"],
-        usage: "add element <id> --type <type> [--prop key=value]...",
-        description: "Adds an element. type is bare (resolves under whichever schema is \
-                       currently `default`) or `label:Name`. Repeat --prop for a \
-                       multi-valued property; quote a value with spaces (--prop \
-                       name=\"Some Value\").",
-    },
-    HelpEntry {
-        prefix: &["add", "relationship"],
-        usage: "add relationship <id> --type <type> --source <id> --target <id>",
-        description: "Adds a relationship connecting two elements. source/target are bare \
-                       (this change set's own namespace) or `label:id` (a labeled import).",
-    },
-    HelpEntry {
-        prefix: &["delete"],
-        usage: "delete <id>",
-        description: "Removes an element or relationship *added this session*. For \
-                       something that came from an imported model, use `retract` instead.",
-    },
-    HelpEntry {
-        prefix: &["retract"],
-        usage: "retract <id>",
-        description: "Marks an id (bare, or `label:id` for a labeled import) to be excluded \
-                       from the checked view. Whether it actually matches anything is decided \
-                       at `check` time, not here.",
-    },
-    HelpEntry {
-        prefix: &["use"],
-        usage: "use <label>",
-        description: "Changes which loaded schema is `default`. Elements already added keep \
-                       resolving against whichever schema was default when they were added — \
-                       switching the default never reinterprets them.",
-    },
-    HelpEntry {
-        prefix: &["set", "id"],
-        usage: "set id <id>",
-        description: "Sets this change set's own id.",
-    },
-    HelpEntry {
-        prefix: &["set", "namespace"],
-        usage: "set namespace <iri>",
-        description: "Sets this change set's own namespace — the base IRI bare element/\
-                       relationship ids are appended to.",
-    },
-    HelpEntry {
-        prefix: &["list"],
-        usage: "list",
-        description: "Shows this session's current state: schemas, imports, element/\
-                       relationship counts, retractions. Only ever reflects what *this \
-                       session* has itself added or loaded — never an imported model's own \
-                       content (see `show`/`describe` for what those mean).",
-    },
-    HelpEntry {
-        prefix: &["show"],
-        usage: "show",
-        description: "Renders the full change set built so far as YAML — every element and \
-                       relationship, not just counts. Exactly what `save` would write, \
-                       without touching disk.",
-    },
-    HelpEntry {
-        prefix: &["describe", "schema"],
-        usage: "describe schema <path|label>",
-        description: "Shows a schema's own declared content — classes, properties, \
-                       relationship types, enums. Takes a file path (loaded or not), or the \
-                       label a schema was already loaded under this session with `load \
-                       schema` — tried first, so a loaded label always wins over a \
-                       same-named path.",
-    },
-    HelpEntry {
-        prefix: &["describe", "model"],
-        usage: "describe model <path|label>",
-        description: "Shows a model's own declared elements/relationships, without resolving \
-                       *its* imports — the shallow view of that one file, not the fully \
-                       composed one. Takes a file path (loaded or not), or the label a model \
-                       was already loaded under this session with `load model`.",
-    },
-    HelpEntry {
-        prefix: &["describe", "id"],
-        usage: "describe id <id>",
-        description: "Shows one element or relationship's own declaration as YAML. A bare id \
-                       looks it up among what this session has itself added; `label:id` \
-                       looks it up in that labeled import's own file instead — one file's \
-                       own declared content, not walking that file's further imports.",
-    },
-    HelpEntry {
-        prefix: &["check"],
-        usage: "check",
-        description: "Checks the change set as it stands right now against its schemas, via \
-                       the same pipeline `gulliver model` uses.",
-    },
-    HelpEntry {
-        prefix: &["save"],
-        usage: "save <path>",
-        description: "Writes the change set to `path` as YAML — always an explicit path, \
-                       never back over whatever was loaded: a change set is a new artifact, \
-                       not a mutation of its baseline.",
-    },
+/// The REPL's own commands — everything else is a session command from
+/// `command::COMMANDS`.
+const REPL_ONLY: &[HelpEntry] = &[
     HelpEntry {
         prefix: &["help"],
         usage: "help [command...]",
@@ -651,15 +408,28 @@ const HELP_ENTRIES: &[HelpEntry] = &[
     },
 ];
 
+/// Every command the REPL accepts, in `help`'s order — the one source for
+/// `help` and tab completion alike.
+fn help_entries() -> impl Iterator<Item = HelpEntry> {
+    command::COMMANDS
+        .iter()
+        .map(|spec| HelpEntry {
+            prefix: spec.words,
+            usage: spec.usage,
+            description: spec.description,
+        })
+        .chain(REPL_ONLY.iter().copied())
+}
+
 enum HelpLookup {
     /// `help` with no arguments — every command's usage line.
     All,
     /// `rest` matched one entry exactly — its usage and description.
-    Entry(&'static HelpEntry),
+    Entry(HelpEntry),
     /// `rest` is a prefix of one or more entries but not an exact match
-    /// itself (`help describe` matching both `describe schema`/`describe
-    /// model`) — just their usage lines.
-    Menu(Vec<&'static HelpEntry>),
+    /// itself (`help describe` matching `describe schema`/`model`/`id`) —
+    /// just their usage lines.
+    Menu(Vec<HelpEntry>),
     /// Nothing matched at all.
     NotFound,
 }
@@ -670,11 +440,10 @@ fn lookup_help(rest: &[&str]) -> HelpLookup {
     if rest.is_empty() {
         return HelpLookup::All;
     }
-    if let Some(entry) = HELP_ENTRIES.iter().find(|entry| entry.prefix == rest) {
+    if let Some(entry) = help_entries().find(|entry| entry.prefix == rest) {
         return HelpLookup::Entry(entry);
     }
-    let matches: Vec<&'static HelpEntry> = HELP_ENTRIES
-        .iter()
+    let matches: Vec<HelpEntry> = help_entries()
         .filter(|entry| entry.prefix.starts_with(rest))
         .collect();
     if matches.is_empty() {
@@ -687,7 +456,7 @@ fn lookup_help(rest: &[&str]) -> HelpLookup {
 fn print_help(rest: &[&str]) {
     match lookup_help(rest) {
         HelpLookup::All => {
-            for entry in HELP_ENTRIES {
+            for entry in help_entries() {
                 println!("{}", entry.usage);
             }
         }
@@ -707,6 +476,8 @@ fn print_help(rest: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::SchemaLabel;
+    use std::collections::BTreeMap;
 
     fn fixture(name: &str) -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -734,40 +505,6 @@ mod tests {
     fn tokenize_ignores_extra_whitespace() {
         assert_eq!(tokenize("   list   "), vec!["list"]);
         assert!(tokenize("   ").is_empty());
-    }
-
-    #[test]
-    fn parse_type_and_props_collects_repeated_prop_flags() {
-        let (type_name, properties) = parse_type_and_props(&[
-            "--type",
-            "Capability",
-            "--prop",
-            "status=Active",
-            "--prop",
-            "status=Deprecated",
-        ])
-        .unwrap();
-        assert_eq!(type_name, "Capability");
-        assert_eq!(
-            properties.get("status"),
-            Some(&vec!["Active".to_string(), "Deprecated".to_string()])
-        );
-    }
-
-    #[test]
-    fn parse_type_and_props_requires_type() {
-        assert!(parse_type_and_props(&["--prop", "a=b"]).is_err());
-    }
-
-    #[test]
-    fn parse_relationship_requires_all_three_flags() {
-        assert!(parse_relationship(&["--type", "serving"]).is_err());
-        let (type_name, source, target) =
-            parse_relationship(&["--type", "serving", "--source", "a", "--target", "b"]).unwrap();
-        assert_eq!(
-            (type_name.as_str(), source.as_str(), target.as_str()),
-            ("serving", "a", "b")
-        );
     }
 
     #[test]
@@ -838,8 +575,8 @@ mod tests {
         assert_eq!(
             candidates,
             vec![
-                "add", "check", "delete", "describe", "help", "list", "load", "quit", "retract",
-                "save", "set", "show", "use",
+                "add", "check", "delete", "describe", "help", "list", "load", "quit", "reload",
+                "retract", "save", "set", "show", "use",
             ]
         );
     }

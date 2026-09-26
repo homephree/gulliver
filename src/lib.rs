@@ -1,5 +1,6 @@
 //! Gulliver library root.
 
+pub mod command;
 pub mod diagnostic;
 pub mod docs;
 pub mod loader;
