@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Top-level deserialization target for one schema YAML/JSON file.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SchemaSource {
     pub id: String,
     pub version: String,
@@ -105,7 +105,7 @@ impl SchemaSource {
 
 /// One `classes:` entry — an element type as authored, pre-inheritance-
 /// resolution.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ClassSource {
     pub name: String,
     #[serde(default)]
@@ -115,7 +115,7 @@ pub struct ClassSource {
 }
 
 /// One property on a `ClassSource`.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PropertySource {
     pub name: String,
     /// `"string"`, `"integer"`, `"boolean"`, or the name of a class/enum
@@ -129,7 +129,7 @@ pub struct PropertySource {
 
 /// One `relationships:` entry — a named relationship type with its permitted
 /// source and target element types.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RelationshipSource {
     pub name: String,
     pub source: Vec<String>,
@@ -137,7 +137,7 @@ pub struct RelationshipSource {
 }
 
 /// One `enums:` entry — a named set of permissible values.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EnumSource {
     pub name: String,
     pub values: Vec<String>,

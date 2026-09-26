@@ -10,6 +10,7 @@ pub mod repl;
 pub mod session;
 
 use diagnostic::{Diagnostic, DiagnosticDocument};
+use model::workspace::Workspace;
 use serde::Serialize;
 use std::path::Path;
 
@@ -48,17 +49,16 @@ pub fn run_schema_command(
     path: &Path,
     import_paths: &[String],
 ) -> Result<SchemaSummary, DiagnosticDocument> {
-    let graph = model::ArchitectureStore::new_in_memory()?;
-
+    let mut workspace = Workspace::new()?;
     let mut paths = vec![path.to_path_buf()];
     paths.extend(model::expand_paths(import_paths));
-
-    let schemas = graph.load_schemas(&paths)?;
-    // `load_schemas` preserves input order, so the subject schema is first.
-    let schema = schemas
+    workspace.load_schemas(&paths)?;
+    // Schemas are reported in load order, so the subject is first.
+    let schema = workspace
+        .check_schemas()?
         .into_iter()
         .next()
-        .expect("load_schemas returns one Schema per input path");
+        .expect("the subject schema was loaded first");
     Ok(SchemaSummary {
         id: schema.id,
         version: schema.version,
@@ -104,23 +104,22 @@ pub fn run_model_check_command(
     model_path: &Path,
     schema_paths: &[String],
 ) -> Result<ModelCheckSummary, DiagnosticDocument> {
-    let graph = model::ArchitectureStore::new_in_memory()?;
-    let extra_schema_paths = model::expand_paths(schema_paths);
-    let (models, schemas) = graph.load_models(model_path, &extra_schema_paths)?;
-    // `load_models` preserves input order, so the subject model is first.
-    let model = models
-        .into_iter()
-        .next()
-        .expect("load_models returns one Model per input path");
+    let mut workspace = Workspace::new()?;
+    let checked = workspace.check_model_file(model_path, &model::expand_paths(schema_paths))?;
+    Ok(ModelCheckSummary::from(checked))
+}
 
-    Ok(ModelCheckSummary {
-        model_id: model.id,
-        schema_ids: schemas.iter().map(|schema| schema.id.clone()).collect(),
-        log: model.log,
-        retracted: model.retracted,
-        element_count: model.element_count,
-        relationship_count: model.relationship_count,
-    })
+impl From<(model::Model, Vec<model::Schema>)> for ModelCheckSummary {
+    fn from((model, schemas): (model::Model, Vec<model::Schema>)) -> Self {
+        Self {
+            model_id: model.id,
+            schema_ids: schemas.into_iter().map(|schema| schema.id).collect(),
+            log: model.log,
+            retracted: model.retracted,
+            element_count: model.element_count,
+            relationship_count: model.relationship_count,
+        }
+    }
 }
 
 /// Compiles a schema YAML/JSON file straight to Turtle text — `gulliver
@@ -131,10 +130,7 @@ pub fn run_model_check_command(
 /// validate.
 pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocument> {
     require_convertible_extension(path)?;
-    let mut source: model::schema_source::SchemaSource =
-        loader::load_document(path).map_err(|e| single(e.to_string()))?;
-    source.derive_prefixes();
-    model::turtle::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
+    Workspace::new()?.convert_schema(path)
 }
 
 /// The model-side equivalent of `run_convert_schema_command` — `gulliver
@@ -149,17 +145,7 @@ pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocum
 /// not none at all.
 pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocument> {
     require_convertible_extension(path)?;
-    let mut source: model::model_source::ModelSource =
-        loader::load_document(path).map_err(|e| single(e.to_string()))?;
-    let model_dir = path.parent().unwrap_or(Path::new(""));
-    let (prefixes, default, _schema_paths) =
-        model::derive_prefixes_from_schemas(model_dir, &source.schemas)?;
-    source.prefixes = prefixes;
-    source.default = default;
-    source.import_prefixes =
-        model::derive_import_labels(model_dir, &source.imports, &source.namespace)?;
-    model::check_label_spaces_disjoint(&source.prefixes, &source.import_prefixes)?;
-    model::model_compile::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
+    Workspace::new()?.convert_model(path)
 }
 
 fn require_convertible_extension(path: &Path) -> Result<(), DiagnosticDocument> {

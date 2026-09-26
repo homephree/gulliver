@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 /// `import_prefixes`) are `#[serde(skip)]`, which applies to serialization
 /// too, so they never appear in a saved file — only what a human (or a
 /// REPL/MCP session) actually authored round-trips.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ModelSource {
     pub id: String,
     /// Base IRI this model's own element/relationship ids are appended to.
@@ -141,7 +141,7 @@ pub struct ModelSource {
 
 /// One `elements:` entry — an instance of a class declared under one of
 /// this file's `prefixes`.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ElementSource {
     pub id: String,
     /// A class name, optionally qualified (`prefix:LocalName`); bare names
@@ -158,7 +158,7 @@ pub struct ElementSource {
 /// One `relationships:` entry — an instance of a relationship type declared
 /// under one of this file's `prefixes`, connecting two elements declared
 /// elsewhere in *this* model file (not the schema).
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RelationshipSource {
     pub id: String,
     #[serde(rename = "type")]
