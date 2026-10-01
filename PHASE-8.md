@@ -1,6 +1,11 @@
 # Phase 8 — Views
 
-**Roadmap item 8.** Design doc only — no code yet.
+**Roadmap item 8.** 8a is built. 8b below is **superseded** — see the note
+at its own heading — by the decision to cut `session::Session` entirely
+(REPL/MCP are stateless `check`/`describe`/`view <path>` readers; a
+change set is just a model file, authored directly — see `CLAUDE.md`'s
+"Since Roadmap item 7" note). Kept for the record of why 8b looked the
+way it did.
 
 Item 8 originally read "a. text, b. .dot/graphviz". Working through a
 concrete use case (an ArchiMate hospital model, filtered to services/
@@ -53,6 +58,21 @@ Every loaded thing is already its own named graph (`LoadedModel.graph` per
 file, the session's fixed change-set/retract pair) — scope is just which of
 those existing graphs get unioned, nothing more abstract.
 
+**As actually built** (simpler than the table below once `session::Session`
+was cut — CLI, REPL and MCP all take the same `view <path>`, no separate
+"session" scope at all):
+
+| | `view <path>` (CLI, REPL, MCP alike) |
+|---|---|
+| default | `<path>` + its full resolved import closure |
+| `--own` | `<path>`'s own graph alone |
+| `--schema <path>` | carried over from `model`/`convert model` — only matters for a `.ttl` model with no `schemas:` of its own |
+
+(The table immediately below is what was planned *before* the no-session
+decision, kept for context on how the scope naming evolved — `--all`
+became the default and was renamed away; `--model <label>` dropped
+entirely, since there's no "loaded import" to label without a session.)
+
 | | CLI (`gulliver view <path>`) | Session (repl/mcp) |
 |---|---|---|
 | default | `<path>`'s own graph | the change set's own graph |
@@ -99,38 +119,45 @@ lines), not DOT — renders directly in a browser or Markdown viewer
 form" — `ViewGraph` is; `dot`/`mermaid` are both thin leaf renderers off
 it, so adding one doesn't touch the other.
 
-### Command tree
+### Command tree (as actually built)
 
 ```
-CLI:    gulliver view <path> [--all] [--schema <import>...] [--type T]...
-                             [--focus id]... [--depth N] [--label-property name]
-                             [--format text|dot|mermaid]
-        -> run_view_command -> one-shot Workspace -> ViewGraph -> rendered text (stdout)
+CLI, REPL, and MCP all take the same shape — view <path> is a thin
+wrapper over run_view_command either way, no session-specific variant:
 
-Session (repl word / mcp tool "view"):
-        view [--model label]... [--all] [--type T]... [--focus id]...
-             [--depth N] [--label-property name] [--format text|dot|mermaid]
-        -> Command::View(ViewArgs) -> Session::view() -> same ViewGraph -> rendered text
+        view <path> [--own] [--schema <import>...] [--type T]...
+             [--focus id]... [--depth N] [--label-property name]
+             [--format text|dot|mermaid]
+        -> run_view_command -> one-shot Workspace -> ViewGraph -> rendered text
 ```
 
-`convert` doesn't exist in repl/mcp at all (CLI-only, by original design);
-`view` deliberately isn't following that — its useful default (the *current
-change set*) only exists where a session does.
+`check <path>`/`describe <path>` exist alongside it in REPL/MCP too (see
+`command.rs`) — unlike an earlier design note here, `view` isn't special
+for having a repl/mcp form; nothing in repl/mcp is session-specific any
+more.
 
-Short flags (clap): `--all` is the only true boolean here, so bundling
-(`-la`-style) barely applies — the rest each take a value, so short forms
-just save keystrokes per-flag, not fold together: `-a` all, `-m` model,
-`-t` type, `-f` focus, `-d` depth, `-l` label-property. No short form for
-`--format`, matching `--schema`'s existing unabbreviated style on
-`model`/`convert`.
+## 8b — an incremental, session-held view (superseded)
 
-## 8b — an incremental, session-held view (deferred)
+**This sub-phase assumed `session::Session` would keep existing — it
+was cut instead (see this file's top note and `CLAUDE.md`), so 8b as
+designed below doesn't apply.** Kept verbatim for the record: the
+workflow it was for (build a change set *and* a view side by side,
+`view add`/`view remove` one selector at a time, `view save <path>`
+persisting the `ViewSpec` as a reusable view template) assumed authoring
+a change set through REPL/MCP commands was the real workflow. It wasn't
+— an agent (or a human) just writes the YAML model file directly, and
+`check`/`view` read it. If an incremental, re-rendering view ever is
+wanted again, it would need its own small piece of state (not
+`Session`, which no longer exists) — out of scope to design here.
 
-The workflow this is for: build a change set *and* a view side by side,
+<details>
+<summary>Original 8b design (superseded, kept for context)</summary>
+
+The workflow this was for: build a change set *and* a view side by side,
 `view add`/`view remove` one selector at a time the same way `add
-element`/`delete` build the change set, re-rendering after each edit, then
-`view save <path>` persists the `ViewSpec` itself (not a rendered image) as
-a reusable view template.
+element`/`delete` built the change set, re-rendering after each edit,
+then `view save <path>` persisting the `ViewSpec` itself (not a rendered
+image) as a reusable view template.
 
 Shape (no new extraction/render logic — just where the `ViewSpec` lives
 and how it's mutated):
@@ -153,6 +180,8 @@ on Gulliver — re-running `view show` after each edit and reloading the tab
 is the whole loop, the same "generated artefact" model views already are
 everywhere else.
 
+</details>
+
 ## 8c — query-based selection (deferred)
 
 `--type`/`--focus`/`--depth` is v1's *whole* selection surface, deliberately
@@ -166,10 +195,9 @@ dependency** at all. The natural extension is `ViewSpec` gaining a
 or replaces `types`/`focus` for choosing which nodes survive — extraction
 and rendering downstream are unaffected either way.
 
-## Docs to revisit once 8a lands
+## Docs updated alongside 8a landing (and the no-session cut)
 
-- `Roadmap.md` item 8 — point at this file (done, see below).
-- `CLAUDE.md` — project layout (`model/view.rs`), target CLI shape
-  (`gulliver view`), and the "Since Phase 5/6" narrative section, once the
-  command actually exists (matching how `PHASE-5.md`'s doc updates were
-  done *after* implementation, not before).
+- **Done — `Roadmap.md`** item 8 — points at this file.
+- **Done — `CLAUDE.md`** — project layout (`model/view.rs`), target CLI
+  shape (`gulliver view`), and the "Since Roadmap item 7" section rewritten
+  for the no-`Session` architecture.

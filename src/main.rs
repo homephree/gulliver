@@ -1,5 +1,4 @@
 use clap::{Args, Parser, Subcommand};
-use gulliver::command::{self as session_command, LoadModelArgs};
 use gulliver::render_yaml;
 use std::path::Path;
 use std::process::ExitCode;
@@ -37,11 +36,10 @@ enum Command {
         target: ConvertTarget,
     },
 
-    /// Enter an interactive session for building a change set one
-    /// operation at a time (Roadmap item 7) — `gulliver doc repl` for the
-    /// command grammar. `path`, if given, is loaded first, the same as
-    /// typing `load model <path>` as the session's first command.
-    Repl { path: Option<String> },
+    /// Enter an interactive prompt for `check`/`describe`/`view` — the
+    /// same read-only commands as `mcp`, typed one at a time (Roadmap
+    /// item 7).
+    Repl,
 
     /// Starts the MCP stdio server (Roadmap item 7) — the same
     /// operations as `repl`, exposed as MCP tool calls instead of typed
@@ -178,19 +176,8 @@ fn main() -> ExitCode {
                 run_convert(gulliver::run_convert_model_command(Path::new(&path)))
             }
         },
-        Command::Repl { path } => {
-            let mut session = gulliver::session::Session::new();
-            if let Some(path) = path {
-                let load = session_command::Command::LoadModel(LoadModelArgs { path, label: None });
-                match load.execute(&mut session) {
-                    Ok(output) => print!("{}", output.render()),
-                    Err(output) => {
-                        eprint!("{}", output.render());
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            gulliver::repl::run(session);
+        Command::Repl => {
+            gulliver::repl::run();
             ExitCode::SUCCESS
         }
         #[cfg(feature = "mcp")]

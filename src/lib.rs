@@ -8,7 +8,6 @@ pub mod loader;
 pub mod mcp;
 pub mod model;
 pub mod repl;
-pub mod session;
 
 use diagnostic::{Diagnostic, DiagnosticDocument};
 use model::workspace::Workspace;
@@ -147,6 +146,54 @@ pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocum
 pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocument> {
     require_convertible_extension(path)?;
     Workspace::new()?.convert_model(path)
+}
+
+/// The REPL/MCP `check <path>` command: auto-detects whether `path` is a
+/// schema or a model file and runs the matching one-shot check — the
+/// unified counterpart to the CLI's separate `gulliver schema`/`gulliver
+/// model`. Detection is by successful parse as a `SchemaSource` (it
+/// requires fields, `version`/`prefix`, a model file doesn't have, so
+/// this is a reliable discriminator for YAML/JSON), not by whether the
+/// *check* passes — so a schema that fails its own check is reported as
+/// that schema's own failure, never silently retried as a model. A
+/// `.ttl`/`.turtle` file has no such structural signal (both kinds parse
+/// as raw text) and defaults to being treated as a model — the
+/// predominant real use for a hand-authored Turtle file in this project
+/// (see `CLAUDE.md`'s dependency table note on `--schema`).
+pub fn run_check_command(
+    path: &Path,
+    schema_paths: &[String],
+) -> Result<String, DiagnosticDocument> {
+    if looks_like_schema(path) {
+        run_schema_command(path, schema_paths).map(|summary| render_yaml(&summary))
+    } else {
+        run_model_check_command(path, schema_paths).map(|summary| render_yaml(&summary))
+    }
+}
+
+/// The REPL/MCP `describe <path>` command: the same auto-detection as
+/// `run_check_command`, but a parse only, never a check — a schema's or
+/// model's own declared content as YAML (a `.ttl` file's raw text,
+/// as-is).
+pub fn run_describe_command(path: &Path) -> Result<String, DiagnosticDocument> {
+    if looks_like_schema(path) {
+        match model::files::parse_schema_file(path)? {
+            model::files::SchemaFile::Yaml(source) => Ok(render_yaml(&source)),
+            model::files::SchemaFile::Turtle { text, .. } => Ok(text),
+        }
+    } else {
+        match model::files::parse_model_file(path)? {
+            model::files::ModelFile::Yaml(source) => Ok(render_yaml(&source)),
+            model::files::ModelFile::Turtle { text, .. } => Ok(text),
+        }
+    }
+}
+
+fn looks_like_schema(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("yaml" | "yml" | "json")
+    ) && model::files::parse_schema_file(path).is_ok()
 }
 
 /// `gulliver view <path>`: draws `path` (Roadmap item 8; design record
@@ -302,6 +349,74 @@ mod tests {
         assert!(turtle.contains("@prefix : <https://example.org/m#> ."));
         assert!(turtle.contains("@prefix t: <https://example.org/t#> ."));
         assert!(turtle.contains(":w1 a t:Widget ."));
+    }
+
+    #[test]
+    fn check_command_auto_detects_a_schema_file() {
+        let path = write_temp(
+            "gulliver_lib_test_check_schema.yaml",
+            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
+        );
+        let yaml =
+            run_check_command(&path, &[]).expect("a well-formed schema should check cleanly");
+        assert!(yaml.contains("id: t"));
+        assert!(yaml.contains("Widget"));
+    }
+
+    #[test]
+    fn check_command_auto_detects_a_model_file() {
+        write_temp(
+            "gulliver_lib_test_check_model_schema.yaml",
+            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
+        );
+        let path = write_temp(
+            "gulliver_lib_test_check_model.yaml",
+            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:gulliver_lib_test_check_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
+        );
+        let yaml = run_check_command(&path, &[]).expect("a well-formed model should check cleanly");
+        assert!(yaml.contains("model_id: m"));
+        assert!(yaml.contains("element_count: 1"));
+    }
+
+    #[test]
+    fn check_command_reports_a_schemas_own_check_failure_without_a_confusing_model_retry() {
+        // A file that parses fine as a schema but fails its own check
+        // (here: an undeclared `extends` target) must be reported as
+        // that schema's failure — not silently retried as a model, which
+        // would fail to parse too and bury the real diagnostic.
+        let path = write_temp(
+            "gulliver_lib_test_check_bad_schema.yaml",
+            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n    extends: Missing\n",
+        );
+        let diagnostics = run_check_command(&path, &[]).unwrap_err();
+        assert!(
+            diagnostics
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("Missing"))
+        );
+    }
+
+    #[test]
+    fn describe_command_auto_detects_a_schema_file() {
+        let path = write_temp(
+            "gulliver_lib_test_describe_schema.yaml",
+            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
+        );
+        let yaml = run_describe_command(&path).expect("should describe");
+        assert!(yaml.contains("id: t"));
+        assert!(yaml.contains("Widget"));
+    }
+
+    #[test]
+    fn describe_command_auto_detects_a_model_file() {
+        let path = write_temp(
+            "gulliver_lib_test_describe_model.yaml",
+            "id: m\nnamespace: \"https://example.org/m#\"\nelements:\n  - id: w1\n    type: Widget\n",
+        );
+        let yaml = run_describe_command(&path).expect("should describe");
+        assert!(yaml.contains("id: m"));
+        assert!(yaml.contains("w1"));
     }
 
     #[test]

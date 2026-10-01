@@ -4,12 +4,11 @@
 //! These are *pre-validation, as-authored* shapes. They are compiled
 //! (`turtle::compile_to_turtle`) and checked (`checks::check_schema`) into
 //! the *post-validation domain handle*, `Schema` in `mod.rs` — but they're
-//! also `Serialize`, so `session::Session::describe_schema` can render one
-//! straight back out as YAML for a REPL/MCP caller that only has a path,
-//! not the file's own text (see that function's doc comment). The derived
-//! fields (`prefixes`, `default`) stay `#[serde(skip)]`, which applies to
-//! serialization too, so a described schema shows only what was actually
-//! authored.
+//! also `Serialize`, so `run_describe_command` (`lib.rs`) can render one
+//! straight back out as YAML for the REPL/MCP `describe <path>` command.
+//! The derived fields (`prefixes`, `default`) stay `#[serde(skip)]`, which
+//! applies to serialization too, so a described schema shows only what was
+//! actually authored.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

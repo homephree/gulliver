@@ -214,14 +214,14 @@ src/
   loader.rs             # load_document<T>(path) -> Result<T, LoadError>; picks decoder by extension
   diagnostic.rs          # Diagnostic, DiagnosticDocument — every command's failure shape
   docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
-  session.rs              # Session — a Workspace plus an in-progress ModelSource (the change set)
-  command.rs              # Command + COMMANDS: every session command described once, and executed
+  command.rs              # Command + COMMANDS: check/describe/view described once, and executed
   repl.rs                 # text front end: line → Command (help/completion from COMMANDS); rustyline
   mcp.rs                  # MCP front end: tool list/calls from COMMANDS, #[cfg(feature = "mcp")]
   model/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
     files.rs               # FileCache: every schema/model file parsed once, by canonical path
-    workspace.rs           # Workspace: load (compile + ingest once), resolve closures, check, cache
+    workspace.rs           # Workspace: load (compile + ingest once), resolve closures, check, cache, view
+    view.rs                # ViewGraph: query-selected diagram extraction (Phase 8, PHASE-8.md)
     schema_source.rs        # SchemaSource: YAML-facing schema shape
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
     model_source.rs          # ModelSource: YAML-facing model shape
@@ -257,7 +257,8 @@ gulliver model health-care.yaml --test fixture.yaml   # fitness tests (stub) ins
 gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing a .ttl model still needs it for
 gulliver convert schema archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
-gulliver repl [health-care.yaml]                # interactive session — see `session.rs`/`repl.rs`
+gulliver view health-care.yaml                  # draws a diagram (Phase 8) — see `PHASE-8.md`
+gulliver repl                                   # interactive prompt for check/describe/view
 gulliver mcp                                    # MCP stdio server (needs --features mcp)
 gulliver doc [topic]
 ```
@@ -314,10 +315,21 @@ graph excluded from every read of that model's view before `check_model`
 runs. "A model is a change set with nothing retracted" — see
 `PHASE-5.md` and `docs/yaml-model.md`'s `retract:` section.
 
-**Since Roadmap item 7 ("interactive mode"):** `gulliver repl`/`gulliver
-mcp` build a change set one operation at a time, via a shared
-`session::Session` core. Loading, compiling and checking are layered, and
-every command — CLI one-shots included — goes through the same layers:
+**Since Roadmap item 7 ("interactive mode"), simplified:** `gulliver
+repl`/`gulliver mcp` are **stateless, one-shot readers** — `check <path>`,
+`describe <path>`, `view <path>`, each a thin wrapper over the same
+`run_*_command` functions `main.rs`'s one-shot CLI commands already call.
+There is no session, no in-progress change set, and nothing in this
+project writes a file on an agent's/user's behalf: **a change set is
+already just a model file** — its own `imports:`/`retract:` (Phase 5/6)
+do everything composition needs — authored directly, by hand or by an
+agent that's good at writing structured text, not built up one REPL
+command at a time. An earlier version of this layer (`session::Session`,
+a mutable in-progress `ModelSource` built via `load`/`add`/`retract`/
+`save` commands) was cut entirely once that assumption became clear in
+practice: it was real weight (a `Workspace` wrapped in `Arc<Mutex<_>>`
+for MCP, id/label/type tab-completion keyed off live session state, 11
+of 18 commands) in service of a workflow nobody actually used.
 
 - **`model::files::FileCache`** — each schema/model file parsed once,
   keyed by canonical path. Nothing else reads a model or schema file.
@@ -325,29 +337,17 @@ every command — CLI one-shots included — goes through the same layers:
   each schema/model (compile + ingest) exactly once, resolves import
   closures, and caches check results (a schema's for good; a model's
   until more schemas are loaded, since they're all part of its shapes
-  view). The `run_*_command` functions in `lib.rs` are thin wrappers over
-  a one-shot `Workspace`.
-- **`session::Session`** — a `Workspace` plus the in-progress change set,
-  itself a `ModelSource` (`load model`/`load schema` push onto
-  `imports`/`schemas` *and* load the file; `add …`, `retract` push onto
-  their fields). `check` recompiles only the change set, into fixed
-  graphs of its own that are replaced each time, and reuses everything
-  it names. Files are cached for the session; `reload` re-reads them.
-- **`command::COMMANDS`** — each session command described once (MCP
-  tool name, REPL words, usage, prose, argument types); `Command::execute`
-  is the one dispatcher. The REPL parses a line into a `Command`, the MCP
-  server deserializes a tool call into one, and REPL `help`, tab
-  completion and the MCP tool list are all generated from the same
-  table. clap (`main.rs`) stays the model for the CLI's one-shot
-  commands.
-
-`ModelSource`/`ElementSource`/`RelationshipSource` derive `Serialize` so a
-change set can be shown and saved (the derived fields stay
-`#[serde(skip)]`, so they never leak into a saved file). A `type:`
-reference is resolved and stored fully qualified the moment it's added
-(never left bare), because `use <label>` can move which schema is
-`default` later, and an already-added element must not silently
-reinterpret when it does.
+  view). The `run_*_command` functions in `lib.rs` — called by `main.rs`'s
+  CLI commands *and* by `command::Command::execute` — are thin wrappers
+  over a fresh, one-shot `Workspace` each time.
+- **`command::COMMANDS`** — `check`/`describe`/`view` described once each
+  (MCP tool name, REPL words, usage, prose, argument types, each taking a
+  `path`); `Command::execute` is the one dispatcher, with no receiver —
+  there's no state to hold between calls. The REPL parses a line into a
+  `Command`, the MCP server deserializes a tool call into one, and REPL
+  `help`, tab completion (command names and paths only now — see
+  `repl.rs`) and the MCP tool list are all generated from the same table.
+  clap (`main.rs`) stays the model for the CLI's own one-shot commands.
 
 ## Conventions
 
@@ -375,9 +375,11 @@ identity is set locally to `homephree <github@homephree.org>`.
    built)
 6. Change set definition — done ("a model is a change set with nothing
    retracted", `retract:`, self-declared `schemas:`/`imports:` labels)
-7. **Interactive mode** — done (`session::Session`, `gulliver repl`,
-   `gulliver mcp`)  ← current phase
-8. Views — text, then `.dot`/graphviz
+7. Interactive mode — done, then simplified: `gulliver repl`/`gulliver
+   mcp` are stateless `check`/`describe`/`view` readers, not a session
+   that builds a change set (which is just a model file, authored
+   directly — see the "Since Roadmap item 7" note above)
+8. Views — done (`gulliver view`, Phase 8a; see `PHASE-8.md`)  ← current phase
 9. Fitness tests
 10. `merge` command
 11. `remove` command

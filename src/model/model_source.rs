@@ -20,12 +20,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Top-level deserialization target for one model YAML/JSON file — also
-/// `Serialize`, so an in-progress change set (`session::Session`) can be
-/// shown and written back out as YAML (`session::Session::show`/`save`).
-/// The derived fields (`prefixes`, `default`,
-/// `import_prefixes`) are `#[serde(skip)]`, which applies to serialization
-/// too, so they never appear in a saved file — only what a human (or a
-/// REPL/MCP session) actually authored round-trips.
+/// `Serialize`, so `run_describe_command` (`lib.rs`) can render one
+/// straight back out as YAML for the REPL/MCP `describe <path>` command.
+/// A change set is just a model file like any other (its own `imports:`/
+/// `retract:` do everything composition needs) — authored directly, by
+/// hand or by an agent, not built up through a REPL/MCP command. The
+/// derived fields (`prefixes`, `default`, `import_prefixes`) are
+/// `#[serde(skip)]`, which applies to serialization too, so they never
+/// appear when a file is described — only what was actually authored
+/// round-trips.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ModelSource {
     pub id: String,

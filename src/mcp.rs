@@ -1,23 +1,26 @@
-//! The MCP front end over `session::Session` (Roadmap item 7), gated
+//! The MCP front end over `command::COMMANDS` (Roadmap item 7), gated
 //! behind the `mcp` Cargo feature — the one place `rmcp`/`tokio` are used,
 //! keeping the default build synchronous.
 //!
 //! There is no per-tool code here: the tool list and every call are driven
 //! by `command::COMMANDS`, the same table the REPL uses — each row's tool
 //! name, description and argument schema become a `Tool`, and a call's JSON
-//! becomes a `Command` run against the shared `Session`. `list_tools`/
-//! `call_tool` are implemented directly rather than through rmcp's
-//! `#[tool]` macros, whose descriptions must be string literals and so
-//! couldn't share that prose.
+//! becomes a `Command` and runs. `list_tools`/`call_tool` are implemented
+//! directly rather than through rmcp's `#[tool]` macros, whose descriptions
+//! must be string literals and so couldn't share that prose.
 //!
-//! A command's *outcome* — a diagnostic from a bad operation, or a failed
+//! Every call is a stateless, one-shot read of whatever path its arguments
+//! name — there is no session, no shared mutable state between calls at
+//! all, so (unlike an earlier version of this file) there's nothing to
+//! lock: `GulliverServer` carries no fields.
+//!
+//! A command's *outcome* — a diagnostic from a bad file, or a failed
 //! `check` — is an MCP tool error (`CallToolResult::error`, `isError:
 //! true`), not a protocol-level `McpError`: the call itself worked, it's the
 //! architectural result that's bad news. Protocol errors are kept for calls
 //! that can't be understood at all (an unknown tool, malformed arguments).
 
 use crate::command;
-use crate::session::Session;
 use rmcp::model::{
     CallToolRequestParam, CallToolResult, Content, ListToolsResult, PaginatedRequestParam,
     ServerCapabilities, ServerInfo, Tool,
@@ -25,12 +28,9 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
 use std::future::{Future, ready};
-use std::sync::{Arc, Mutex};
 
-#[derive(Clone)]
-struct GulliverServer {
-    session: Arc<Mutex<Session>>,
-}
+#[derive(Clone, Default)]
+struct GulliverServer;
 
 impl GulliverServer {
     fn call(&self, request: CallToolRequestParam) -> Result<CallToolResult, McpError> {
@@ -39,8 +39,7 @@ impl GulliverServer {
         })?;
         let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
         let command = (spec.from_json)(arguments).map_err(|e| McpError::invalid_params(e, None))?;
-        let mut session = self.session.lock().expect("session lock poisoned");
-        Ok(match command.execute(&mut session) {
+        Ok(match command.execute() {
             Ok(output) => CallToolResult::success(vec![Content::text(output.text())]),
             Err(output) => CallToolResult::error(vec![Content::text(output.text())]),
         })
@@ -51,10 +50,10 @@ impl ServerHandler for GulliverServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Build an architecture change set one operation at a time: load_schema/\
-                 load_model, add_element/add_relationship, delete/retract, check, save. \
-                 Loaded files are cached for the session; reload picks up edits on disk. \
-                 See `gulliver doc yaml-model` for what each field means."
+                "Check, inventory, or draw a schema or model file: check <path>, \
+                 describe <path>, view <path>. There is no change set to build here — author \
+                 the file directly (by hand or as an agent), then point these at it. See \
+                 `gulliver doc yaml-model` for what each field means."
                     .into(),
             ),
             capabilities: ServerCapabilities::builder().enable_tools().build(),
@@ -88,9 +87,7 @@ impl ServerHandler for GulliverServer {
 /// Runs the MCP stdio server until the client disconnects. The caller
 /// (`main.rs`) owns constructing the Tokio runtime.
 pub async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let server = GulliverServer {
-        session: Arc::new(Mutex::new(Session::new())),
-    };
+    let server = GulliverServer;
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())

@@ -250,58 +250,6 @@ impl Workspace {
         Ok((model_handle(header, counts), schemas))
     }
 
-    /// Checks an in-memory change set (a REPL/MCP session's). Everything it
-    /// names is loaded once and reused; only the change set itself is
-    /// recompiled, into graphs of its own (`change_set_graphs`) that are
-    /// replaced rather than added to. Relative `schemas:`/`imports:`
-    /// entries resolve against `dir`.
-    pub fn check_change_set(
-        &mut self,
-        source: &ModelSource,
-        dir: &Path,
-    ) -> Result<(Model, Vec<Schema>), DiagnosticDocument> {
-        let imports: Vec<PathBuf> = source
-            .imports
-            .iter()
-            .map(|entry| dir.join(entry_path(entry)))
-            .collect();
-        self.load_model_tree(&imports, &schema_paths_of(source, dir))?;
-        require_a_schema(&self.schemas)?;
-        let schemas = self.check_schemas()?;
-
-        let prepared = prepare_model(&mut self.files, source, dir)?;
-        let turtle =
-            model_compile::compile_to_turtle(&prepared).map_err(DiagnosticDocument::from_iter)?;
-        reject_duplicate_ids(
-            self.models
-                .iter()
-                .map(|m| m.header.id.as_str())
-                .chain([prepared.id.as_str()]),
-            "model",
-        )?;
-        let [graph, retract_graph] = change_set_graphs();
-        self.store.clear_graph(&graph).map_err(to_doc)?;
-        self.ingest(&graph, &turtle)?;
-
-        let header = model_header(&prepared, dir);
-        let mut diagnostics = DiagnosticDocument::default();
-        let own = self.run_model_check(&header, &graph, &retract_graph);
-        if let Err(found) = &own {
-            diagnostics.extend(found.diagnostics.iter().cloned());
-        }
-        let import_roots: Vec<PathBuf> = imports.iter().map(|p| files::canonical(p)).collect();
-        for path in self.closure_order(&import_roots) {
-            if let Err(found) = self.check_loaded_model(&path) {
-                diagnostics.extend(found.diagnostics);
-            }
-        }
-        if !diagnostics.is_empty() {
-            return Err(diagnostics);
-        }
-        let counts = own.expect("no diagnostics means the change set checked cleanly");
-        Ok((model_handle(&header, counts), schemas))
-    }
-
     /// `gulliver view <path>`: loads `root` (and, transitively, its own
     /// `imports:`/`schemas:` — nothing here needs a prior `check`), then
     /// draws it. Default (`own: false`) scope is `root`'s own graph
@@ -344,83 +292,6 @@ impl Workspace {
                 if path != root
                     && let Some(model) = self.model(&path)
                 {
-                    graphs.push(model.graph.clone());
-                }
-            }
-        }
-        Ok(self.extract_view(GraphView::union(graphs), &selection))
-    }
-
-    /// Compiles and ingests the change set's own graph, replacing it —
-    /// `view`'s equivalent of `check_change_set`'s first half, minus
-    /// running `check_model`: a view doesn't need SHACL conformance, just
-    /// the current triples, and should reflect the session's latest edits
-    /// whether or not `check` has been run since. Returns the graph
-    /// written and the prepared source (derived prefixes/namespace), so
-    /// callers can resolve `--type`/`--focus` against the same prefixes
-    /// `check_change_set` would use.
-    pub fn ingest_change_set(
-        &mut self,
-        source: &ModelSource,
-        dir: &Path,
-    ) -> Result<(NamedNode, ModelSource), DiagnosticDocument> {
-        let imports: Vec<PathBuf> = source
-            .imports
-            .iter()
-            .map(|entry| dir.join(entry_path(entry)))
-            .collect();
-        self.load_model_tree(&imports, &schema_paths_of(source, dir))?;
-        let prepared = prepare_model(&mut self.files, source, dir)?;
-        let turtle =
-            model_compile::compile_to_turtle(&prepared).map_err(DiagnosticDocument::from_iter)?;
-        let [graph, _retract_graph] = change_set_graphs();
-        self.store.clear_graph(&graph).map_err(to_doc)?;
-        self.ingest(&graph, &turtle)?;
-        Ok((graph, prepared))
-    }
-
-    /// `view` for a REPL/MCP session's change set. Default (`own: false`,
-    /// `model_labels` empty) draws the change set unioned with **every**
-    /// loaded import — the useful default right after a plain `load
-    /// model`, before you've added anything of your own yet. Naming
-    /// `model_labels` narrows to just those imports *alongside* the
-    /// change set, and implies `own` (you don't also need to pass it —
-    /// naming any label already means "not everything"); `own` alone
-    /// with no labels means the change set by itself. See
-    /// `PHASE-8.md`'s scope table.
-    pub fn view_change_set(
-        &mut self,
-        source: &ModelSource,
-        dir: &Path,
-        own: bool,
-        model_labels: &[String],
-        raw: view::RawSelection,
-    ) -> Result<view::ViewGraph, DiagnosticDocument> {
-        let (change_set_graph, prepared) = self.ingest_change_set(source, dir)?;
-        let selection = self.resolve_selection(&prepared, raw)?;
-
-        let mut graphs = vec![change_set_graph];
-        if own || !model_labels.is_empty() {
-            for label in model_labels {
-                let entry = source
-                    .imports
-                    .iter()
-                    .find(|entry| entry_label(entry) == label)
-                    .ok_or_else(|| single(format!("no loaded import has label {label:?}")))?;
-                let path = files::canonical(&dir.join(entry_path(entry)));
-                let model = self.model(&path).ok_or_else(|| {
-                    single(format!("import {label:?} was not found in the workspace"))
-                })?;
-                graphs.push(model.graph.clone());
-            }
-        } else {
-            let import_paths: Vec<PathBuf> = source
-                .imports
-                .iter()
-                .map(|entry| files::canonical(&dir.join(entry_path(entry))))
-                .collect();
-            for path in self.closure_order(&import_paths) {
-                if let Some(model) = self.model(&path) {
                     graphs.push(model.graph.clone());
                 }
             }
@@ -758,12 +629,6 @@ fn entry_path(raw: &str) -> &str {
     raw.split_once(':').map_or(raw, |(_label, path)| path)
 }
 
-/// The label half of a `schemas:`/`imports:` entry — `"<label>:<path>"`,
-/// or the whole entry when it has no label (legal only for `imports:`).
-fn entry_label(raw: &str) -> &str {
-    raw.split_once(':').map_or(raw, |(label, _path)| label)
-}
-
 /// Resolves a `type:` reference (bare, or `prefix:Name`) to a full IRI
 /// against `prepared`'s own derived `prefixes`/`default` — the plain-IRI
 /// counterpart to `model_compile.rs`'s `resolved_reference`, which
@@ -1006,17 +871,6 @@ fn model_graph_iri(id: &str) -> Result<NamedNode, ModelError> {
             source,
         }
     })
-}
-
-/// The in-memory change set's own graph and retraction graph — fixed,
-/// rather than named by its id like an on-disk model's, so changing the id
-/// between checks can never leave a stale graph behind, or share one with
-/// a model loaded later under the same id.
-fn change_set_graphs() -> [NamedNode; 2] {
-    [
-        NamedNode::new_unchecked("gulliver:session/change-set"),
-        NamedNode::new_unchecked("gulliver:session/change-set/retract"),
-    ]
 }
 
 /// The graph a model's *retraction* triples live in — kept separate from
