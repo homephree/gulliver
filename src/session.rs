@@ -87,7 +87,24 @@ impl Session {
     /// workspace, then adds it to `imports:`, optionally labeled so
     /// `source:`/`target:`/`retract:` can reach into it as `label:id`.
     /// Loading the exact same entry twice is a no-op.
-    pub fn load_model(&mut self, path: &Path, label: Option<&str>) -> Result<(), Diagnostic> {
+    ///
+    /// An *unlabeled* load (the common case: "I'm extending this model")
+    /// is treated as adopting a baseline: if this change set hasn't yet
+    /// chosen its own namespace, it adopts the loaded model's; if it
+    /// hasn't yet loaded a schema of its own, it loads that model's own
+    /// `default` schema as this change set's `default` too — the same
+    /// two steps (`set namespace`/`load schema default`) you'd otherwise
+    /// have to do by hand before `add`/`view`/`check` did anything
+    /// useful. Returns what it did, if anything, so the caller can show
+    /// it; `None` adoption only happens once, never overriding an
+    /// earlier deliberate choice, so a *second* unlabeled load with a
+    /// genuinely different namespace instead gets a warning about the
+    /// mismatch `check` will hit.
+    pub fn load_model(
+        &mut self,
+        path: &Path,
+        label: Option<&str>,
+    ) -> Result<Option<String>, Diagnostic> {
         let absolute = canonicalize(path)?;
         self.workspace
             .load_model_tree(std::slice::from_ref(&absolute), &[])
@@ -99,7 +116,82 @@ impl Session {
         if !self.source.imports.contains(&entry) {
             self.source.imports.push(entry);
         }
-        Ok(())
+        if label.is_some() {
+            return Ok(None);
+        }
+        Ok(self
+            .adopt_unlabeled_baseline(&absolute)
+            .or_else(|| self.unlabeled_namespace_warning(&absolute)))
+    }
+
+    /// See `load_model`'s doc comment. Best-effort: a model file that
+    /// fails to (re-)read just adopts nothing, same as any other
+    /// best-effort hint in this file.
+    fn adopt_unlabeled_baseline(&mut self, path: &Path) -> Option<String> {
+        let ModelFile::Yaml(source) = &*self.model_file(path).ok()? else {
+            return None;
+        };
+        let model_namespace = source.namespace.clone();
+        let default_schema_entry = source
+            .schemas
+            .iter()
+            .find(|entry| entry_label(entry) == "default")
+            .cloned();
+
+        let mut adopted = Vec::new();
+        if self.source.namespace.is_empty() && !model_namespace.is_empty() {
+            self.source.namespace = model_namespace.clone();
+            adopted.push(format!("namespace set to {model_namespace:?}"));
+        }
+        if self.source.schemas.is_empty()
+            && let Some(entry) = default_schema_entry
+        {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            let schema_path = dir.join(entry_path(&entry));
+            if self.load_schema(&schema_path, SchemaLabel::Default).is_ok() {
+                adopted.push(format!(
+                    "schema {} loaded as default",
+                    schema_path.display()
+                ));
+            }
+        }
+        if adopted.is_empty() {
+            None
+        } else {
+            Some(format!(
+                "note: adopted this model as the baseline to extend — {}",
+                adopted.join("; ")
+            ))
+        }
+    }
+
+    /// An *unlabeled* import whose own namespace differs from this change
+    /// set's current one (and so couldn't be adopted — this change set
+    /// already has a namespace of its own) is a trap `check`/`view`/a
+    /// bare-id `add` will reject the moment they run
+    /// (`derive_import_labels`, `PHASE-5.md`: "a bare id always resolves
+    /// against this model's own namespace, never a search") — surfaced
+    /// here, at `load`, rather than left for the user to hit only once
+    /// they try something else. Best-effort: `None` on any failure to
+    /// read the file, or if there's nothing to warn about.
+    fn unlabeled_namespace_warning(&self, path: &Path) -> Option<String> {
+        let ModelFile::Yaml(source) = &*self.model_file(path).ok()? else {
+            return None;
+        };
+        if source.namespace == self.source.namespace {
+            return None;
+        }
+        Some(format!(
+            "note: this model's own namespace is {:?}, different from this change set's \
+             current namespace ({:?}) — `check`/an unqualified `add` will fail, and `view` \
+             won't show this import's own content, until you either `set namespace {:?}` to \
+             match it, or load it again with a label (`load model <label> {}`) and reach its \
+             content with `view --model <label>` or `label:id`",
+            source.namespace,
+            self.source.namespace,
+            source.namespace,
+            path.display()
+        ))
     }
 
     /// The schema-side mirror of `load_model` — loads the schema and adds it
@@ -292,6 +384,41 @@ impl Session {
             .collect()
     }
 
+    /// Every element/relationship type declared by a loaded schema,
+    /// qualified as `label:Name` so it's visible *which* loaded schema
+    /// each came from — plus the bare `Name` form for whichever entry is
+    /// currently `default`, since that's what a bare `--type`/`type:`
+    /// actually resolves against. For `add element`/`add relationship`/
+    /// `view --type` tab completion. Best-effort: a schema that fails to
+    /// parse just contributes nothing, rather than failing completion
+    /// entirely.
+    pub fn type_candidates(&self) -> Vec<String> {
+        let mut candidates = Vec::new();
+        for entry in &self.source.schemas {
+            let label = entry_label(entry);
+            let Ok(file) = self.schema_file(Path::new(entry_path(entry))) else {
+                continue;
+            };
+            let SchemaFile::Yaml(source) = &*file else {
+                continue;
+            };
+            let names = source
+                .classes
+                .iter()
+                .map(|class| class.name.as_str())
+                .chain(source.relationships.iter().map(|rel| rel.name.as_str()));
+            for name in names {
+                candidates.push(format!("{label}:{name}"));
+                if label == "default" {
+                    candidates.push(name.to_string());
+                }
+            }
+        }
+        candidates.sort();
+        candidates.dedup();
+        candidates
+    }
+
     /// Ids declared directly in a labeled import's own file, for tab
     /// completion — best-effort, so any failure just yields nothing.
     pub fn imported_ids(&self, label: &str) -> Vec<String> {
@@ -328,6 +455,28 @@ impl Session {
         self.workspace
             .check_change_set(&self.source, Path::new(""))
             .map(ModelCheckSummary::from)
+    }
+
+    /// Draws the change set as it stands right now (always recompiled
+    /// first, so this never shows stale state whether or not `check` has
+    /// run since the last edit).
+    ///
+    /// Default (`own: false`, `model_labels` empty) draws the change set
+    /// **plus every loaded import** — "show me everything I'm working
+    /// with," matching what `check` itself always validates against, and
+    /// what the very first `view` right after a plain `load model` needs
+    /// to actually show something. `own: true` narrows to just the
+    /// change set's own graph; naming specific `model_labels` narrows
+    /// further still (and implies `own`, so naming any label is enough —
+    /// you don't also have to say `own`). See `PHASE-8.md`'s scope table.
+    pub fn view(
+        &mut self,
+        own: bool,
+        model_labels: &[String],
+        raw: crate::model::view::RawSelection,
+    ) -> Result<crate::model::view::ViewGraph, DiagnosticDocument> {
+        self.workspace
+            .view_change_set(&self.source, Path::new(""), own, model_labels, raw)
     }
 
     /// Writes the change set to `path` as YAML — always an explicit path,
@@ -372,6 +521,41 @@ impl Session {
         match &*self.model_file(Path::new(path)).map_err(flatten)? {
             ModelFile::Yaml(source) => render(source.as_ref(), path),
             ModelFile::Turtle { text, .. } => Ok(text.clone()),
+        }
+    }
+
+    /// `describe`'s single-argument form: tries `arg` as a loaded schema
+    /// label, then a loaded import label, then a session id (bare, or
+    /// `label:id`), then as a path — schema first, then model — so you
+    /// never have to already know which of those four `arg` is. The
+    /// explicit `describe schema`/`describe model`/`describe id` forms
+    /// still exist for when you *do* know and want to be unambiguous (a
+    /// label and a session id can never collide, but a label and a path
+    /// that happens to share its text in principle could).
+    pub fn describe(&self, arg: &str) -> Result<String, Diagnostic> {
+        if self
+            .source
+            .schemas
+            .iter()
+            .any(|entry| entry_label(entry) == arg)
+        {
+            return self.describe_schema(arg);
+        }
+        if self.import_entry(arg).is_some() {
+            return self.describe_model(arg);
+        }
+        if arg.contains(':') || self.own_ids().contains(&arg) {
+            return self.describe_id(arg);
+        }
+        match self.describe_schema(arg) {
+            Ok(text) => Ok(text),
+            Err(schema_err) => self.describe_model(arg).map_err(|model_err| {
+                Diagnostic::new(format!(
+                    "{arg:?} is not a loaded label or session id, and isn't readable as \
+                     either a schema ({}) or a model ({})",
+                    schema_err.message, model_err.message
+                ))
+            }),
         }
     }
 

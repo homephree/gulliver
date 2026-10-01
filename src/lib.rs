@@ -149,6 +149,50 @@ pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocume
     Workspace::new()?.convert_model(path)
 }
 
+/// `gulliver view <path>`: draws `path` (Roadmap item 8; design record
+/// `PHASE-8.md`) — `own` picks the scope (`path`'s own graph alone when
+/// true; by default, unioned with its full resolved import closure),
+/// `types`/`focus`/`depth`/`label_property` the selection, `format` the
+/// render (`"text"`/`"dot"`/`"mermaid"`).
+#[allow(clippy::too_many_arguments)]
+pub fn run_view_command(
+    path: &Path,
+    schema_paths: &[String],
+    own: bool,
+    types: Vec<String>,
+    focus: Vec<String>,
+    depth: Option<usize>,
+    label_property: Option<String>,
+    format: &str,
+) -> Result<String, DiagnosticDocument> {
+    let mut workspace = Workspace::new()?;
+    let raw = model::view::RawSelection {
+        types,
+        focus,
+        depth,
+        label_property,
+    };
+    let graph = workspace.view_model_file(path, &model::expand_paths(schema_paths), own, raw)?;
+    render_view(&graph, format)
+}
+
+/// Renders a `ViewGraph` per `format` — shared by `run_view_command` and
+/// `command::Command::View`'s execution, so the CLI and every session
+/// front end render identically.
+pub fn render_view(
+    graph: &model::view::ViewGraph,
+    format: &str,
+) -> Result<String, DiagnosticDocument> {
+    match format {
+        "text" => Ok(render_yaml(graph)),
+        "dot" => Ok(model::view::to_dot(graph)),
+        "mermaid" => Ok(model::view::to_mermaid(graph)),
+        other => Err(single(format!(
+            "unknown view format {other:?} — expected \"text\", \"dot\", or \"mermaid\""
+        ))),
+    }
+}
+
 fn require_convertible_extension(path: &Path) -> Result<(), DiagnosticDocument> {
     match path.extension().and_then(|ext| ext.to_str()) {
         Some("yaml") | Some("yml") | Some("json") => Ok(()),

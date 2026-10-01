@@ -8,9 +8,12 @@
    composition, plus `retract:` — see `PHASE-5.md`)
 6. add change set definition 
 7. add interactive mode
-8. add views - 
+8. add views — query-selected (type/focus/depth, later SPARQL) diagrams
+   over already-loaded graphs
 	 a. text
-	 b. .dot / graphviz exe
+	 b. .dot / graphviz / mermaid
+	 c. an incremental, session-held view (build/edit/save, alongside the
+	    change set) — see `PHASE-8.md`
 9. add fitness tests
 10. add `merge` command
 11. add `remove` command

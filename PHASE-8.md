@@ -1,0 +1,175 @@
+# Phase 8 — Views
+
+**Roadmap item 8.** Design doc only — no code yet.
+
+Item 8 originally read "a. text, b. .dot/graphviz". Working through a
+concrete use case (an ArchiMate hospital model, filtered to services/
+components/nodes, stereotypes included) expanded that into three
+sub-phases below. Only **8a** is being built now; 8b/8c are recorded so the
+core data shape doesn't have to be redesigned when they arrive.
+
+## The one thing that has to be decided now
+
+Whatever selects what appears in a view — a type list, a focus id, a depth,
+a label property — has to be **one serializable value**, not a bag of call
+arguments, because the same selection needs to serve three roles over this
+phase's lifetime:
+
+1. **8a**: this one CLI/session call's flags.
+2. **8b**: state a session command edits (`view add`, `view remove`)
+   incrementally, the same way `Session`'s change set is built up.
+3. **8b/later**: a saved *view template* — a named, reusable selection,
+   the thing "view templates" meant a few turns back in that conversation.
+
+So `model::view` is built around:
+
+```rust
+pub struct ViewSpec {
+    pub scope: Scope,                     // see below
+    pub types: Vec<String>,               // expanded via class_and_descendants
+    pub focus: Vec<String>,               // bare id or label:id
+    pub depth: Option<usize>,
+    pub label_property: Option<String>,
+}
+
+pub enum Scope {
+    ChangeSet,                            // session default
+    Models(Vec<String>),                  // --model <label>, repeatable, additive to the change set
+    All,                                  // --all
+    Path(PathBuf, bool /* include closure */), // CLI one-shot form
+}
+```
+
+`ViewSpec -> ViewGraph` (extraction) and `ViewGraph -> String` (render) never
+need to know which of the three roles produced the spec. 8b is then "a
+`ViewSpec` living in `Session`, mutated a field at a time" — no new
+extraction logic, no new render logic.
+
+## 8a — one-shot query + render (building now)
+
+### Scope
+
+Every loaded thing is already its own named graph (`LoadedModel.graph` per
+file, the session's fixed change-set/retract pair) — scope is just which of
+those existing graphs get unioned, nothing more abstract.
+
+| | CLI (`gulliver view <path>`) | Session (repl/mcp) |
+|---|---|---|
+| default | `<path>`'s own graph | the change set's own graph |
+| `--model <label>` (repeatable) | n/a | change set **+** that import's graph (additive, not exclusive — distinct from `describe_model`, which shows the import alone) |
+| `--all` | `<path>` + its full import closure | change set + every loaded import |
+| `--schema <path>` | carried over from `model`/`convert model` — only matters for a `.ttl` model with no `schemas:` of its own | deferred |
+
+### Selection
+
+- `--type <Name>` (repeatable) — kept if the element's type is `Name` **or
+  a descendant of it** via `class_and_descendants` (checks.rs:374, made
+  `pub(crate)`), so an ArchiMate stereotype (`EPRSystem extends
+  ApplicationComponent`) is swept in by naming the base class. Filtering is
+  **node-first**: an element that doesn't match disappears entirely,
+  and a relationship survives only if *both* its endpoints survived —
+  an induced subgraph, never a dangling stub into a filtered-out layer.
+- `--focus <id>` (repeatable), `--depth <N>` — BFS out from focus id(s),
+  cycle-safe visited-set (same pattern as `closure_order`). Omitted
+  entirely = no traversal restriction.
+- `--label-property <name>` — fetched only for nodes that survived
+  filtering (bounded by result size, not model size). Every node's label
+  is always `<name>\n«ShortType»` — the type annotation isn't gated on
+  this flag, only which text stands in for `<name>` is (bare id if
+  omitted).
+
+### Extraction — cheap by construction
+
+Two or three bounded-predicate scans (`rdf:type`, `gul:source`,
+`gul:target`), each proportional to how many triples match that predicate
+in the view — same access pattern `checks.rs` already relies on
+(`subjects_of_type`, pattern queries per predicate). Property triples are
+read only for the already-small, already-filtered node set (the
+`--label-property` lookup), never for the whole scoped graph.
+
+### Output
+
+`--format text|dot|mermaid`, default `text` (through `render_yaml`, same as
+every other read command — least surprising). `dot` and `mermaid` print raw
+text, unwrapped, same convention `convert` already uses for raw Turtle.
+
+Mermaid's input is its own small text DSL (`flowchart TD` + node/edge
+lines), not DOT — renders directly in a browser or Markdown viewer
+(mermaid.js), no Graphviz install needed. Neither is "the intermediate
+form" — `ViewGraph` is; `dot`/`mermaid` are both thin leaf renderers off
+it, so adding one doesn't touch the other.
+
+### Command tree
+
+```
+CLI:    gulliver view <path> [--all] [--schema <import>...] [--type T]...
+                             [--focus id]... [--depth N] [--label-property name]
+                             [--format text|dot|mermaid]
+        -> run_view_command -> one-shot Workspace -> ViewGraph -> rendered text (stdout)
+
+Session (repl word / mcp tool "view"):
+        view [--model label]... [--all] [--type T]... [--focus id]...
+             [--depth N] [--label-property name] [--format text|dot|mermaid]
+        -> Command::View(ViewArgs) -> Session::view() -> same ViewGraph -> rendered text
+```
+
+`convert` doesn't exist in repl/mcp at all (CLI-only, by original design);
+`view` deliberately isn't following that — its useful default (the *current
+change set*) only exists where a session does.
+
+Short flags (clap): `--all` is the only true boolean here, so bundling
+(`-la`-style) barely applies — the rest each take a value, so short forms
+just save keystrokes per-flag, not fold together: `-a` all, `-m` model,
+`-t` type, `-f` focus, `-d` depth, `-l` label-property. No short form for
+`--format`, matching `--schema`'s existing unabbreviated style on
+`model`/`convert`.
+
+## 8b — an incremental, session-held view (deferred)
+
+The workflow this is for: build a change set *and* a view side by side,
+`view add`/`view remove` one selector at a time the same way `add
+element`/`delete` build the change set, re-rendering after each edit, then
+`view save <path>` persists the `ViewSpec` itself (not a rendered image) as
+a reusable view template.
+
+Shape (no new extraction/render logic — just where the `ViewSpec` lives
+and how it's mutated):
+
+- `Session` gains an `Option<ViewSpec>` (or a named map, for more than one
+  view at a time — undecided, deferred to when this is actually built).
+- New session commands, symmetric with the change-set ones:
+  `view add --type X` / `view add --focus id` / `view remove --type X` /
+  `view show` (render the accumulated spec) / `view save <path>` (write
+  the `ViewSpec` as YAML) / `view clear`.
+- `view show`'s output is exactly 8a's render path, called with the
+  session's stored spec instead of one-shot flags.
+
+**Browser side-by-side viewing**: stays entirely outside Gulliver's own
+scope, consistent with "no GUI, headless" — `view show --format mermaid`
+(or a `--format html` that wraps the same Mermaid text in a minimal static
+page with a CDN `<script>` tag) writes text; the user opens or refreshes
+that file in their own browser. No server, no live-reload obligation falls
+on Gulliver — re-running `view show` after each edit and reloading the tab
+is the whole loop, the same "generated artefact" model views already are
+everywhere else.
+
+## 8c — query-based selection (deferred)
+
+`--type`/`--focus`/`--depth` is v1's *whole* selection surface, deliberately
+minimal (CLAUDE.md already argues against a SPARQL engine — but that
+argument is scoped to `checks.rs`'s *validation* path specifically, not to
+views, which were never part of that path). When richer selection is
+wanted: oxigraph already bundles SPARQL query execution (`Store::query`) —
+unlike the rejected SHACL crate situation, this needs **no new
+dependency** at all. The natural extension is `ViewSpec` gaining a
+`query: Option<String>` (raw SPARQL, selecting subjects) that composes with
+or replaces `types`/`focus` for choosing which nodes survive — extraction
+and rendering downstream are unaffected either way.
+
+## Docs to revisit once 8a lands
+
+- `Roadmap.md` item 8 — point at this file (done, see below).
+- `CLAUDE.md` — project layout (`model/view.rs`), target CLI shape
+  (`gulliver view`), and the "Since Phase 5/6" narrative section, once the
+  command actually exists (matching how `PHASE-5.md`'s doc updates were
+  done *after* implementation, not before).

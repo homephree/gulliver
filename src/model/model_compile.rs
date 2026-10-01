@@ -191,9 +191,28 @@ fn check_endpoint_is_safe(
     }
 }
 
+/// Used only when `source.namespace` is empty — a fresh REPL/MCP session
+/// that hasn't called `set namespace` yet (a hand-authored model file's
+/// own `namespace:` field is required, so this never arises there).
+/// Turtle has no way to declare an empty base IRI and have a bare `:id`
+/// (equivalently `<>`) resolve without one — emitting `@prefix : <> .`
+/// verbatim is a hard parser failure on line 1, not a late, reportable
+/// diagnostic the way an unresolved `type:` gets. Substituting this
+/// placeholder here — never written back to `source.namespace` itself,
+/// so `list`/`show` keep showing exactly what was actually set — is what
+/// lets `add`/`view`/`check` work immediately in a fresh session,
+/// consistent with how an unresolved type reference already gets a
+/// placeholder rather than rejecting compilation outright.
+const UNSET_NAMESPACE: &str = "https://gulliver.invalid/unset-namespace#";
+
 fn emit_turtle(source: &ModelSource) -> String {
     let mut out = String::new();
-    writeln!(out, "@prefix : <{}> .", source.namespace).unwrap();
+    let namespace = if source.namespace.is_empty() {
+        UNSET_NAMESPACE
+    } else {
+        source.namespace.as_str()
+    };
+    writeln!(out, "@prefix : <{namespace}> .").unwrap();
     for (prefix, namespace) in &source.prefixes {
         writeln!(out, "@prefix {prefix}: <{namespace}> .").unwrap();
     }
@@ -407,6 +426,28 @@ mod tests {
         assert!(turtle.contains(":r1 a sch:serving ;"));
         assert!(turtle.contains("gul:source :actor1"));
         assert!(turtle.contains("gul:target :cap1"));
+    }
+
+    #[test]
+    fn empty_namespace_compiles_to_a_resolvable_placeholder_not_an_empty_iri() {
+        // A fresh REPL/MCP session has an empty `namespace` until `set
+        // namespace` is called — `@prefix : <> .` would be a hard Turtle
+        // parse failure (no base IRI to resolve `<>` against), not a
+        // reportable diagnostic, the moment anything tried to ingest it.
+        // See the reported repro: load schema, add an element, `view`/
+        // `check` — with no `set namespace` step at all.
+        let mut source = base_source();
+        source.namespace = String::new();
+        source.elements = vec![ElementSource {
+            id: "e1".to_string(),
+            type_name: "Capability".to_string(),
+            properties: Default::default(),
+        }];
+
+        let turtle = compile_to_turtle(&source).expect("should still compile");
+        assert!(!turtle.contains("@prefix : <> ."));
+        assert!(turtle.contains("@prefix : <https://gulliver.invalid/unset-namespace#> ."));
+        assert!(turtle.contains(":e1 a sch:Capability ."));
     }
 
     #[test]

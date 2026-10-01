@@ -183,13 +183,19 @@ fn id_candidates(session: &Session, kind: IdCompletionKind, partial: &str) -> Ve
     candidates
 }
 
-/// Label candidates `describe schema`/`describe model` can additionally
-/// offer alongside a path — a loaded schema/model is reachable by the
-/// label it was given at load time too (see `Session::describe_schema`/
-/// `describe_model`). A free function for the same testability reason as
-/// `id_candidates`.
+/// Label candidates `describe`/`describe schema`/`describe model` can
+/// additionally offer alongside a path — a loaded schema/model is
+/// reachable by the label it was given at load time too (see
+/// `Session::describe`/`describe_schema`/`describe_model`). Bare
+/// `describe` offers both kinds of label, since it accepts either. A
+/// free function for the same testability reason as `id_candidates`.
 fn label_candidates(session: &Session, words_before: &[&str], partial: &str) -> Vec<String> {
     let labels: Vec<&str> = match words_before {
+        ["describe"] => session
+            .schema_labels()
+            .into_iter()
+            .chain(session.import_labels())
+            .collect(),
         ["describe", "schema"] => session.schema_labels(),
         ["describe", "model"] => session.import_labels(),
         _ => Vec::new(),
@@ -198,6 +204,20 @@ fn label_candidates(session: &Session, words_before: &[&str], partial: &str) -> 
         .into_iter()
         .filter(|label| label.starts_with(partial))
         .map(str::to_string)
+        .collect()
+}
+
+/// Type-name candidates for the word after a `--type` flag (`add
+/// element`/`add relationship`/`view`) — every type declared by a loaded
+/// schema, qualified as `label:Name` (so it's visible which schema each
+/// came from), plus the bare `Name` form wherever that's the `default`
+/// schema. A free function for the same testability reason as
+/// `id_candidates`.
+fn type_candidates(session: &Session, partial: &str) -> Vec<String> {
+    session
+        .type_candidates()
+        .into_iter()
+        .filter(|candidate| candidate.starts_with(partial))
         .collect()
 }
 
@@ -236,6 +256,11 @@ impl Completer for GulliverHelper {
         if let Some(kind) = id_completion_kind(&words_before) {
             let partial = &line[start..pos];
             return Ok((start, id_candidates(&self.session.borrow(), kind, partial)));
+        }
+
+        if words_before.last() == Some(&"--type") {
+            let partial = &line[start..pos];
+            return Ok((start, type_candidates(&self.session.borrow(), partial)));
         }
 
         if wants_path_completion(&words_before) {
@@ -331,6 +356,7 @@ fn wants_path_completion(words_before: &[&str]) -> bool {
         words_before,
         ["load", "model", ..]
             | ["load", "schema", ..]
+            | ["describe"]
             | ["describe", "schema"]
             | ["describe", "model"]
             | ["save"]
@@ -522,9 +548,21 @@ mod tests {
 
     #[test]
     fn help_with_a_family_prefix_shows_a_menu() {
+        match lookup_help(&["set"]) {
+            HelpLookup::Menu(entries) => assert_eq!(entries.len(), 2),
+            _ => panic!("expected a menu of set id/set namespace"),
+        }
+    }
+
+    #[test]
+    fn help_with_bare_describe_shows_the_unified_command() {
+        // `describe` is now also a command in its own right (tries a
+        // label, then a session id, then a path), not just a family
+        // prefix over `describe schema`/`model`/`id` — those still exist
+        // for when you want to be unambiguous.
         match lookup_help(&["describe"]) {
-            HelpLookup::Menu(entries) => assert_eq!(entries.len(), 3),
-            _ => panic!("expected a menu of describe schema/describe model/describe id"),
+            HelpLookup::Entry(entry) => assert_eq!(entry.usage, "describe <id|label|path>"),
+            _ => panic!("expected bare `describe` to be its own entry"),
         }
     }
 
@@ -576,7 +614,7 @@ mod tests {
             candidates,
             vec![
                 "add", "check", "delete", "describe", "help", "list", "load", "quit", "reload",
-                "retract", "save", "set", "show", "use",
+                "retract", "save", "set", "show", "use", "view",
             ]
         );
     }
@@ -601,7 +639,7 @@ mod tests {
         assert!(wants_path_completion(&["describe", "schema"]));
         assert!(wants_path_completion(&["describe", "model"]));
         assert!(wants_path_completion(&["save"]));
-        assert!(!wants_path_completion(&["describe"]));
+        assert!(wants_path_completion(&["describe"]));
         assert!(!wants_path_completion(&["delete"]));
     }
 
@@ -671,6 +709,32 @@ mod tests {
 
         let candidates = id_candidates(&session, IdCompletionKind::OwnOnly, "");
         assert!(candidates.is_empty());
+    }
+
+    #[test]
+    fn type_candidates_lists_loaded_schema_types_qualified_by_label() {
+        let mut session = Session::new();
+        session
+            .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+            .unwrap();
+
+        // A bare partial only matches the bare (default-schema) form;
+        // the qualified `default:...` form needs its own prefix typed —
+        // ordinary prefix completion, not a special case.
+        assert_eq!(
+            type_candidates(&session, "App"),
+            vec!["ApplicationComponent"]
+        );
+        assert_eq!(
+            type_candidates(&session, "default:App"),
+            vec!["default:ApplicationComponent"]
+        );
+    }
+
+    #[test]
+    fn type_candidates_is_empty_with_no_schema_loaded() {
+        let session = Session::new();
+        assert!(type_candidates(&session, "").is_empty());
     }
 
     #[test]

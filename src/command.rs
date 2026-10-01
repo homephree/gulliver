@@ -35,10 +35,12 @@ pub enum Command {
     SetNamespace(NamespaceArgs),
     List,
     Show,
+    Describe(PathArgs),
     DescribeSchema(PathArgs),
     DescribeModel(PathArgs),
     DescribeId(IdArgs),
     Check,
+    View(ViewArgs),
     Save(PathArgs),
     Reload,
 }
@@ -114,6 +116,45 @@ pub struct PathArgs {
 #[derive(Deserialize)]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub struct NoArgs {}
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+pub struct ViewArgs {
+    /// Draws only this `imports:` label alongside the change set —
+    /// repeatable, and implies `own` (by default, `view` already draws
+    /// every loaded import; naming one or more labels here narrows to
+    /// just those).
+    #[serde(default)]
+    pub model: Vec<String>,
+    /// Draws only the change set's own graph, none of what it imports —
+    /// by default, `view` draws the change set unioned with *every*
+    /// loaded import, since that's the useful default right after a
+    /// plain `load model`, before you've added anything of your own.
+    #[serde(default)]
+    pub own: bool,
+    /// Keep only elements of this type (or a stereotype/subclass of it) —
+    /// repeatable. A relationship survives only if both its endpoints do.
+    #[serde(default)]
+    pub types: Vec<String>,
+    /// BFS start point(s) — repeatable. Omitted draws everything the
+    /// scope/type filters leave.
+    #[serde(default)]
+    pub focus: Vec<String>,
+    /// Hop limit from `focus`; only meaningful alongside it.
+    #[serde(default)]
+    pub depth: Option<usize>,
+    /// A property whose value becomes each node's label, falling back to
+    /// its own id when absent or unset.
+    #[serde(default)]
+    pub label_property: Option<String>,
+    /// "text" (YAML, default), "dot" (Graphviz), or "mermaid".
+    #[serde(default = "default_view_format")]
+    pub format: String,
+}
+
+fn default_view_format() -> String {
+    "text".to_string()
+}
 
 /// Why a typed line didn't parse into a command.
 pub enum ArgError {
@@ -322,6 +363,19 @@ pub const COMMANDS: &[CommandSpec] = &[
         from_json: |_| Ok(Command::Show),
     },
     spec! {
+        tool: "describe",
+        words: ["describe"],
+        usage: "describe <id|label|path>",
+        args: PathArgs,
+        description: "Describes whatever `arg` turns out to be — tried in order as a loaded \
+                      schema label, a loaded import label, a session id (bare or `label:id`), \
+                      a schema file path, then a model file path. Use `describe schema`/\
+                      `describe model`/`describe id` instead when you already know which one \
+                      it is and want to be unambiguous.",
+        from_words: |args| one(args).map(|path| Command::Describe(PathArgs { path })),
+        from_json: |value| json(value).map(Command::Describe),
+    },
+    spec! {
         tool: "describe_schema",
         words: ["describe", "schema"],
         usage: "describe schema <path|label>",
@@ -367,6 +421,24 @@ pub const COMMANDS: &[CommandSpec] = &[
                       itself is recompiled each time.",
         from_words: |args| none(args, Command::Check),
         from_json: |_| Ok(Command::Check),
+    },
+    spec! {
+        tool: "view",
+        words: ["view"],
+        usage: "view [--own] [--model <label>]... [--type <type>]... [--focus <id>]... \
+                [--depth <n>] [--label-property <name>] [--format text|dot|mermaid]",
+        args: ViewArgs,
+        description: "Draws the change set as it stands right now (always recompiled first, so \
+                      this reflects edits since the last `check`), by default unioned with \
+                      every loaded import — the useful default right after a plain `load \
+                      model`, before you've added anything of your own. --own narrows to just \
+                      the change set's own graph; naming --model <label> (repeatable) narrows \
+                      further to just those imports alongside it, and implies --own. --type \
+                      keeps only elements of that type (or a stereotype/subclass of it) and the \
+                      relationships between kept elements; --focus/--depth then restricts to \
+                      the reachable neighborhood.",
+        from_words: |args| parse_view_args(args).map(Command::View).map_err(ArgError::Invalid),
+        from_json: |value| json(value).map(Command::View),
     },
     spec! {
         tool: "save",
@@ -457,7 +529,13 @@ impl Command {
             }
             Command::LoadModel(LoadModelArgs { path, label }) => session
                 .load_model(Path::new(&path), label.as_deref())
-                .map(|()| Output::Message(format!("loaded {path}")))
+                .map(|warning| {
+                    let message = match warning {
+                        Some(warning) => format!("loaded {path}\n{warning}"),
+                        None => format!("loaded {path}"),
+                    };
+                    Output::Message(message)
+                })
                 .map_err(message),
             Command::AddElement(AddElementArgs {
                 id,
@@ -491,6 +569,9 @@ impl Command {
                 .show()
                 .map(Output::Text)
                 .map_err(|d| Output::Text(render_yaml(&d))),
+            Command::Describe(PathArgs { path }) => {
+                session.describe(&path).map(Output::Text).map_err(message)
+            }
             Command::DescribeSchema(PathArgs { path }) => session
                 .describe_schema(&path)
                 .map(Output::Text)
@@ -506,6 +587,30 @@ impl Command {
                 .check()
                 .map(|summary| Output::Text(render_yaml(&summary)))
                 .map_err(|d| Output::Text(render_yaml(&d))),
+            Command::View(ViewArgs {
+                model,
+                own,
+                types,
+                focus,
+                depth,
+                label_property,
+                format,
+            }) => {
+                let raw = crate::model::view::RawSelection {
+                    types,
+                    focus,
+                    depth,
+                    label_property,
+                };
+                session
+                    .view(own, &model, raw)
+                    .map_err(|d| render_yaml(&d))
+                    .and_then(|graph| {
+                        crate::render_view(&graph, &format).map_err(|d| render_yaml(&d))
+                    })
+                    .map(Output::Text)
+                    .map_err(Output::Text)
+            }
             Command::Save(PathArgs { path }) => session
                 .save(Path::new(&path))
                 .map(|()| Output::Message(format!("saved {path}")))
@@ -590,6 +695,45 @@ fn parse_relationship(rest: &[&str]) -> Result<(String, String, String), String>
     Ok((type_name, source, target))
 }
 
+/// Parses `view`'s flags — see its `usage` string in `COMMANDS`.
+fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
+    let mut args = ViewArgs {
+        model: Vec::new(),
+        own: false,
+        types: Vec::new(),
+        focus: Vec::new(),
+        depth: None,
+        label_property: None,
+        format: default_view_format(),
+    };
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i] {
+            "--model" => args.model.push(next_arg(rest, &mut i, "--model")?),
+            "--own" => {
+                args.own = true;
+                i += 1;
+            }
+            "--type" => args.types.push(next_arg(rest, &mut i, "--type")?),
+            "--focus" => args.focus.push(next_arg(rest, &mut i, "--focus")?),
+            "--depth" => {
+                let value = next_arg(rest, &mut i, "--depth")?;
+                args.depth = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("--depth {value:?} is not a number"))?,
+                );
+            }
+            "--label-property" => {
+                args.label_property = Some(next_arg(rest, &mut i, "--label-property")?)
+            }
+            "--format" => args.format = next_arg(rest, &mut i, "--format")?,
+            other => return Err(format!("unrecognized argument: {other}")),
+        }
+    }
+    Ok(args)
+}
+
 /// Reads the value following a `--flag` token, advancing `i` past both.
 fn next_arg(rest: &[&str], i: &mut usize, flag: &str) -> Result<String, String> {
     let value = rest
@@ -637,10 +781,12 @@ mod tests {
             &["set", "namespace", "https://example.org/x#"],
             &["list"],
             &["show"],
+            &["describe", "x.yaml"],
             &["describe", "schema", "x.yaml"],
             &["describe", "model", "x.yaml"],
             &["describe", "id", "e1"],
             &["check"],
+            &["view"],
             &["save", "x.yaml"],
             &["reload"],
         ];
@@ -671,10 +817,12 @@ mod tests {
             ),
             ("list", json!({})),
             ("show", json!({})),
+            ("describe", json!({"path": "x.yaml"})),
             ("describe_schema", json!({"path": "x.yaml"})),
             ("describe_model", json!({"path": "x.yaml"})),
             ("describe_id", json!({"id": "e1"})),
             ("check", json!({})),
+            ("view", json!({})),
             ("save", json!({"path": "x.yaml"})),
             ("reload", json!({})),
         ];

@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 // de facto, the required vocabulary for a hand-authored Turtle schema (see
 // "ttl-schema.md") — anything using different predicates for the same idea
 // simply won't be seen by these checks.
-const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+pub(crate) const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
@@ -119,6 +119,43 @@ impl GraphView {
                 .filter_map(Result::ok)
             {
                 out.insert((quad.subject, quad.predicate, quad.object));
+            }
+        }
+        out
+    }
+
+    /// Every `(subject, object)` pair for `predicate_iri` across this
+    /// view's graphs, retraction-filtered and de-duplicated — the fully
+    /// unbound counterpart to `subjects_of_type`/`objects_for`/
+    /// `subjects_for_object`, each of which binds one side. Used by
+    /// `model::view`'s extraction, which needs every `rdf:type`/
+    /// `gul:source`/`gul:target` triple, not ones matching one particular
+    /// subject or object.
+    pub(crate) fn pairs_for_predicate(
+        &self,
+        store: &Store,
+        predicate_iri: &str,
+    ) -> Vec<(NamedOrBlankNode, Term)> {
+        let predicate = nn(predicate_iri);
+        let retracted = self.retracted_triples(store);
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for graph in &self.graphs {
+            for quad in store
+                .quads_for_pattern(None, Some(predicate.as_ref()), None, Some(graph.into()))
+                .filter_map(Result::ok)
+            {
+                if retracted.contains(&(
+                    quad.subject.clone(),
+                    quad.predicate.clone(),
+                    quad.object.clone(),
+                )) {
+                    continue;
+                }
+                let key = (quad.subject.clone(), quad.object.clone());
+                if seen.insert(key) {
+                    out.push((quad.subject, quad.object));
+                }
             }
         }
         out
@@ -371,7 +408,11 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
 /// *detect* cycles in a graph that might have them; this one only ever runs
 /// on schema graphs `check_schema` has already confirmed are acyclic, so a
 /// simple seen-set is sufficient and cannot loop.
-fn class_and_descendants(store: &Store, vocab: &GraphView, target_class: &str) -> HashSet<String> {
+pub(crate) fn class_and_descendants(
+    store: &Store,
+    vocab: &GraphView,
+    target_class: &str,
+) -> HashSet<String> {
     let mut result = HashSet::new();
     result.insert(target_class.to_string());
     let mut frontier = vec![target_class.to_string()];
@@ -820,7 +861,7 @@ fn as_subject(term: &Term) -> Option<NamedOrBlankNode> {
 /// validation deliberately — the text was only ever accepted into the store
 /// as a valid IRI in the first place, so re-validating it here would be
 /// pure overhead.
-fn nn(iri: &str) -> NamedNode {
+pub(crate) fn nn(iri: &str) -> NamedNode {
     NamedNode::new_unchecked(iri)
 }
 
@@ -875,7 +916,7 @@ fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<Stri
 /// De-duplicates across the view's graphs: the union of RDF graphs is a set,
 /// so the same triple in two graphs is one value — which matters here,
 /// because these results are counted for `sh:minCount`/`sh:maxCount`.
-fn objects_for(
+pub(crate) fn objects_for(
     store: &Store,
     view: &GraphView,
     subject: &NamedOrBlankNode,

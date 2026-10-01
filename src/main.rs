@@ -24,6 +24,10 @@ enum Command {
     /// then `--check`/`--test` pick what to do with it.
     Model(ModelArgs),
 
+    /// Draws a diagram of a model — Roadmap item 8, design record
+    /// `PHASE-8.md`. No selection at all draws everything in scope.
+    View(ViewArgs),
+
     /// Compile a schema or model straight to Turtle text, without
     /// ingesting or validating it — a separate top-level command, not a
     /// flag on `schema`/`model`, since its output (raw Turtle) is a
@@ -92,6 +96,41 @@ struct ModelArgs {
     schemas: Vec<String>,
 }
 
+#[derive(Args)]
+struct ViewArgs {
+    /// Path to a model file (.yaml/.yml/.json — a hand-authored .ttl model
+    /// has no `type:`/id prefixes to resolve `--type`/`--focus` against).
+    path: String,
+    /// Draw only `path`'s own graph — by default, `view` draws it
+    /// unioned with its whole resolved import closure, since "what does
+    /// this actually contain" is the more useful default for a file you
+    /// haven't built a session around.
+    #[arg(short, long)]
+    own: bool,
+    /// Schemas to check against — same meaning as `model`'s own
+    /// `--schema`; only matters for a hand-authored `.ttl` model.
+    #[arg(long = "schema")]
+    schemas: Vec<String>,
+    /// Keep only elements of this type (or a stereotype/subclass of it) —
+    /// repeatable. A relationship survives only if both its endpoints do.
+    #[arg(short = 't', long = "type")]
+    types: Vec<String>,
+    /// BFS start point(s) — repeatable. Omitted draws everything the
+    /// scope/type filters leave.
+    #[arg(short, long)]
+    focus: Vec<String>,
+    /// Hop limit from `--focus`; only meaningful alongside it.
+    #[arg(short, long)]
+    depth: Option<usize>,
+    /// A property whose value becomes each node's label, falling back to
+    /// its own id when absent or unset.
+    #[arg(short, long = "label-property")]
+    label_property: Option<String>,
+    /// "text" (YAML, default), "dot" (Graphviz), or "mermaid".
+    #[arg(long, default_value = "text")]
+    format: String,
+}
+
 #[derive(Subcommand)]
 enum ConvertTarget {
     /// Compile a schema straight to Turtle text. Prints the Turtle
@@ -130,6 +169,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
+        Command::View(args) => run_view(&args),
         Command::Convert { target } => match target {
             ConvertTarget::Schema { path } => {
                 run_convert(gulliver::run_convert_schema_command(Path::new(&path)))
@@ -220,6 +260,23 @@ fn run_doc(topic: Option<&str>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// CLI entry point for `gulliver view <path>`. Output is already rendered
+/// text (YAML for `--format text`, raw Graphviz/Mermaid otherwise) —
+/// printed as-is, the same convention `run_convert` uses, since the point
+/// is to see (or pipe/save) exactly what got drawn.
+fn run_view(args: &ViewArgs) -> ExitCode {
+    run_convert(gulliver::run_view_command(
+        Path::new(&args.path),
+        &args.schemas,
+        args.own,
+        args.types.clone(),
+        args.focus.clone(),
+        args.depth,
+        args.label_property.clone(),
+        &args.format,
+    ))
 }
 
 /// Shared tail for `gulliver convert schema`/`gulliver convert model`.

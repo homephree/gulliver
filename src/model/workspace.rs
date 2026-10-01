@@ -18,7 +18,7 @@ use crate::model::files::{self, FileCache, ModelFile, SchemaFile};
 use crate::model::model_source::ModelSource;
 use crate::model::schema_source::SchemaSource;
 use crate::model::{
-    ArchitectureStore, Model, ModelError, Schema, change_set, model_compile, turtle,
+    ArchitectureStore, Model, ModelError, Schema, change_set, model_compile, turtle, view,
 };
 use oxigraph::model::NamedNode;
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -302,6 +302,181 @@ impl Workspace {
         Ok((model_handle(&header, counts), schemas))
     }
 
+    /// `gulliver view <path>`: loads `root` (and, transitively, its own
+    /// `imports:`/`schemas:` — nothing here needs a prior `check`), then
+    /// draws it. Default (`own: false`) scope is `root`'s own graph
+    /// unioned with every model it transitively imports (its resolved
+    /// `imports:` closure) — "show me what this actually contains" is
+    /// the useful default for a file you haven't built up a session
+    /// around; `own: true` narrows to `root`'s own graph alone. See
+    /// `PHASE-8.md`'s scope table. Type/focus arguments are resolved
+    /// against `root`'s own derived prefixes/namespace before
+    /// extraction, the same resolution `check_model_file` implicitly
+    /// relies on for `type:` references.
+    pub fn view_model_file(
+        &mut self,
+        root: &Path,
+        extra_schemas: &[PathBuf],
+        own: bool,
+        raw: view::RawSelection,
+    ) -> Result<view::ViewGraph, DiagnosticDocument> {
+        self.load_model_tree(&[root.to_path_buf()], extra_schemas)?;
+        let root = files::canonical(root);
+        let prepared = match &*self.files.model(&root)? {
+            ModelFile::Yaml(source) => prepare_model(&mut self.files, source, parent(&root))?,
+            ModelFile::Turtle { .. } => {
+                return Err(single(
+                    "a Turtle model has no `type:`/id prefixes to resolve `--type`/`--focus` \
+                     against — view it with no selection, or convert it to YAML first",
+                ));
+            }
+        };
+        let selection = self.resolve_selection(&prepared, raw)?;
+
+        let mut graphs = vec![
+            self.model(&root)
+                .expect("root was just loaded")
+                .graph
+                .clone(),
+        ];
+        if !own {
+            for path in self.closure_order(std::slice::from_ref(&root)) {
+                if path != root
+                    && let Some(model) = self.model(&path)
+                {
+                    graphs.push(model.graph.clone());
+                }
+            }
+        }
+        Ok(self.extract_view(GraphView::union(graphs), &selection))
+    }
+
+    /// Compiles and ingests the change set's own graph, replacing it —
+    /// `view`'s equivalent of `check_change_set`'s first half, minus
+    /// running `check_model`: a view doesn't need SHACL conformance, just
+    /// the current triples, and should reflect the session's latest edits
+    /// whether or not `check` has been run since. Returns the graph
+    /// written and the prepared source (derived prefixes/namespace), so
+    /// callers can resolve `--type`/`--focus` against the same prefixes
+    /// `check_change_set` would use.
+    pub fn ingest_change_set(
+        &mut self,
+        source: &ModelSource,
+        dir: &Path,
+    ) -> Result<(NamedNode, ModelSource), DiagnosticDocument> {
+        let imports: Vec<PathBuf> = source
+            .imports
+            .iter()
+            .map(|entry| dir.join(entry_path(entry)))
+            .collect();
+        self.load_model_tree(&imports, &schema_paths_of(source, dir))?;
+        let prepared = prepare_model(&mut self.files, source, dir)?;
+        let turtle =
+            model_compile::compile_to_turtle(&prepared).map_err(DiagnosticDocument::from_iter)?;
+        let [graph, _retract_graph] = change_set_graphs();
+        self.store.clear_graph(&graph).map_err(to_doc)?;
+        self.ingest(&graph, &turtle)?;
+        Ok((graph, prepared))
+    }
+
+    /// `view` for a REPL/MCP session's change set. Default (`own: false`,
+    /// `model_labels` empty) draws the change set unioned with **every**
+    /// loaded import — the useful default right after a plain `load
+    /// model`, before you've added anything of your own yet. Naming
+    /// `model_labels` narrows to just those imports *alongside* the
+    /// change set, and implies `own` (you don't also need to pass it —
+    /// naming any label already means "not everything"); `own` alone
+    /// with no labels means the change set by itself. See
+    /// `PHASE-8.md`'s scope table.
+    pub fn view_change_set(
+        &mut self,
+        source: &ModelSource,
+        dir: &Path,
+        own: bool,
+        model_labels: &[String],
+        raw: view::RawSelection,
+    ) -> Result<view::ViewGraph, DiagnosticDocument> {
+        let (change_set_graph, prepared) = self.ingest_change_set(source, dir)?;
+        let selection = self.resolve_selection(&prepared, raw)?;
+
+        let mut graphs = vec![change_set_graph];
+        if own || !model_labels.is_empty() {
+            for label in model_labels {
+                let entry = source
+                    .imports
+                    .iter()
+                    .find(|entry| entry_label(entry) == label)
+                    .ok_or_else(|| single(format!("no loaded import has label {label:?}")))?;
+                let path = files::canonical(&dir.join(entry_path(entry)));
+                let model = self.model(&path).ok_or_else(|| {
+                    single(format!("import {label:?} was not found in the workspace"))
+                })?;
+                graphs.push(model.graph.clone());
+            }
+        } else {
+            let import_paths: Vec<PathBuf> = source
+                .imports
+                .iter()
+                .map(|entry| files::canonical(&dir.join(entry_path(entry))))
+                .collect();
+            for path in self.closure_order(&import_paths) {
+                if let Some(model) = self.model(&path) {
+                    graphs.push(model.graph.clone());
+                }
+            }
+        }
+        Ok(self.extract_view(GraphView::union(graphs), &selection))
+    }
+
+    /// Resolves raw `--type`/`--focus` text (bare, or `prefix:Name`/
+    /// `label:id`) against `prepared`'s own derived prefixes/namespace
+    /// into the full IRIs `model::view::extract` needs — the same
+    /// resolution `model_compile.rs` does for Turtle emission, just
+    /// producing plain IRI strings instead of prefixed Turtle text. An
+    /// argument that doesn't resolve (an unknown prefix/label) is
+    /// reported, not silently dropped — unlike a dangling relationship
+    /// endpoint, a `--type`/`--focus` typo has no later check to catch it.
+    fn resolve_selection(
+        &self,
+        prepared: &ModelSource,
+        raw: view::RawSelection,
+    ) -> Result<view::Selection, DiagnosticDocument> {
+        let type_iris = raw
+            .types
+            .iter()
+            .map(|type_name| {
+                resolve_type_iri(prepared, type_name).ok_or_else(|| {
+                    single(format!(
+                        "unknown type {type_name:?} — no such prefix/schema is loaded"
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let focus_iris = raw
+            .focus
+            .iter()
+            .map(|id| {
+                resolve_focus_iri(prepared, id)
+                    .ok_or_else(|| single(format!("unknown import label in {id:?}")))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(view::Selection {
+            type_iris,
+            focus_iris,
+            depth: raw.depth,
+            label_property: raw.label_property,
+        })
+    }
+
+    /// Wraps `view::extract` with this workspace's store and every loaded
+    /// schema's graph as the vocabulary view (for stereotype expansion) —
+    /// the one thing `view_model_file`/`view_change_set` share once
+    /// they've each built their own `data` view.
+    fn extract_view(&self, data: GraphView, selection: &view::Selection) -> view::ViewGraph {
+        let vocab = GraphView::union(self.schemas.iter().map(|s| s.graph.clone()));
+        view::extract(&self.store.store, &data, &vocab, selection)
+    }
+
     /// `gulliver convert schema`: the schema's Turtle, without ingesting or
     /// checking anything.
     pub fn convert_schema(&mut self, path: &Path) -> Result<String, DiagnosticDocument> {
@@ -581,6 +756,42 @@ fn parent(path: &Path) -> &Path {
 /// `imports:` — see `ModelSource::imports`) is all path.
 fn entry_path(raw: &str) -> &str {
     raw.split_once(':').map_or(raw, |(_label, path)| path)
+}
+
+/// The label half of a `schemas:`/`imports:` entry — `"<label>:<path>"`,
+/// or the whole entry when it has no label (legal only for `imports:`).
+fn entry_label(raw: &str) -> &str {
+    raw.split_once(':').map_or(raw, |(label, _path)| label)
+}
+
+/// Resolves a `type:` reference (bare, or `prefix:Name`) to a full IRI
+/// against `prepared`'s own derived `prefixes`/`default` — the plain-IRI
+/// counterpart to `model_compile.rs`'s `resolved_reference`, which
+/// produces prefixed Turtle text instead. `None` if the prefix (or the
+/// implied default) isn't one of `prepared`'s loaded schemas.
+fn resolve_type_iri(prepared: &ModelSource, type_name: &str) -> Option<String> {
+    let (prefix, local) = match type_name.split_once(':') {
+        Some((prefix, local)) => (prefix, local),
+        None => (prepared.default.as_str(), type_name),
+    };
+    prepared
+        .prefixes
+        .get(prefix)
+        .map(|namespace| format!("{namespace}{local}"))
+}
+
+/// Resolves an element/relationship id reference (bare, or `label:id`) to
+/// a full IRI against `prepared`'s own `namespace`/`import_prefixes` —
+/// the plain-IRI counterpart to `model_compile.rs`'s `resolved_endpoint`.
+/// `None` if `label` isn't one of `prepared`'s labeled imports.
+fn resolve_focus_iri(prepared: &ModelSource, id: &str) -> Option<String> {
+    match id.split_once(':') {
+        Some((label, local)) => prepared
+            .import_prefixes
+            .get(label)
+            .map(|namespace| format!("{namespace}{local}")),
+        None => Some(format!("{}{}", prepared.namespace, id)),
+    }
 }
 
 /// One diagnostic per id claimed by more than one loaded file — caught

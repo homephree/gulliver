@@ -326,6 +326,102 @@ fn describe_model_by_a_loaded_label_finds_the_same_content_as_by_path() {
 }
 
 #[test]
+fn describe_resolves_a_schema_label_without_naming_schema_or_model() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+
+    let yaml = session
+        .describe("default")
+        .expect("a loaded schema label should resolve with the unified `describe`");
+    assert!(yaml.contains("id: archimate-lite"));
+}
+
+#[test]
+fn describe_resolves_a_model_label_without_naming_schema_or_model() {
+    let mut session = Session::new();
+    session
+        .load_model(&fixture("hospital-baseline.yaml"), Some("baseline"))
+        .unwrap();
+
+    let yaml = session
+        .describe("baseline")
+        .expect("a loaded import label should resolve with the unified `describe`");
+    assert!(yaml.contains("ambulance-clinician"));
+}
+
+#[test]
+fn describe_resolves_a_session_added_id_without_naming_id() {
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .add_element("actor1", "BusinessActor", BTreeMap::new())
+        .unwrap();
+
+    let yaml = session
+        .describe("actor1")
+        .expect("a session-added id should resolve with the unified `describe`");
+    assert!(yaml.contains("id: actor1"));
+}
+
+#[test]
+fn describe_falls_back_to_a_schema_or_model_path() {
+    let session = Session::new();
+
+    let schema_yaml = session
+        .describe(fixture("archimate-lite.schema.yaml").to_str().unwrap())
+        .expect("an unloaded schema path should still resolve");
+    assert!(schema_yaml.contains("id: archimate-lite"));
+
+    let model_yaml = session
+        .describe(fixture("hospital-baseline.yaml").to_str().unwrap())
+        .expect("an unloaded model path should still resolve");
+    assert!(model_yaml.contains("ambulance-clinician"));
+}
+
+#[test]
+fn describe_reports_clearly_when_nothing_matches() {
+    let session = Session::new();
+    let error = session
+        .describe("nonexistent-thing")
+        .expect_err("an unknown label/id/path should be reported, not silently empty");
+    assert!(error.message.contains("nonexistent-thing"));
+}
+
+#[test]
+fn a_fresh_session_with_no_namespace_set_can_still_add_view_and_check() {
+    // The reported repro: load a schema, add an element of one of its
+    // types, and try to look at or check it — all with no `set
+    // namespace` step at all, which used to crash with a Turtle parse
+    // error ("No scheme found in an absolute IRI") the instant anything
+    // tried to ingest the change set's empty-namespace `@prefix : <> .`.
+    let mut session = Session::new();
+    session
+        .load_schema(&fixture("archimate-lite.schema.yaml"), SchemaLabel::Default)
+        .unwrap();
+    session
+        .add_element(
+            "e1",
+            "ApplicationComponent",
+            [("name".to_string(), vec!["Foo".to_string()])]
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
+
+    session
+        .view(false, &[], gulliver::model::view::RawSelection::default())
+        .expect("a fresh session's own content should be viewable with no namespace set");
+    let summary = session
+        .check()
+        .expect("a fresh session's own content should check cleanly with no namespace set");
+    assert_eq!(summary.element_count, 1);
+}
+
+#[test]
 fn a_session_that_only_imports_a_schemad_model_checks_without_its_own_schema() {
     // The exact reported repro: `load model <path>` then `check`, with
     // no `load schema` at all — the session's own change set adds
