@@ -28,7 +28,7 @@
 //! and dispatcher the MCP server uses. This file is purely line reading,
 //! tokenizing, help and tab completion.
 
-use crate::command::{self, ArgError};
+use crate::command::{self, ArgError, FlagValue};
 use rustyline::completion::{Completer, FilenameCompleter};
 use rustyline::error::ReadlineError;
 use rustyline::highlight::Highlighter;
@@ -130,6 +130,7 @@ impl Completer for GulliverHelper {
     ) -> rustyline::Result<(usize, Vec<String>)> {
         let start = current_word_start(line, pos);
         let words_before: Vec<&str> = line[..start].split_whitespace().collect();
+        let partial = &line[start..pos];
 
         if wants_path_completion(&words_before) {
             let (fname_start, pairs) = self.filename_completer.complete(line, pos, ctx)?;
@@ -137,7 +138,36 @@ impl Completer for GulliverHelper {
             return Ok((fname_start, candidates));
         }
 
-        let partial = &line[start..pos];
+        // Past the path: completing one of this command's own flags, or
+        // (if the previous word was a flag that takes one) that flag's
+        // value.
+        if let Some(spec) = command_spec_past_path(&words_before) {
+            if let Some(flag) = words_before
+                .last()
+                .and_then(|word| spec.flags.iter().find(|flag| flag.name == *word))
+            {
+                return match flag.value {
+                    FlagValue::Path => {
+                        let (fname_start, pairs) =
+                            self.filename_completer.complete(line, pos, ctx)?;
+                        let candidates: Vec<String> =
+                            pairs.into_iter().map(|pair| pair.replacement).collect();
+                        Ok((fname_start, candidates))
+                    }
+                    FlagValue::Enum(values) => Ok((
+                        start,
+                        values
+                            .iter()
+                            .filter(|value| value.starts_with(partial))
+                            .map(|value| value.to_string())
+                            .collect(),
+                    )),
+                    FlagValue::None | FlagValue::Text => Ok((start, Vec::new())),
+                };
+            }
+            return Ok((start, flag_name_candidates(spec, partial)));
+        }
+
         Ok((
             start,
             command_word_candidates(completion_target(&words_before), partial),
@@ -203,6 +233,29 @@ fn wants_path_completion(words_before: &[&str]) -> bool {
     matches!(words_before, ["check"] | ["describe"] | ["view"])
 }
 
+/// The command `words_before` names, once its required path has already
+/// been typed (so what follows is flags) — `None` while still completing
+/// the path itself, or for a command unrecognized this far.
+fn command_spec_past_path(words_before: &[&str]) -> Option<&'static command::CommandSpec> {
+    let (spec, rest) = command::lookup(words_before)?;
+    (!rest.is_empty()).then_some(spec)
+}
+
+/// Flag-name candidates for `spec`, filtered by `partial` — `--` prefix
+/// and all.
+fn flag_name_candidates(spec: &command::CommandSpec, partial: &str) -> Vec<String> {
+    let mut candidates: Vec<String> = spec
+        .flags
+        .iter()
+        .map(|flag| flag.name)
+        .filter(|name| name.starts_with(partial))
+        .map(str::to_string)
+        .collect();
+    candidates.sort();
+    candidates.dedup();
+    candidates
+}
+
 fn dispatch(tokens: &[String]) {
     let words: Vec<&str> = tokens.iter().map(String::as_str).collect();
     if let ["help", rest @ ..] = words.as_slice() {
@@ -253,6 +306,7 @@ struct HelpEntry {
     prefix: &'static [&'static str],
     usage: &'static str,
     description: &'static str,
+    flags: &'static [command::FlagSpec],
 }
 
 /// The REPL's own commands — everything else is a command from
@@ -262,12 +316,14 @@ const REPL_ONLY: &[HelpEntry] = &[
         prefix: &["help"],
         usage: "help [command...]",
         description: "Lists every command, or (given one, e.g. `help view`) shows that \
-                       command's own usage and description.",
+                       command's own usage, description, and flags.",
+        flags: &[],
     },
     HelpEntry {
         prefix: &["quit"],
         usage: "quit / exit",
         description: "Ends the session.",
+        flags: &[],
     },
 ];
 
@@ -280,6 +336,7 @@ fn help_entries() -> impl Iterator<Item = HelpEntry> {
             prefix: spec.words,
             usage: spec.usage,
             description: spec.description,
+            flags: spec.flags,
         })
         .chain(REPL_ONLY.iter().copied())
 }
@@ -325,6 +382,13 @@ fn print_help(rest: &[&str]) {
         HelpLookup::Entry(entry) => {
             println!("{}", entry.usage);
             println!("{}", entry.description);
+            if !entry.flags.is_empty() {
+                println!();
+                println!("Flags:");
+                for flag in entry.flags {
+                    println!("  {:<17} {}", flag.name, flag.description);
+                }
+            }
         }
         HelpLookup::Menu(entries) => {
             for entry in entries {
@@ -431,5 +495,45 @@ mod tests {
     #[test]
     fn wants_path_completion_never_fires_under_a_help_prefix() {
         assert!(!wants_path_completion(&["help", "check"]));
+    }
+
+    #[test]
+    fn command_spec_past_path_is_none_while_still_typing_the_path() {
+        assert!(command_spec_past_path(&["view"]).is_none());
+        assert!(command_spec_past_path(&["bogus"]).is_none());
+    }
+
+    #[test]
+    fn command_spec_past_path_fires_once_the_path_is_given() {
+        let spec = command_spec_past_path(&["view", "x.yaml"]).unwrap();
+        assert_eq!(spec.tool, "view");
+        let spec = command_spec_past_path(&["check", "x.yaml", "--schema"]).unwrap();
+        assert_eq!(spec.tool, "check");
+    }
+
+    #[test]
+    fn flag_name_candidates_completes_views_own_flags() {
+        let spec = command_spec_past_path(&["view", "x.yaml"]).unwrap();
+        assert_eq!(
+            flag_name_candidates(spec, "--f"),
+            vec!["--focus", "--format"]
+        );
+        assert!(flag_name_candidates(spec, "--bogus").is_empty());
+    }
+
+    #[test]
+    fn flag_name_candidates_is_empty_for_a_flagless_command() {
+        let spec = command_spec_past_path(&["describe", "x.yaml"]).unwrap();
+        assert!(flag_name_candidates(spec, "").is_empty());
+    }
+
+    #[test]
+    fn format_flag_is_an_enum_offering_its_three_values() {
+        let spec = command_spec_past_path(&["view", "x.yaml"]).unwrap();
+        let format_flag = spec.flags.iter().find(|f| f.name == "--format").unwrap();
+        let FlagValue::Enum(values) = format_flag.value else {
+            panic!("--format should be an enum flag");
+        };
+        assert_eq!(values, &["text", "dot", "mermaid"]);
     }
 }

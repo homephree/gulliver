@@ -97,14 +97,35 @@ pub enum ArgError {
     Invalid(String),
 }
 
+/// One flag a command accepts — enough to print it in `help` and to
+/// drive REPL tab completion (both the flag name itself, and, for
+/// `Enum`, its value).
+pub struct FlagSpec {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub value: FlagValue,
+}
+
+pub enum FlagValue {
+    /// A boolean switch — no value follows (`--own`).
+    None,
+    /// A path — completes via the filename completer.
+    Path,
+    /// One of a fixed set — completes against these.
+    Enum(&'static [&'static str]),
+    /// Free text — no special completion offered for the value.
+    Text,
+}
+
 /// One command, described once: its MCP tool name, its REPL words, the
-/// prose both front ends show, and how each front end's input becomes a
-/// `Command`.
+/// prose both front ends show, its flags, and how each front end's input
+/// becomes a `Command`.
 pub struct CommandSpec {
     pub tool: &'static str,
     pub words: &'static [&'static str],
     pub usage: &'static str,
     pub description: &'static str,
+    pub flags: &'static [FlagSpec],
     /// Parses the typed arguments after `words`.
     pub from_words: fn(&[&str]) -> Result<Command, ArgError>,
     /// Parses a tool call's JSON arguments.
@@ -121,6 +142,7 @@ macro_rules! spec {
         usage: $usage:literal,
         args: $args:ty,
         description: $description:literal,
+        flags: $flags:expr,
         from_words: $from_words:expr,
         from_json: $from_json:expr $(,)?
     ) => {
@@ -129,6 +151,7 @@ macro_rules! spec {
             words: &[$($word),+],
             usage: $usage,
             description: $description,
+            flags: $flags,
             from_words: $from_words,
             from_json: $from_json,
             #[cfg(feature = "mcp")]
@@ -136,6 +159,57 @@ macro_rules! spec {
         }
     };
 }
+
+const FORMAT_VALUES: &[&str] = &["text", "dot", "mermaid"];
+
+const SCHEMA_FLAG: FlagSpec = FlagSpec {
+    name: "--schema",
+    description: "Schemas to check against, in addition to whatever the file names itself — a \
+                  file, or a directory of them. Repeatable. Only matters for a hand-authored \
+                  `.ttl`/`.turtle` model, which has no `schemas:` field of its own to declare \
+                  this in.",
+    value: FlagValue::Path,
+};
+
+const CHECK_FLAGS: &[FlagSpec] = &[SCHEMA_FLAG];
+
+const VIEW_FLAGS: &[FlagSpec] = &[
+    FlagSpec {
+        name: "--own",
+        description: "Draw only `path`'s own graph — by default, `view` draws it unioned with \
+                      its whole resolved import closure.",
+        value: FlagValue::None,
+    },
+    SCHEMA_FLAG,
+    FlagSpec {
+        name: "--type",
+        description: "Keep only elements of this type (or a stereotype/subclass of it) — \
+                      repeatable. A relationship survives only if both its endpoints do.",
+        value: FlagValue::Text,
+    },
+    FlagSpec {
+        name: "--focus",
+        description: "BFS start point(s) — repeatable. Omitted draws everything the scope/type \
+                      filters leave.",
+        value: FlagValue::Text,
+    },
+    FlagSpec {
+        name: "--depth",
+        description: "Hop limit from `--focus`; only meaningful alongside it.",
+        value: FlagValue::Text,
+    },
+    FlagSpec {
+        name: "--label-property",
+        description: "A property whose value becomes each node's label, falling back to its \
+                      own id when absent or unset.",
+        value: FlagValue::Text,
+    },
+    FlagSpec {
+        name: "--format",
+        description: "\"text\" (YAML, default), \"dot\" (Graphviz), or \"mermaid\".",
+        value: FlagValue::Enum(FORMAT_VALUES),
+    },
+];
 
 pub const COMMANDS: &[CommandSpec] = &[
     spec! {
@@ -147,6 +221,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                       the same check `gulliver schema`/`gulliver model` run from the CLI. \
                       --schema (repeatable) only matters for a hand-authored `.ttl`/`.turtle` \
                       model, which has no `schemas:` field of its own to declare this in.",
+        flags: CHECK_FLAGS,
         from_words: |args| {
             if args.is_empty() {
                 return Err(ArgError::Usage);
@@ -165,6 +240,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         description: "Shows a schema's or model's own declared content as YAML (a `.ttl` \
                       file's raw text, as-is) — auto-detecting which kind `path` is — without \
                       checking it, and without resolving a model's own `imports:`.",
+        flags: &[],
         from_words: |args| one(args).map(|path| Command::Describe(DescribeArgs { path })),
         from_json: |value| json(value).map(Command::Describe),
     },
@@ -180,6 +256,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                       `path`'s own graph. --type keeps only elements of that type (or a \
                       stereotype/subclass of it) and the relationships between kept elements; \
                       --focus/--depth then restricts to the reachable neighborhood.",
+        flags: VIEW_FLAGS,
         from_words: |args| {
             if args.is_empty() {
                 return Err(ArgError::Usage);
@@ -353,6 +430,31 @@ mod tests {
         let words: HashSet<_> = COMMANDS.iter().map(|spec| spec.words).collect();
         assert_eq!(tools.len(), COMMANDS.len());
         assert_eq!(words.len(), COMMANDS.len());
+    }
+
+    #[test]
+    fn every_flag_has_a_name_and_a_description_and_flag_names_are_unique_per_command() {
+        for spec in COMMANDS {
+            let names: HashSet<&str> = spec.flags.iter().map(|flag| flag.name).collect();
+            assert_eq!(
+                names.len(),
+                spec.flags.len(),
+                "{:?} has duplicate flag names",
+                spec.tool
+            );
+            for flag in spec.flags {
+                assert!(
+                    flag.name.starts_with("--"),
+                    "{:?} doesn't look like a flag",
+                    flag.name
+                );
+                assert!(
+                    !flag.description.is_empty(),
+                    "{} has no description",
+                    flag.name
+                );
+            }
+        }
     }
 
     #[test]
