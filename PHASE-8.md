@@ -188,8 +188,13 @@ everywhere else.
 (imports, schemas — `Workspace::loaded_paths`) changes (`src/live.rs`). It
 polls modification times every 500ms (no filesystem-events dependency) and
 re-reads after a 150ms settle. A bad edit doesn't stop it: the diagnostics
-are reported and the last good output stays. It never returns — Ctrl-C
-stops it (in the REPL that ends the session too).
+are reported and the last good output stays. It runs until Ctrl-C, which
+ends the live view and *returns* — to the shell, or to the REPL prompt —
+rather than killing the process. (Rust's std has no signal handling, so on
+unix `live::interrupt` makes a few lines of FFI to `signal(2)` with a handler
+that only stores to an atomic, instead of adding a crate; elsewhere Ctrl-C
+keeps its default behaviour. Stopping also shuts the server down — accept
+loop, port, open event streams — so the REPL can start another.)
 
 Two outputs, deliberately different:
 
@@ -202,7 +207,9 @@ Two outputs, deliberately different:
   dependency — serves the page, and the page opens an `EventSource` to
   `/events` (Server-Sent Events). When a render finishes the server bumps a
   version and announces it; the page reloads only if its baked-in version
-  differs. A failed render keeps the last good diagram and shows the error
+  differs. Until mermaid.js (from a CDN) has drawn the diagram the page
+  shows "Drawing diagram…" rather than a blank page or raw Mermaid source,
+  and reports a failure to draw instead of waiting forever. A failed render keeps the last good diagram and shows the error
   in a banner above it. `--port <n>` picks a port (default: any free one);
   the browser opens automatically unless `--no-open`, the way Jupyter does
   (it launches the platform's own opener: `open`/`xdg-open`/`start`). The

@@ -217,7 +217,7 @@ pub struct ViewOptions {
     /// Write the rendering here (atomically) instead of returning it. A
     /// static file: it never refreshes itself.
     pub save_to: Option<PathBuf>,
-    /// Never return: watch `path` and everything it loaded, and redo the
+    /// Keep running until Ctrl-C: watch `path` and everything it loaded, and redo the
     /// view whenever any of them changes. See `live::run`.
     pub live: bool,
     /// Implies `live`, and serves the diagram as a self-refreshing page on
@@ -231,11 +231,12 @@ pub struct ViewOptions {
 
 /// `gulliver view <path>`: draws `path` (Roadmap item 8; design record
 /// `PHASE-8.md`). Returns the rendering — or, with `save_to`, writes it
-/// there and returns a one-line note. With `live` or `serve`, never
-/// returns (see `live::run`).
+/// there and returns a one-line note. With `live` or `serve`, runs until
+/// Ctrl-C (see `live::run`), then returns an empty string.
 pub fn run_view_command(path: &Path, options: &ViewOptions) -> Result<String, DiagnosticDocument> {
     if options.live || options.serve {
         live::run(path, options);
+        return Ok(String::new());
     }
     let rendered = render_view_once(path, options)?;
     match &options.save_to {
@@ -284,11 +285,6 @@ pub(crate) fn render_view_once(
         mermaid: model::view::to_mermaid(&graph),
         loaded: workspace.loaded_paths(),
     })
-}
-
-/// `view <path> --live`/`--serve`: never returns. See `live::run`.
-pub fn run_view_live(path: &Path, options: &ViewOptions) -> ! {
-    live::run(path, options)
 }
 
 /// Writes `text` to a sibling temp file, then renames it into place — the
@@ -531,7 +527,7 @@ mod tests {
         .expect("should render");
         assert!(note.starts_with("wrote "));
         let page = std::fs::read_to_string(&target).unwrap();
-        assert!(page.contains("<pre class=\"mermaid\">"));
+        assert!(page.contains("class=\"mermaid\""));
         assert!(!page.contains("http-equiv"), "only --live adds the refresh");
         assert!(
             !target

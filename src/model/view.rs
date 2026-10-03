@@ -393,15 +393,34 @@ pub fn html_page(mermaid_text: &str, served: Option<&ServedPage>) -> String {
         ),
         None => (String::new(), String::new()),
     };
+    // The diagram only appears once mermaid.js has downloaded and drawn it,
+    // which can take a moment (it comes from a CDN). Until then show a
+    // status line rather than a blank page or the raw Mermaid source, and
+    // report a render failure instead of leaving that status up forever.
+    let draw = if mermaid_text.trim().is_empty() {
+        "status.remove();\n"
+    } else {
+        "try {\n\
+         \x20 const { default: mermaid } = await import(\"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\");\n\
+         \x20 mermaid.initialize({ startOnLoad: false });\n\
+         \x20 await mermaid.run({ nodes: [diagram] });\n\
+         \x20 diagram.style.visibility = \"visible\";\n\
+         \x20 status.remove();\n\
+         } catch (error) {\n\
+         \x20 status.textContent = \"Could not draw the diagram (is mermaid.js reachable?): \" + error;\n\
+         \x20 diagram.style.visibility = \"visible\";\n\
+         }\n"
+    };
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <title>Gulliver view</title>\n\
          <style>body {{ font-family: system-ui, sans-serif; margin: 1.5rem; }}</style>\n\
-         </head>\n<body>\n{banner}<pre class=\"mermaid\">\n{mermaid}</pre>\n\
+         </head>\n<body>\n{banner}<p id=\"status\">Drawing diagram…</p>\n\
+         <pre class=\"mermaid\" id=\"diagram\" style=\"visibility:hidden\">\n{mermaid}</pre>\n\
          <script type=\"module\">\n\
-         import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\";\n\
-         mermaid.initialize({{ startOnLoad: true }});\n\
-         </script>\n{script}</body>\n</html>\n"
+         const status = document.getElementById(\"status\");\n\
+         const diagram = document.getElementById(\"diagram\");\n\
+         {draw}</script>\n{script}</body>\n</html>\n"
     )
 }
 
@@ -591,8 +610,12 @@ mod tests {
         let (store, data) = store_with_view(HOSPITAL);
         let graph = extract(&store, &data, &GraphView::default(), &Selection::default());
         let page = to_html(&graph);
-        assert!(page.contains("<pre class=\"mermaid\">"));
+        assert!(page.contains("class=\"mermaid\""));
         assert!(page.contains("flowchart TD"));
+        assert!(
+            page.contains("Drawing diagram"),
+            "status shown until mermaid has drawn"
+        );
         assert!(!page.contains("EventSource"));
         assert!(!page.contains("http-equiv"));
     }

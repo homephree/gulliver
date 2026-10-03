@@ -90,7 +90,7 @@ pub struct ViewArgs {
     #[cfg_attr(feature = "mcp", schemars(skip))]
     pub save_to: Option<String>,
     /// REPL only: keep running, redoing the view whenever `path` or
-    /// anything it loads changes. Not offered over MCP (it never returns).
+    /// anything it loads changes. Not offered over MCP (it runs until interrupted).
     #[serde(default)]
     #[cfg_attr(feature = "mcp", schemars(skip))]
     pub live: bool,
@@ -243,7 +243,7 @@ const VIEW_FLAGS: &[FlagSpec] = &[
         name: "--live",
         description: "Keep running: watch `path` and everything it loads (imports, schemas) \
                       and redo the view whenever any of them changes — to stdout, or to \
-                      `--save-to`. Ctrl-C stops it (in the REPL that ends the session too). \
+                      `--save-to`. Ctrl-C stops it and returns you to the prompt. \
                       The saved file is static; use `--serve` for a page that refreshes itself.",
         value: FlagValue::None,
     },

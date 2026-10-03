@@ -17,12 +17,16 @@
 //! requests whose `Host` isn't `127.0.0.1`/`localhost`, so neither another
 //! machine nor a hostile web page (DNS rebinding) can read your model's
 //! rendering.
+//!
+//! **Stopping.** Ctrl-C ends the live view and *returns* (to the shell, or to
+//! the REPL prompt) rather than killing the process: see `interrupt`.
 
 use crate::model::view::{ServedPage, html_page};
 use crate::{ViewOptions, render_view_once, render_yaml, write_atomically};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -39,8 +43,9 @@ fn stamp(path: &Path) -> FileStamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Runs until the process is stopped (Ctrl-C).
-pub fn run(path: &Path, options: &ViewOptions) -> ! {
+/// Runs until interrupted (Ctrl-C), then shuts the server down and returns.
+pub fn run(path: &Path, options: &ViewOptions) {
+    let _interrupts = interrupt::catch();
     let server = options.serve.then(|| {
         Server::start(options.port.unwrap_or(0)).unwrap_or_else(|error| {
             eprintln!("failed to start the server: {error}");
@@ -90,12 +95,30 @@ pub fn run(path: &Path, options: &ViewOptions) -> ! {
         }
 
         let before: Vec<FileStamp> = watched.iter().map(|p| stamp(p)).collect();
-        loop {
-            std::thread::sleep(POLL);
-            if watched.iter().map(|p| stamp(p)).ne(before.iter().copied()) {
-                std::thread::sleep(SETTLE);
-                break;
+        if !wait_for_change(&watched, &before) {
+            break;
+        }
+    }
+
+    if let Some((shared, _)) = &server {
+        shared.stop();
+    }
+    eprintln!("stopped");
+}
+
+/// Blocks until one of `watched` differs from `before` (`true`), or Ctrl-C
+/// arrives (`false`).
+fn wait_for_change(watched: &[PathBuf], before: &[FileStamp]) -> bool {
+    loop {
+        for _ in 0..5 {
+            std::thread::sleep(POLL / 5);
+            if interrupt::requested() {
+                return false;
             }
+        }
+        if watched.iter().map(|p| stamp(p)).ne(before.iter().copied()) {
+            std::thread::sleep(SETTLE);
+            return true;
         }
     }
 }
@@ -112,6 +135,7 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    stopped: AtomicBool,
 }
 
 impl Shared {
@@ -125,6 +149,17 @@ impl Shared {
         state.error = error;
         state.version += 1;
         self.changed.notify_all();
+    }
+
+    /// Ends the server: the accept loop returns (releasing the port) and
+    /// every open event stream wakes up and closes.
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.changed.notify_all();
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
     }
 
     fn page(&self) -> String {
@@ -152,12 +187,25 @@ impl Server {
                 error: None,
             }),
             changed: Condvar::new(),
+            stopped: AtomicBool::new(false),
         });
+        // Non-blocking so the accept loop can notice `stop()`.
+        listener.set_nonblocking(true)?;
         let accepting = Arc::clone(&shared);
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let shared = Arc::clone(&accepting);
-                std::thread::spawn(move || handle(stream, &shared));
+            while !accepting.is_stopped() {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        // Accepted sockets can inherit the listener's
+                        // non-blocking mode (macOS does).
+                        if stream.set_nonblocking(false).is_err() {
+                            continue;
+                        }
+                        let shared = Arc::clone(&accepting);
+                        std::thread::spawn(move || handle(stream, &shared));
+                    }
+                    Err(_) => std::thread::sleep(Duration::from_millis(50)),
+                }
             }
         });
         Ok((shared, address))
@@ -257,7 +305,7 @@ fn stream_events(stream: &mut TcpStream, shared: &Shared) -> std::io::Result<()>
          Connection: keep-alive\r\n\r\n"
     )?;
     let mut last_sent: Option<u64> = None;
-    loop {
+    while !shared.is_stopped() {
         let version = {
             let mut state = shared.state.lock().expect("state lock poisoned");
             if last_sent == Some(state.version) {
@@ -276,6 +324,60 @@ fn stream_events(stream: &mut TcpStream, shared: &Shared) -> std::io::Result<()>
         }
         stream.flush()?;
         last_sent = Some(version);
+    }
+    Ok(())
+}
+
+/// Catching Ctrl-C so it stops a live view without killing the process
+/// (which, in the REPL, is the whole session). Rust's standard library has
+/// no signal handling, so on unix this is a few lines of FFI to `signal(2)`
+/// rather than a new dependency; the handler only stores to an atomic,
+/// which is async-signal-safe. Elsewhere Ctrl-C keeps its default
+/// behaviour and ends the process.
+mod interrupt {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    pub fn requested() -> bool {
+        REQUESTED.load(Ordering::SeqCst)
+    }
+
+    /// Restores the previous behaviour when dropped.
+    pub struct Guard;
+
+    #[cfg(unix)]
+    pub fn catch() -> Guard {
+        unsafe extern "C" {
+            fn signal(signum: i32, handler: usize) -> usize;
+        }
+        const SIGINT: i32 = 2;
+        extern "C" fn on_sigint(_signum: i32) {
+            REQUESTED.store(true, Ordering::SeqCst);
+        }
+        REQUESTED.store(false, Ordering::SeqCst);
+        // SAFETY: `on_sigint` has the C signature `signal` expects and only
+        // performs an atomic store.
+        unsafe { signal(SIGINT, on_sigint as extern "C" fn(i32) as usize) };
+        Guard
+    }
+
+    #[cfg(unix)]
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe extern "C" {
+                fn signal(signum: i32, handler: usize) -> usize;
+            }
+            const SIGINT: i32 = 2;
+            const SIG_DFL: usize = 0;
+            // SAFETY: restoring the default disposition.
+            unsafe { signal(SIGINT, SIG_DFL) };
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub fn catch() -> Guard {
+        Guard
     }
 }
 
@@ -362,5 +464,28 @@ mod tests {
             seen.push_str(&String::from_utf8_lossy(&chunk[..n]));
         }
         assert!(seen.contains("text/event-stream"));
+    }
+
+    #[test]
+    fn stopping_the_server_releases_its_port_and_closes_event_streams() {
+        let (shared, address) = Server::start(0).unwrap();
+        shared.update(Some(String::new()), None);
+
+        let mut events = TcpStream::connect(address).unwrap();
+        events
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        write!(events, "GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut chunk = [0u8; 256];
+        assert!(events.read(&mut chunk).unwrap() > 0, "headers arrive first");
+
+        shared.stop();
+        std::thread::sleep(Duration::from_millis(300));
+
+        // The open event stream was closed by the server...
+        let mut rest = Vec::new();
+        let _ = events.read_to_end(&mut rest);
+        // ...and nothing is listening any more.
+        assert!(TcpStream::connect(address).is_err());
     }
 }
