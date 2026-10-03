@@ -227,7 +227,7 @@ pub fn run_view_command(path: &Path, options: &ViewOptions) -> Result<String, Di
     if options.live {
         run_view_live(path, options);
     }
-    let (text, _) = render_view_once(path, options, None)?;
+    let (text, _, _) = render_view_once(path, options, None)?;
     match &options.save_to {
         Some(target) => {
             write_atomically(target, &text)?;
@@ -238,12 +238,15 @@ pub fn run_view_command(path: &Path, options: &ViewOptions) -> Result<String, Di
 }
 
 /// One rendering of `path`, plus every file it loaded (for `--live` to
-/// watch). `refresh_secs` only affects the `html` format.
+/// watch). `live_sidecar` (the sidecar's file name) only matters for the
+/// `html` format: it wires the page to poll that sidecar for changes, and
+/// the sidecar's content comes back as the third element for the caller to
+/// write next to the page.
 fn render_view_once(
     path: &Path,
     options: &ViewOptions,
-    refresh_secs: Option<u32>,
-) -> Result<(String, Vec<PathBuf>), DiagnosticDocument> {
+    live_sidecar: Option<&str>,
+) -> Result<(String, Vec<PathBuf>, Option<String>), DiagnosticDocument> {
     let mut workspace = Workspace::new()?;
     let raw = model::view::RawSelection {
         types: options.types.clone(),
@@ -257,11 +260,22 @@ fn render_view_once(
         options.own,
         raw,
     )?;
+    let mut sidecar_script = None;
     let text = match options.format.as_str() {
-        "html" => model::view::to_html(&graph, refresh_secs),
+        "html" => match live_sidecar {
+            Some(sidecar) => {
+                let live = model::view::LiveReload {
+                    version: model::view::live_version(&graph),
+                    sidecar: sidecar.to_string(),
+                };
+                sidecar_script = Some(model::view::live_sidecar_script(&live.version));
+                model::view::to_html(&graph, Some(&live))
+            }
+            None => model::view::to_html(&graph, None),
+        },
         format => render_view(&graph, format)?,
     };
-    Ok((text, workspace.loaded_paths()))
+    Ok((text, workspace.loaded_paths(), sidecar_script))
 }
 
 /// How often `view --live` checks the watched files' modification times.
@@ -286,20 +300,38 @@ fn stamp(path: &Path) -> FileStamp {
 /// mid-edit) prints its diagnostics to stderr and leaves the last good
 /// output in place; the next save tries again. Output goes to `save_to`
 /// (rewritten atomically, so a browser never reads half a file) or stdout.
-/// The `html` format adds a 2-second meta-refresh while live, so a browser
-/// tab pointed at the saved file follows along.
+/// With `--format html`, a sidecar `<save-to>.version.js` is written next to
+/// the page; the page polls it and reloads only when the diagram changed.
 pub fn run_view_live(path: &Path, options: &ViewOptions) -> ! {
+    let sidecar_name = options.save_to.as_ref().and_then(|target| {
+        let mut name = target.file_name()?.to_os_string();
+        name.push(".version.js");
+        Some(name)
+    });
     let mut watched: Vec<PathBuf> = vec![path.to_path_buf()];
     let mut announced = false;
     loop {
-        match render_view_once(path, options, Some(2)) {
-            Ok((text, loaded)) => {
+        let sidecar_arg = sidecar_name.as_ref().and_then(|name| name.to_str());
+        match render_view_once(path, options, sidecar_arg) {
+            Ok((text, loaded, sidecar_script)) => {
                 watched = std::iter::once(path.to_path_buf()).chain(loaded).collect();
                 match &options.save_to {
-                    Some(target) => match write_atomically(target, &text) {
-                        Ok(()) => eprintln!("wrote {}", target.display()),
-                        Err(error) => eprint!("{}", render_yaml(&error)),
-                    },
+                    Some(target) => {
+                        // Page first, then the sidecar that tells open tabs
+                        // to reload — so a tab never reloads into stale HTML.
+                        let written = write_atomically(target, &text).and_then(|()| {
+                            match (&sidecar_name, &sidecar_script) {
+                                (Some(name), Some(script)) => {
+                                    write_atomically(&target.with_file_name(name), script)
+                                }
+                                _ => Ok(()),
+                            }
+                        });
+                        match written {
+                            Ok(()) => eprintln!("wrote {}", target.display()),
+                            Err(error) => eprint!("{}", render_yaml(&error)),
+                        }
+                    }
                     None => print!("{text}"),
                 }
                 if !announced {

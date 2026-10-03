@@ -194,8 +194,13 @@ prints its diagnostics to stderr and leaves the last good output in place.
 It never returns — Ctrl-C stops it (in the REPL that ends the session too).
 `--format html` is a plain page with the Mermaid text in a
 `<pre class="mermaid">` and mermaid.js from a CDN (so the first load needs
-network); live mode adds a 2-second `<meta http-equiv="refresh">` so a
-browser tab follows the file. Both `--live` and `--save-to` are CLI/REPL
+network). In live mode a sidecar `<save-to>.version.js` (one line announcing
+a hash of the diagram) is written after the page; the page polls it once a
+second via a `<script src>` — `fetch`/XHR are blocked on `file://` pages,
+a sibling script isn't — and reloads only when the version differs. (An
+earlier version used an unconditional `<meta http-equiv="refresh">`, which
+reloaded and re-rendered every 2s whether or not anything had changed, and
+visibly "cycled" in Safari on larger diagrams.) Both `--live` and `--save-to` are CLI/REPL
 only: over MCP, `view` returns the text and writes nothing (rejected with
 an error, and hidden from the tool's schema). This replaces 8b's
 "re-run `view show` and reload the tab" loop with something automatic.

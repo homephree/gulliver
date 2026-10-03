@@ -346,26 +346,73 @@ pub fn to_mermaid(graph: &ViewGraph) -> String {
     out
 }
 
+/// Wires a page to a sidecar file so `view --live` can reload it only
+/// when the diagram actually changed (see `to_html`).
+pub struct LiveReload {
+    /// Identifies this rendering — changes iff the diagram does.
+    pub version: String,
+    /// File name (next to the page) of the script that announces the
+    /// current version.
+    pub sidecar: String,
+}
+
+/// `version` for a rendering: a hash of its Mermaid text, so it changes iff
+/// the diagram does.
+pub fn live_version(graph: &ViewGraph) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    to_mermaid(graph).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// The sidecar's content: a one-line script announcing the current version.
+pub fn live_sidecar_script(version: &str) -> String {
+    format!("window.gulliverVersion = \"{version}\";\n")
+}
+
 /// A plain, self-contained HTML page embedding `to_mermaid`'s text,
 /// rendered in the browser by mermaid.js (loaded from a CDN — the page
-/// needs network access the first time, nothing else). `refresh_secs`
-/// adds a `<meta http-equiv="refresh">`, which is what lets `view --live`
-/// feed a browser tab: the file is rewritten on every change, the tab
-/// reloads itself.
-pub fn to_html(graph: &ViewGraph, refresh_secs: Option<u32>) -> String {
-    let refresh = refresh_secs
-        .map(|secs| format!("<meta http-equiv=\"refresh\" content=\"{secs}\">\n"))
+/// needs network access the first time, nothing else).
+///
+/// With `live`, the page polls its sidecar once a second and reloads only
+/// when the announced version differs from the one baked into the page.
+/// That is a `<script src>` rather than `fetch`/XHR because browsers
+/// refuse those on `file://` pages, but happily load a sibling script; and
+/// it replaces an earlier unconditional `<meta http-equiv="refresh">`,
+/// which reloaded (re-downloading and re-rendering) every few seconds
+/// whether or not anything had changed.
+pub fn to_html(graph: &ViewGraph, live: Option<&LiveReload>) -> String {
+    let reload = live
+        .map(|live| {
+            format!(
+                "<script>\n\
+                 const mine = {version:?};\n\
+                 setInterval(() => {{\n\
+                 \x20 const probe = document.createElement(\"script\");\n\
+                 \x20 probe.src = {sidecar:?} + \"?t=\" + Date.now();\n\
+                 \x20 probe.onload = () => {{\n\
+                 \x20   if (window.gulliverVersion && window.gulliverVersion !== mine) location.reload();\n\
+                 \x20   probe.remove();\n\
+                 \x20 }};\n\
+                 \x20 probe.onerror = () => probe.remove();\n\
+                 \x20 document.head.appendChild(probe);\n\
+                 }}, 1000);\n\
+                 </script>\n",
+                version = live.version,
+                sidecar = live.sidecar
+            )
+        })
         .unwrap_or_default();
     let mermaid = escape_html(&to_mermaid(graph));
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n{refresh}\
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <title>Gulliver view</title>\n\
          <style>body {{ font-family: system-ui, sans-serif; margin: 1.5rem; }}</style>\n\
          </head>\n<body>\n<pre class=\"mermaid\">\n{mermaid}</pre>\n\
          <script type=\"module\">\n\
          import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\";\n\
          mermaid.initialize({{ startOnLoad: true }});\n\
-         </script>\n</body>\n</html>\n"
+         </script>\n{reload}</body>\n</html>\n"
     )
 }
 
@@ -551,14 +598,30 @@ mod tests {
     }
 
     #[test]
-    fn html_embeds_escaped_mermaid_and_optionally_refreshes() {
+    fn html_embeds_escaped_mermaid_and_optionally_polls_for_changes() {
         let (store, data) = store_with_view(HOSPITAL);
         let graph = extract(&store, &data, &GraphView::default(), &Selection::default());
         let page = to_html(&graph, None);
         assert!(page.contains("<pre class=\"mermaid\">"));
         assert!(page.contains("flowchart TD"));
-        assert!(!page.contains("http-equiv"));
-        assert!(to_html(&graph, Some(2)).contains("http-equiv=\"refresh\" content=\"2\""));
+        assert!(!page.contains("setInterval"));
+        assert!(
+            !page.contains("http-equiv"),
+            "no blind meta-refresh any more"
+        );
+        let live = LiveReload {
+            version: live_version(&graph),
+            sidecar: "out.html.version.js".to_string(),
+        };
+        let live_page = to_html(&graph, Some(&live));
+        assert!(live_page.contains(&live.version));
+        assert!(live_page.contains("out.html.version.js"));
+        assert!(live_page.contains("location.reload()"));
+        assert_eq!(
+            live_version(&graph),
+            live.version,
+            "stable for an unchanged graph"
+        );
     }
 
     #[test]
