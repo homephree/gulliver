@@ -258,6 +258,7 @@ gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing 
 gulliver convert schema archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
 gulliver view health-care.yaml                  # draws a diagram (Phase 8) — see `PHASE-8.md`
+gulliver view m.yaml --format html --save-to out.html --live   # re-renders whenever m.yaml, its imports or schemas change; open out.html in a browser (it self-refreshes); Ctrl-C stops it
 gulliver repl                                   # interactive prompt for check/describe/view
 gulliver mcp                                    # MCP stdio server (needs --features mcp)
 gulliver doc [topic]

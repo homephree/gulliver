@@ -182,6 +182,24 @@ everywhere else.
 
 </details>
 
+## Live mode and HTML output (built after 8a)
+
+`view <path> --live [--save-to <file>]` re-renders whenever `path` *or any
+file it loaded* (imports, schemas — `Workspace::loaded_paths`) changes, so
+you can edit a model and watch the diagram follow. It polls modification
+times every 500ms (no filesystem-events dependency), re-reads after a
+150ms settle, writes `--save-to` atomically (temp file + rename, so a
+browser never sees half a file), and survives a bad edit: a failed render
+prints its diagnostics to stderr and leaves the last good output in place.
+It never returns — Ctrl-C stops it (in the REPL that ends the session too).
+`--format html` is a plain page with the Mermaid text in a
+`<pre class="mermaid">` and mermaid.js from a CDN (so the first load needs
+network); live mode adds a 2-second `<meta http-equiv="refresh">` so a
+browser tab follows the file. Both `--live` and `--save-to` are CLI/REPL
+only: over MCP, `view` returns the text and writes nothing (rejected with
+an error, and hidden from the tool's schema). This replaces 8b's
+"re-run `view show` and reload the tab" loop with something automatic.
+
 ## 8c — query-based selection (deferred)
 
 `--type`/`--focus`/`--depth` is v1's *whole* selection surface, deliberately

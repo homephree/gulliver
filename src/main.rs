@@ -124,9 +124,20 @@ struct ViewArgs {
     /// its own id when absent or unset.
     #[arg(short, long = "label-property")]
     label_property: Option<String>,
-    /// "text" (YAML, default), "dot" (Graphviz), or "mermaid".
+    /// "text" (YAML, default), "dot" (Graphviz), "mermaid", or "html"
+    /// (a plain page embedding the Mermaid diagram, rendered by mermaid.js
+    /// from a CDN).
     #[arg(long, default_value = "text")]
     format: String,
+    /// Write the rendering to this file (atomically) instead of stdout.
+    #[arg(long = "save-to")]
+    save_to: Option<String>,
+    /// Keep running: watch `path` and everything it loads (imports,
+    /// schemas) and redo the view whenever any of them changes. Stop with
+    /// Ctrl-C. Pair with `--save-to out.html --format html` and open the
+    /// file in a browser — it refreshes itself.
+    #[arg(long)]
+    live: bool,
 }
 
 #[derive(Subcommand)]
@@ -256,13 +267,17 @@ fn run_doc(topic: Option<&str>) -> ExitCode {
 fn run_view(args: &ViewArgs) -> ExitCode {
     run_convert(gulliver::run_view_command(
         Path::new(&args.path),
-        &args.schemas,
-        args.own,
-        args.types.clone(),
-        args.focus.clone(),
-        args.depth,
-        args.label_property.clone(),
-        &args.format,
+        &gulliver::ViewOptions {
+            schemas: args.schemas.clone(),
+            own: args.own,
+            types: args.types.clone(),
+            focus: args.focus.clone(),
+            depth: args.depth,
+            label_property: args.label_property.clone(),
+            format: args.format.clone(),
+            save_to: args.save_to.as_ref().map(std::path::PathBuf::from),
+            live: args.live,
+        },
     ))
 }
 

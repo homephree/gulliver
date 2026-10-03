@@ -346,6 +346,37 @@ pub fn to_mermaid(graph: &ViewGraph) -> String {
     out
 }
 
+/// A plain, self-contained HTML page embedding `to_mermaid`'s text,
+/// rendered in the browser by mermaid.js (loaded from a CDN — the page
+/// needs network access the first time, nothing else). `refresh_secs`
+/// adds a `<meta http-equiv="refresh">`, which is what lets `view --live`
+/// feed a browser tab: the file is rewritten on every change, the tab
+/// reloads itself.
+pub fn to_html(graph: &ViewGraph, refresh_secs: Option<u32>) -> String {
+    let refresh = refresh_secs
+        .map(|secs| format!("<meta http-equiv=\"refresh\" content=\"{secs}\">\n"))
+        .unwrap_or_default();
+    let mermaid = escape_html(&to_mermaid(graph));
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n{refresh}\
+         <title>Gulliver view</title>\n\
+         <style>body {{ font-family: system-ui, sans-serif; margin: 1.5rem; }}</style>\n\
+         </head>\n<body>\n<pre class=\"mermaid\">\n{mermaid}</pre>\n\
+         <script type=\"module\">\n\
+         import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\";\n\
+         mermaid.initialize({{ startOnLoad: true }});\n\
+         </script>\n</body>\n</html>\n"
+    )
+}
+
+/// Escaped so the browser hands mermaid.js back exactly the text
+/// `to_mermaid` produced (including its own `&quot;` entities).
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 /// Mermaid node ids may not contain most punctuation — every non-
 /// alphanumeric character in the full IRI becomes `_`. Collisions are
 /// not a concern in practice (two distinct IRIs differing only in the
@@ -517,5 +548,21 @@ mod tests {
         let mermaid = to_mermaid(&graph);
         assert!(mermaid.starts_with("flowchart TD"));
         assert!(mermaid.contains("-->|"));
+    }
+
+    #[test]
+    fn html_embeds_escaped_mermaid_and_optionally_refreshes() {
+        let (store, data) = store_with_view(HOSPITAL);
+        let graph = extract(&store, &data, &GraphView::default(), &Selection::default());
+        let page = to_html(&graph, None);
+        assert!(page.contains("<pre class=\"mermaid\">"));
+        assert!(page.contains("flowchart TD"));
+        assert!(!page.contains("http-equiv"));
+        assert!(to_html(&graph, Some(2)).contains("http-equiv=\"refresh\" content=\"2\""));
+    }
+
+    #[test]
+    fn html_escaping_protects_markup_and_entities() {
+        assert_eq!(escape_html("a<b>&quot;"), "a&lt;b&gt;&amp;quot;");
     }
 }

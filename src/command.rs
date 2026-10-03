@@ -80,9 +80,20 @@ pub struct ViewArgs {
     /// its own id when absent or unset.
     #[serde(default)]
     pub label_property: Option<String>,
-    /// "text" (YAML, default), "dot" (Graphviz), or "mermaid".
+    /// "text" (YAML, default), "dot" (Graphviz), "mermaid", or "html" (a
+    /// plain page embedding the Mermaid diagram).
     #[serde(default = "default_view_format")]
     pub format: String,
+    /// REPL only: write the rendering here instead of printing it. Not
+    /// offered over MCP (nothing there writes files on a caller's behalf).
+    #[serde(default)]
+    #[cfg_attr(feature = "mcp", schemars(skip))]
+    pub save_to: Option<String>,
+    /// REPL only: keep running, redoing the view whenever `path` or
+    /// anything it loads changes. Not offered over MCP (it never returns).
+    #[serde(default)]
+    #[cfg_attr(feature = "mcp", schemars(skip))]
+    pub live: bool,
 }
 
 fn default_view_format() -> String {
@@ -160,7 +171,7 @@ macro_rules! spec {
     };
 }
 
-const FORMAT_VALUES: &[&str] = &["text", "dot", "mermaid"];
+const FORMAT_VALUES: &[&str] = &["text", "dot", "mermaid", "html"];
 
 const SCHEMA_FLAG: FlagSpec = FlagSpec {
     name: "--schema",
@@ -206,8 +217,22 @@ const VIEW_FLAGS: &[FlagSpec] = &[
     },
     FlagSpec {
         name: "--format",
-        description: "\"text\" (YAML, default), \"dot\" (Graphviz), or \"mermaid\".",
+        description: "\"text\" (YAML, default), \"dot\" (Graphviz), \"mermaid\", or \"html\" \
+                      (a plain page embedding the Mermaid diagram, rendered by mermaid.js).",
         value: FlagValue::Enum(FORMAT_VALUES),
+    },
+    FlagSpec {
+        name: "--save-to",
+        description: "Write the rendering to this file (atomically) instead of printing it.",
+        value: FlagValue::Path,
+    },
+    FlagSpec {
+        name: "--live",
+        description: "Keep running: watch `path` and everything it loads (imports, schemas) \
+                      and redo the view whenever any of them changes. Ctrl-C stops it — in the \
+                      REPL that ends the session too. Pair with `--save-to out.html --format \
+                      html` and open the file in a browser; it refreshes itself.",
+        value: FlagValue::None,
     },
 ];
 
@@ -248,7 +273,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         tool: "view",
         words: ["view"],
         usage: "view <path> [--own] [--schema <path>]... [--type <type>]... [--focus <id>]... \
-                [--depth <n>] [--label-property <name>] [--format text|dot|mermaid]",
+                [--depth <n>] [--label-property <name>] [--format text|dot|mermaid|html] \
+                [--save-to <path>] [--live]",
         args: ViewArgs,
         description: "Draws a model file — by default unioned with its whole resolved import \
                       closure, since \"what does this actually contain\" is the useful default \
@@ -323,15 +349,21 @@ impl Command {
                 depth,
                 label_property,
                 format,
+                save_to,
+                live,
             }) => crate::run_view_command(
                 Path::new(&path),
-                &schemas,
-                own,
-                types,
-                focus,
-                depth,
-                label_property,
-                &format,
+                &crate::ViewOptions {
+                    schemas,
+                    own,
+                    types,
+                    focus,
+                    depth,
+                    label_property,
+                    format,
+                    save_to: save_to.map(std::path::PathBuf::from),
+                    live,
+                },
             )
             .map(Output)
             .map_err(|d| Output(render_yaml(&d))),
@@ -380,6 +412,8 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
         depth: None,
         label_property: None,
         format: default_view_format(),
+        save_to: None,
+        live: false,
     };
     let mut i = 0;
     while i < flags.len() {
@@ -403,6 +437,11 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
                 args.label_property = Some(next_arg(flags, &mut i, "--label-property")?)
             }
             "--format" => args.format = next_arg(flags, &mut i, "--format")?,
+            "--save-to" => args.save_to = Some(next_arg(flags, &mut i, "--save-to")?),
+            "--live" => {
+                args.live = true;
+                i += 1;
+            }
             other => return Err(format!("unrecognized argument: {other}")),
         }
     }

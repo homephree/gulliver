@@ -12,7 +12,7 @@ pub mod repl;
 use diagnostic::{Diagnostic, DiagnosticDocument};
 use model::workspace::Workspace;
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The greeting printed by the `hello` command. Returned (not printed) so it
 /// can be unit-tested.
@@ -196,31 +196,144 @@ fn looks_like_schema(path: &Path) -> bool {
     ) && model::files::parse_schema_file(path).is_ok()
 }
 
+/// Everything `view` takes besides the path — one value, shared by the
+/// CLI, the REPL and MCP.
+#[derive(Debug, Clone, Default)]
+pub struct ViewOptions {
+    /// Extra schemas, as `--schema` (only a hand-authored `.ttl` model
+    /// needs these).
+    pub schemas: Vec<String>,
+    /// `path`'s own graph alone; by default it's unioned with its full
+    /// resolved import closure.
+    pub own: bool,
+    pub types: Vec<String>,
+    pub focus: Vec<String>,
+    pub depth: Option<usize>,
+    pub label_property: Option<String>,
+    /// `"text"`/`"dot"`/`"mermaid"`/`"html"`.
+    pub format: String,
+    /// Write the rendering here (atomically) instead of returning it.
+    pub save_to: Option<PathBuf>,
+    /// Never return: watch `path` and everything it loaded, and redo the
+    /// view whenever any of them changes. See `run_view_live`.
+    pub live: bool,
+}
+
 /// `gulliver view <path>`: draws `path` (Roadmap item 8; design record
-/// `PHASE-8.md`) — `own` picks the scope (`path`'s own graph alone when
-/// true; by default, unioned with its full resolved import closure),
-/// `types`/`focus`/`depth`/`label_property` the selection, `format` the
-/// render (`"text"`/`"dot"`/`"mermaid"`).
-#[allow(clippy::too_many_arguments)]
-pub fn run_view_command(
+/// `PHASE-8.md`). Returns the rendering — or, with `save_to`, writes it
+/// there and returns a one-line note. With `live`, never returns (see
+/// `run_view_live`).
+pub fn run_view_command(path: &Path, options: &ViewOptions) -> Result<String, DiagnosticDocument> {
+    if options.live {
+        run_view_live(path, options);
+    }
+    let (text, _) = render_view_once(path, options, None)?;
+    match &options.save_to {
+        Some(target) => {
+            write_atomically(target, &text)?;
+            Ok(format!("wrote {}\n", target.display()))
+        }
+        None => Ok(text),
+    }
+}
+
+/// One rendering of `path`, plus every file it loaded (for `--live` to
+/// watch). `refresh_secs` only affects the `html` format.
+fn render_view_once(
     path: &Path,
-    schema_paths: &[String],
-    own: bool,
-    types: Vec<String>,
-    focus: Vec<String>,
-    depth: Option<usize>,
-    label_property: Option<String>,
-    format: &str,
-) -> Result<String, DiagnosticDocument> {
+    options: &ViewOptions,
+    refresh_secs: Option<u32>,
+) -> Result<(String, Vec<PathBuf>), DiagnosticDocument> {
     let mut workspace = Workspace::new()?;
     let raw = model::view::RawSelection {
-        types,
-        focus,
-        depth,
-        label_property,
+        types: options.types.clone(),
+        focus: options.focus.clone(),
+        depth: options.depth,
+        label_property: options.label_property.clone(),
     };
-    let graph = workspace.view_model_file(path, &model::expand_paths(schema_paths), own, raw)?;
-    render_view(&graph, format)
+    let graph = workspace.view_model_file(
+        path,
+        &model::expand_paths(&options.schemas),
+        options.own,
+        raw,
+    )?;
+    let text = match options.format.as_str() {
+        "html" => model::view::to_html(&graph, refresh_secs),
+        format => render_view(&graph, format)?,
+    };
+    Ok((text, workspace.loaded_paths()))
+}
+
+/// How often `view --live` checks the watched files' modification times.
+/// Polling rather than a filesystem-events crate: one fewer dependency
+/// (CLAUDE.md), and half a second is invisible when you're editing a model
+/// by hand.
+const LIVE_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+/// Pause after noticing a change, so an editor's write-then-rename (or a
+/// formatter touching several files) has finished before we re-read.
+const LIVE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+type FileStamp = Option<(std::time::SystemTime, u64)>;
+
+fn stamp(path: &Path) -> FileStamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// `view <path> --live`: renders `path`, then watches it and every file it
+/// loaded (imports, schemas), re-rendering whenever any changes. Never
+/// returns — stop it with Ctrl-C. A render that fails (say, YAML half-typed
+/// mid-edit) prints its diagnostics to stderr and leaves the last good
+/// output in place; the next save tries again. Output goes to `save_to`
+/// (rewritten atomically, so a browser never reads half a file) or stdout.
+/// The `html` format adds a 2-second meta-refresh while live, so a browser
+/// tab pointed at the saved file follows along.
+pub fn run_view_live(path: &Path, options: &ViewOptions) -> ! {
+    let mut watched: Vec<PathBuf> = vec![path.to_path_buf()];
+    let mut announced = false;
+    loop {
+        match render_view_once(path, options, Some(2)) {
+            Ok((text, loaded)) => {
+                watched = std::iter::once(path.to_path_buf()).chain(loaded).collect();
+                match &options.save_to {
+                    Some(target) => match write_atomically(target, &text) {
+                        Ok(()) => eprintln!("wrote {}", target.display()),
+                        Err(error) => eprint!("{}", render_yaml(&error)),
+                    },
+                    None => print!("{text}"),
+                }
+                if !announced {
+                    eprintln!("watching {} file(s) — Ctrl-C to stop", watched.len());
+                    announced = true;
+                }
+            }
+            Err(error) => eprint!("{}", render_yaml(&error)),
+        }
+
+        let before: Vec<FileStamp> = watched.iter().map(|p| stamp(p)).collect();
+        loop {
+            std::thread::sleep(LIVE_POLL);
+            let now: Vec<FileStamp> = watched.iter().map(|p| stamp(p)).collect();
+            if now != before {
+                std::thread::sleep(LIVE_SETTLE);
+                break;
+            }
+        }
+    }
+}
+
+/// Writes `text` to a sibling temp file, then renames it into place — the
+/// target is always either the old or the new content, never half of one.
+fn write_atomically(target: &Path, text: &str) -> Result<(), DiagnosticDocument> {
+    let mut temp_name = target
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_default();
+    temp_name.push(".gulliver-tmp");
+    let temp = target.with_file_name(temp_name);
+    std::fs::write(&temp, text)
+        .and_then(|()| std::fs::rename(&temp, target))
+        .map_err(|e| single(format!("failed to write {}: {e}", target.display())))
 }
 
 /// Renders a `ViewGraph` per `format` — shared by `run_view_command` and
@@ -234,8 +347,9 @@ pub fn render_view(
         "text" => Ok(render_yaml(graph)),
         "dot" => Ok(model::view::to_dot(graph)),
         "mermaid" => Ok(model::view::to_mermaid(graph)),
+        "html" => Ok(model::view::to_html(graph, None)),
         other => Err(single(format!(
-            "unknown view format {other:?} — expected \"text\", \"dot\", or \"mermaid\""
+            "unknown view format {other:?} — expected \"text\", \"dot\", \"mermaid\", or \"html\""
         ))),
     }
 }
@@ -429,5 +543,46 @@ mod tests {
                 .iter()
                 .any(|d| d.message.contains("already Turtle"))
         );
+    }
+
+    #[test]
+    fn view_command_saves_html_to_a_file_instead_of_returning_it() {
+        let schema = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/hospital-baseline.yaml");
+        let target = std::env::temp_dir().join("gulliver_lib_test_view.html");
+        let _ = std::fs::remove_file(&target);
+        let note = run_view_command(
+            &schema,
+            &ViewOptions {
+                format: "html".to_string(),
+                save_to: Some(target.clone()),
+                ..ViewOptions::default()
+            },
+        )
+        .expect("should render");
+        assert!(note.starts_with("wrote "));
+        let page = std::fs::read_to_string(&target).unwrap();
+        assert!(page.contains("<pre class=\"mermaid\">"));
+        assert!(!page.contains("http-equiv"), "only --live adds the refresh");
+        assert!(
+            !target
+                .with_file_name("gulliver_lib_test_view.html.gulliver-tmp")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn view_command_rejects_an_unknown_format() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/hospital-baseline.yaml");
+        let error = run_view_command(
+            &path,
+            &ViewOptions {
+                format: "svg".to_string(),
+                ..ViewOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(error.diagnostics.iter().any(|d| d.message.contains("html")));
     }
 }

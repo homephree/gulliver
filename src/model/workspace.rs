@@ -299,6 +299,17 @@ impl Workspace {
         Ok(self.extract_view(GraphView::union(graphs), &selection))
     }
 
+    /// Every schema and model file loaded so far — what `view --live`
+    /// watches, so editing an import or a schema regenerates the view
+    /// too, not just the file named on the command line.
+    pub fn loaded_paths(&self) -> Vec<PathBuf> {
+        self.models
+            .iter()
+            .map(|model| model.path.clone())
+            .chain(self.schemas.iter().map(|schema| schema.path.clone()))
+            .collect()
+    }
+
     /// Resolves raw `--type`/`--focus` text (bare, or `prefix:Name`/
     /// `label:id`) against `prepared`'s own derived prefixes/namespace
     /// into the full IRIs `model::view::extract` needs — the same
