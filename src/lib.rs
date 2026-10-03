@@ -232,10 +232,11 @@ pub struct ViewOptions {
 /// `gulliver view <path>`: draws `path` (Roadmap item 8; design record
 /// `PHASE-8.md`). Returns the rendering — or, with `save_to`, writes it
 /// there and returns a one-line note. With `live` or `serve`, runs until
-/// Ctrl-C (see `live::run`), then returns an empty string.
+/// Ctrl-C (see `live::run`), then returns an empty string — or `Err` if
+/// `serve`'s server failed to start at all.
 pub fn run_view_command(path: &Path, options: &ViewOptions) -> Result<String, DiagnosticDocument> {
     if options.live || options.serve {
-        live::run(path, options);
+        live::run(path, options)?;
         return Ok(String::new());
     }
     let rendered = render_view_once(path, options)?;

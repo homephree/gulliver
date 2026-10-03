@@ -21,6 +21,7 @@
 //! **Stopping.** Ctrl-C ends the live view and *returns* (to the shell, or to
 //! the REPL prompt) rather than killing the process: see `interrupt`.
 
+use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::model::view::{ServedPage, html_page};
 use crate::{ViewOptions, render_view_once, render_yaml, write_atomically};
 use std::io::{Read, Write};
@@ -44,14 +45,19 @@ fn stamp(path: &Path) -> FileStamp {
 }
 
 /// Runs until interrupted (Ctrl-C), then shuts the server down and returns.
-pub fn run(path: &Path, options: &ViewOptions) {
+/// If `--serve`'s server can't start (the port's taken, say), returns `Err`
+/// rather than exiting the process: `run` is reachable from the REPL/MCP,
+/// where exiting would kill the whole session over one failed `view`.
+pub fn run(path: &Path, options: &ViewOptions) -> Result<(), DiagnosticDocument> {
     let _interrupts = interrupt::catch();
-    let server = options.serve.then(|| {
-        Server::start(options.port.unwrap_or(0)).unwrap_or_else(|error| {
-            eprintln!("failed to start the server: {error}");
-            std::process::exit(1)
-        })
-    });
+    let server = if options.serve {
+        Some(
+            Server::start(options.port.unwrap_or(0))
+                .map_err(|error| single(format!("failed to start the server: {error}")))?,
+        )
+    } else {
+        None
+    };
 
     let mut watched: Vec<PathBuf> = vec![path.to_path_buf()];
     let mut first = true;
@@ -104,6 +110,11 @@ pub fn run(path: &Path, options: &ViewOptions) {
         shared.stop();
     }
     eprintln!("stopped");
+    Ok(())
+}
+
+fn single(message: impl Into<String>) -> DiagnosticDocument {
+    DiagnosticDocument::from_iter([Diagnostic::new(message)])
 }
 
 /// Blocks until one of `watched` differs from `before` (`true`), or Ctrl-C
