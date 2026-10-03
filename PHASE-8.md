@@ -182,28 +182,44 @@ everywhere else.
 
 </details>
 
-## Live mode and HTML output (built after 8a)
+## Live mode, `--serve` and HTML output (built after 8a)
 
-`view <path> --live [--save-to <file>]` re-renders whenever `path` *or any
-file it loaded* (imports, schemas — `Workspace::loaded_paths`) changes, so
-you can edit a model and watch the diagram follow. It polls modification
-times every 500ms (no filesystem-events dependency), re-reads after a
-150ms settle, writes `--save-to` atomically (temp file + rename, so a
-browser never sees half a file), and survives a bad edit: a failed render
-prints its diagnostics to stderr and leaves the last good output in place.
-It never returns — Ctrl-C stops it (in the REPL that ends the session too).
-`--format html` is a plain page with the Mermaid text in a
-`<pre class="mermaid">` and mermaid.js from a CDN (so the first load needs
-network). In live mode a sidecar `<save-to>.version.js` (one line announcing
-a hash of the diagram) is written after the page; the page polls it once a
-second via a `<script src>` — `fetch`/XHR are blocked on `file://` pages,
-a sibling script isn't — and reloads only when the version differs. (An
-earlier version used an unconditional `<meta http-equiv="refresh">`, which
-reloaded and re-rendered every 2s whether or not anything had changed, and
-visibly "cycled" in Safari on larger diagrams.) Both `--live` and `--save-to` are CLI/REPL
-only: over MCP, `view` returns the text and writes nothing (rejected with
-an error, and hidden from the tool's schema). This replaces 8b's
-"re-run `view show` and reload the tab" loop with something automatic.
+`view <path> --live` re-renders whenever `path` *or any file it loaded*
+(imports, schemas — `Workspace::loaded_paths`) changes (`src/live.rs`). It
+polls modification times every 500ms (no filesystem-events dependency) and
+re-reads after a 150ms settle. A bad edit doesn't stop it: the diagnostics
+are reported and the last good output stays. It never returns — Ctrl-C
+stops it (in the REPL that ends the session too).
+
+Two outputs, deliberately different:
+
+- **`--save-to <file>`** writes a *static* file, atomically (temp file +
+  rename). `--format html` makes that file a plain page embedding the
+  Mermaid text with mermaid.js from a CDN (the first load needs network).
+  It never refreshes itself. Add `--live` to rewrite it on every change.
+- **`--serve`** (implies `--live`, always HTML) is the self-updating one: a
+  small HTTP server on `127.0.0.1` — standard library only, no new
+  dependency — serves the page, and the page opens an `EventSource` to
+  `/events` (Server-Sent Events). When a render finishes the server bumps a
+  version and announces it; the page reloads only if its baked-in version
+  differs. A failed render keeps the last good diagram and shows the error
+  in a banner above it. `--port <n>` picks a port (default: any free one);
+  the browser opens automatically unless `--no-open`, the way Jupyter does
+  (it launches the platform's own opener: `open`/`xdg-open`/`start`). The
+  server binds loopback only and rejects any request whose `Host` isn't
+  `127.0.0.1`/`localhost`, so neither another machine nor a hostile web page
+  (DNS rebinding) can read the rendering.
+
+Earlier attempts, for the record: an unconditional `<meta refresh>`
+reloaded and re-rendered every 2s whether or not anything had changed
+(visibly cycling in Safari); a sidecar `<save-to>.version.js` polled by the
+page fixed that but needed a second file. Both are gone — a `file://` page
+can't `fetch` anything, so a live page needs a server, and `--serve` is it.
+
+`--live`, `--serve`, `--save-to` are CLI/REPL only: over MCP, `view`
+returns the text and writes nothing (rejected with an error, hidden from
+the tool's schema). This replaces 8b's "re-run `view show` and reload the
+tab" loop with something automatic.
 
 ## 8c — query-based selection (deferred)
 

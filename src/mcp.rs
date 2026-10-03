@@ -40,10 +40,10 @@ impl GulliverServer {
         let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
         let command = (spec.from_json)(arguments).map_err(|e| McpError::invalid_params(e, None))?;
         if let command::Command::View(view) = &command
-            && (view.live || view.save_to.is_some())
+            && (view.live || view.serve || view.save_to.is_some())
         {
             return Err(McpError::invalid_params(
-                "`live` and `save_to` are REPL/CLI-only — over MCP, `view` returns the \
+                "`live`, `serve` and `save_to` are REPL/CLI-only — over MCP, `view` returns the \
                  rendering as text and writes nothing"
                     .to_string(),
                 None,

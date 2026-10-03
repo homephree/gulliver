@@ -129,15 +129,27 @@ struct ViewArgs {
     /// from a CDN).
     #[arg(long, default_value = "text")]
     format: String,
-    /// Write the rendering to this file (atomically) instead of stdout.
+    /// Write the rendering to this file (atomically) instead of stdout. A
+    /// static file — it never refreshes itself.
     #[arg(long = "save-to")]
     save_to: Option<String>,
     /// Keep running: watch `path` and everything it loads (imports,
-    /// schemas) and redo the view whenever any of them changes. Stop with
-    /// Ctrl-C. Pair with `--save-to out.html --format html` and open the
-    /// file in a browser — it refreshes itself.
+    /// schemas) and redo the view whenever any of them changes — to
+    /// stdout, or to `--save-to`. Stop with Ctrl-C. The saved file is
+    /// static; use `--serve` for a page that refreshes itself.
     #[arg(long)]
     live: bool,
+    /// Implies `--live`, and serves the diagram as a self-refreshing page
+    /// on localhost (loopback only), opening it in your browser. Edit the
+    /// model or anything it imports and the page updates.
+    #[arg(long)]
+    serve: bool,
+    /// Port for `--serve` (default: any free port).
+    #[arg(long)]
+    port: Option<u16>,
+    /// With `--serve`, don't open the browser — just print the URL.
+    #[arg(long = "no-open")]
+    no_open: bool,
 }
 
 #[derive(Subcommand)]
@@ -277,6 +289,9 @@ fn run_view(args: &ViewArgs) -> ExitCode {
             format: args.format.clone(),
             save_to: args.save_to.as_ref().map(std::path::PathBuf::from),
             live: args.live,
+            serve: args.serve,
+            port: args.port,
+            open: !args.no_open,
         },
     ))
 }

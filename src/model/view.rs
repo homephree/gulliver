@@ -346,73 +346,62 @@ pub fn to_mermaid(graph: &ViewGraph) -> String {
     out
 }
 
-/// Wires a page to a sidecar file so `view --live` can reload it only
-/// when the diagram actually changed (see `to_html`).
-pub struct LiveReload {
-    /// Identifies this rendering — changes iff the diagram does.
-    pub version: String,
-    /// File name (next to the page) of the script that announces the
-    /// current version.
-    pub sidecar: String,
+/// A plain HTML page embedding `to_mermaid`'s text, rendered in the browser
+/// by mermaid.js (loaded from a CDN — the page needs network access the
+/// first time, nothing else). A static artefact: it never refreshes itself.
+/// For a self-updating page, `view --serve` builds on `html_page`.
+pub fn to_html(graph: &ViewGraph) -> String {
+    html_page(&to_mermaid(graph), None)
 }
 
-/// `version` for a rendering: a hash of its Mermaid text, so it changes iff
-/// the diagram does.
-pub fn live_version(graph: &ViewGraph) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    to_mermaid(graph).hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+/// What `view --serve` bakes into a page: the version it was rendered at
+/// (the page reloads when the server announces a different one), and the
+/// last render's error, if the most recent attempt failed.
+pub struct ServedPage<'a> {
+    pub version: u64,
+    pub error: Option<&'a str>,
 }
 
-/// The sidecar's content: a one-line script announcing the current version.
-pub fn live_sidecar_script(version: &str) -> String {
-    format!("window.gulliverVersion = \"{version}\";\n")
-}
-
-/// A plain, self-contained HTML page embedding `to_mermaid`'s text,
-/// rendered in the browser by mermaid.js (loaded from a CDN — the page
-/// needs network access the first time, nothing else).
-///
-/// With `live`, the page polls its sidecar once a second and reloads only
-/// when the announced version differs from the one baked into the page.
-/// That is a `<script src>` rather than `fetch`/XHR because browsers
-/// refuse those on `file://` pages, but happily load a sibling script; and
-/// it replaces an earlier unconditional `<meta http-equiv="refresh">`,
-/// which reloaded (re-downloading and re-rendering) every few seconds
-/// whether or not anything had changed.
-pub fn to_html(graph: &ViewGraph, live: Option<&LiveReload>) -> String {
-    let reload = live
-        .map(|live| {
+/// The page itself, from already-rendered Mermaid text (empty text just
+/// means "nothing to draw yet", e.g. the very first render failed). With
+/// `served`, it also opens an `EventSource` to the server's `/events` and
+/// reloads when the announced version differs — no polling, no extra
+/// files — and shows the last error above the (last good) diagram.
+pub fn html_page(mermaid_text: &str, served: Option<&ServedPage>) -> String {
+    let mermaid = escape_html(mermaid_text);
+    let (banner, script) = match served {
+        Some(served) => (
+            served
+                .error
+                .map(|error| {
+                    format!(
+                        "<pre style=\"background:#fee;border:1px solid #c33;padding:.75rem;\
+                         white-space:pre-wrap\">{}</pre>\n",
+                        escape_html(error)
+                    )
+                })
+                .unwrap_or_default(),
             format!(
                 "<script>\n\
-                 const mine = {version:?};\n\
-                 setInterval(() => {{\n\
-                 \x20 const probe = document.createElement(\"script\");\n\
-                 \x20 probe.src = {sidecar:?} + \"?t=\" + Date.now();\n\
-                 \x20 probe.onload = () => {{\n\
-                 \x20   if (window.gulliverVersion && window.gulliverVersion !== mine) location.reload();\n\
-                 \x20   probe.remove();\n\
-                 \x20 }};\n\
-                 \x20 probe.onerror = () => probe.remove();\n\
-                 \x20 document.head.appendChild(probe);\n\
-                 }}, 1000);\n\
+                 const mine = {};\n\
+                 new EventSource(\"/events\").onmessage = (e) => {{\n\
+                 \x20 if (Number(e.data) !== mine) location.reload();\n\
+                 }};\n\
                  </script>\n",
-                version = live.version,
-                sidecar = live.sidecar
-            )
-        })
-        .unwrap_or_default();
-    let mermaid = escape_html(&to_mermaid(graph));
+                served.version
+            ),
+        ),
+        None => (String::new(), String::new()),
+    };
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <title>Gulliver view</title>\n\
          <style>body {{ font-family: system-ui, sans-serif; margin: 1.5rem; }}</style>\n\
-         </head>\n<body>\n<pre class=\"mermaid\">\n{mermaid}</pre>\n\
+         </head>\n<body>\n{banner}<pre class=\"mermaid\">\n{mermaid}</pre>\n\
          <script type=\"module\">\n\
          import mermaid from \"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\";\n\
          mermaid.initialize({{ startOnLoad: true }});\n\
-         </script>\n{reload}</body>\n</html>\n"
+         </script>\n{script}</body>\n</html>\n"
     )
 }
 
@@ -598,30 +587,36 @@ mod tests {
     }
 
     #[test]
-    fn html_embeds_escaped_mermaid_and_optionally_polls_for_changes() {
+    fn html_embeds_escaped_mermaid_and_never_refreshes_by_itself() {
         let (store, data) = store_with_view(HOSPITAL);
         let graph = extract(&store, &data, &GraphView::default(), &Selection::default());
-        let page = to_html(&graph, None);
+        let page = to_html(&graph);
         assert!(page.contains("<pre class=\"mermaid\">"));
         assert!(page.contains("flowchart TD"));
-        assert!(!page.contains("setInterval"));
-        assert!(
-            !page.contains("http-equiv"),
-            "no blind meta-refresh any more"
+        assert!(!page.contains("EventSource"));
+        assert!(!page.contains("http-equiv"));
+    }
+
+    #[test]
+    fn served_page_listens_for_its_version_and_shows_an_error_banner() {
+        let page = html_page(
+            "flowchart TD\n",
+            Some(&ServedPage {
+                version: 7,
+                error: Some("bad <yaml>"),
+            }),
         );
-        let live = LiveReload {
-            version: live_version(&graph),
-            sidecar: "out.html.version.js".to_string(),
-        };
-        let live_page = to_html(&graph, Some(&live));
-        assert!(live_page.contains(&live.version));
-        assert!(live_page.contains("out.html.version.js"));
-        assert!(live_page.contains("location.reload()"));
-        assert_eq!(
-            live_version(&graph),
-            live.version,
-            "stable for an unchanged graph"
+        assert!(page.contains("const mine = 7;"));
+        assert!(page.contains("new EventSource(\"/events\")"));
+        assert!(page.contains("bad &lt;yaml&gt;"));
+        let ok = html_page(
+            "",
+            Some(&ServedPage {
+                version: 1,
+                error: None,
+            }),
         );
+        assert!(!ok.contains("border:1px solid #c33"));
     }
 
     #[test]

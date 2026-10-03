@@ -216,6 +216,7 @@ src/
   docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
   command.rs              # Command + COMMANDS: check/describe/view described once, and executed
   repl.rs                 # text front end: line → Command (help/completion from COMMANDS); rustyline
+  live.rs                 # view --live/--serve: file watching + the localhost SSE server (std only)
   mcp.rs                  # MCP front end: tool list/calls from COMMANDS, #[cfg(feature = "mcp")]
   model/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
@@ -258,7 +259,8 @@ gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing 
 gulliver convert schema archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
 gulliver view health-care.yaml                  # draws a diagram (Phase 8) — see `PHASE-8.md`
-gulliver view m.yaml --format html --save-to out.html --live   # re-renders whenever m.yaml, its imports or schemas change; open out.html in a browser (it self-refreshes); Ctrl-C stops it
+gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)
+gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
 gulliver repl                                   # interactive prompt for check/describe/view
 gulliver mcp                                    # MCP stdio server (needs --features mcp)
 gulliver doc [topic]

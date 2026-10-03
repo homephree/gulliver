@@ -94,6 +94,19 @@ pub struct ViewArgs {
     #[serde(default)]
     #[cfg_attr(feature = "mcp", schemars(skip))]
     pub live: bool,
+    /// REPL only: implies `live`, and serves a self-refreshing page on
+    /// localhost. Not offered over MCP.
+    #[serde(default)]
+    #[cfg_attr(feature = "mcp", schemars(skip))]
+    pub serve: bool,
+    /// REPL only: port for `serve` (default: any free port).
+    #[serde(default)]
+    #[cfg_attr(feature = "mcp", schemars(skip))]
+    pub port: Option<u16>,
+    /// REPL only: with `serve`, don't open the browser.
+    #[serde(default)]
+    #[cfg_attr(feature = "mcp", schemars(skip))]
+    pub no_open: bool,
 }
 
 fn default_view_format() -> String {
@@ -229,9 +242,26 @@ const VIEW_FLAGS: &[FlagSpec] = &[
     FlagSpec {
         name: "--live",
         description: "Keep running: watch `path` and everything it loads (imports, schemas) \
-                      and redo the view whenever any of them changes. Ctrl-C stops it — in the \
-                      REPL that ends the session too. Pair with `--save-to out.html --format \
-                      html` and open the file in a browser; it refreshes itself.",
+                      and redo the view whenever any of them changes — to stdout, or to \
+                      `--save-to`. Ctrl-C stops it (in the REPL that ends the session too). \
+                      The saved file is static; use `--serve` for a page that refreshes itself.",
+        value: FlagValue::None,
+    },
+    FlagSpec {
+        name: "--serve",
+        description: "Implies `--live`, and serves the diagram as a self-refreshing page on \
+                      localhost (loopback only), opening it in your browser. Edit the model \
+                      or anything it imports and the page updates. Ctrl-C stops it.",
+        value: FlagValue::None,
+    },
+    FlagSpec {
+        name: "--port",
+        description: "Port for `--serve` (default: any free port).",
+        value: FlagValue::Text,
+    },
+    FlagSpec {
+        name: "--no-open",
+        description: "With `--serve`, don't open the browser — just print the URL.",
         value: FlagValue::None,
     },
 ];
@@ -274,7 +304,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         words: ["view"],
         usage: "view <path> [--own] [--schema <path>]... [--type <type>]... [--focus <id>]... \
                 [--depth <n>] [--label-property <name>] [--format text|dot|mermaid|html] \
-                [--save-to <path>] [--live]",
+                [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
         description: "Draws a model file — by default unioned with its whole resolved import \
                       closure, since \"what does this actually contain\" is the useful default \
@@ -351,6 +381,9 @@ impl Command {
                 format,
                 save_to,
                 live,
+                serve,
+                port,
+                no_open,
             }) => crate::run_view_command(
                 Path::new(&path),
                 &crate::ViewOptions {
@@ -363,6 +396,9 @@ impl Command {
                     format,
                     save_to: save_to.map(std::path::PathBuf::from),
                     live,
+                    serve,
+                    port,
+                    open: !no_open,
                 },
             )
             .map(Output)
@@ -414,6 +450,9 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
         format: default_view_format(),
         save_to: None,
         live: false,
+        serve: false,
+        port: None,
+        no_open: false,
     };
     let mut i = 0;
     while i < flags.len() {
@@ -441,6 +480,22 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
             "--live" => {
                 args.live = true;
                 i += 1;
+            }
+            "--serve" => {
+                args.serve = true;
+                i += 1;
+            }
+            "--no-open" => {
+                args.no_open = true;
+                i += 1;
+            }
+            "--port" => {
+                let value = next_arg(flags, &mut i, "--port")?;
+                args.port = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("--port {value:?} is not a port number"))?,
+                );
             }
             other => return Err(format!("unrecognized argument: {other}")),
         }

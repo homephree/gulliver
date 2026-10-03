@@ -3,6 +3,7 @@
 pub mod command;
 pub mod diagnostic;
 pub mod docs;
+pub mod live;
 pub mod loader;
 #[cfg(feature = "mcp")]
 pub mod mcp;
@@ -210,43 +211,56 @@ pub struct ViewOptions {
     pub focus: Vec<String>,
     pub depth: Option<usize>,
     pub label_property: Option<String>,
-    /// `"text"`/`"dot"`/`"mermaid"`/`"html"`.
+    /// `"text"`/`"dot"`/`"mermaid"`/`"html"`. Ignored with `serve`, which
+    /// always renders HTML.
     pub format: String,
-    /// Write the rendering here (atomically) instead of returning it.
+    /// Write the rendering here (atomically) instead of returning it. A
+    /// static file: it never refreshes itself.
     pub save_to: Option<PathBuf>,
     /// Never return: watch `path` and everything it loaded, and redo the
-    /// view whenever any of them changes. See `run_view_live`.
+    /// view whenever any of them changes. See `live::run`.
     pub live: bool,
+    /// Implies `live`, and serves the diagram as a self-refreshing page on
+    /// `localhost` (see `live`).
+    pub serve: bool,
+    /// Port for `serve` (default: any free port).
+    pub port: Option<u16>,
+    /// With `serve`, open the page in the default browser.
+    pub open: bool,
 }
 
 /// `gulliver view <path>`: draws `path` (Roadmap item 8; design record
 /// `PHASE-8.md`). Returns the rendering — or, with `save_to`, writes it
-/// there and returns a one-line note. With `live`, never returns (see
-/// `run_view_live`).
+/// there and returns a one-line note. With `live` or `serve`, never
+/// returns (see `live::run`).
 pub fn run_view_command(path: &Path, options: &ViewOptions) -> Result<String, DiagnosticDocument> {
-    if options.live {
-        run_view_live(path, options);
+    if options.live || options.serve {
+        live::run(path, options);
     }
-    let (text, _, _) = render_view_once(path, options, None)?;
+    let rendered = render_view_once(path, options)?;
     match &options.save_to {
         Some(target) => {
-            write_atomically(target, &text)?;
+            write_atomically(target, &rendered.text)?;
             Ok(format!("wrote {}\n", target.display()))
         }
-        None => Ok(text),
+        None => Ok(rendered.text),
     }
 }
 
-/// One rendering of `path`, plus every file it loaded (for `--live` to
-/// watch). `live_sidecar` (the sidecar's file name) only matters for the
-/// `html` format: it wires the page to poll that sidecar for changes, and
-/// the sidecar's content comes back as the third element for the caller to
-/// write next to the page.
-fn render_view_once(
+/// One rendering of `path`.
+pub(crate) struct ViewRender {
+    /// In the requested format (always plain HTML when serving).
+    pub text: String,
+    /// The Mermaid text — what a served page embeds.
+    pub mermaid: String,
+    /// Every file loaded to produce it — what `live` watches.
+    pub loaded: Vec<PathBuf>,
+}
+
+pub(crate) fn render_view_once(
     path: &Path,
     options: &ViewOptions,
-    live_sidecar: Option<&str>,
-) -> Result<(String, Vec<PathBuf>, Option<String>), DiagnosticDocument> {
+) -> Result<ViewRender, DiagnosticDocument> {
     let mut workspace = Workspace::new()?;
     let raw = model::view::RawSelection {
         types: options.types.clone(),
@@ -260,103 +274,26 @@ fn render_view_once(
         options.own,
         raw,
     )?;
-    let mut sidecar_script = None;
-    let text = match options.format.as_str() {
-        "html" => match live_sidecar {
-            Some(sidecar) => {
-                let live = model::view::LiveReload {
-                    version: model::view::live_version(&graph),
-                    sidecar: sidecar.to_string(),
-                };
-                sidecar_script = Some(model::view::live_sidecar_script(&live.version));
-                model::view::to_html(&graph, Some(&live))
-            }
-            None => model::view::to_html(&graph, None),
-        },
-        format => render_view(&graph, format)?,
+    let format = if options.serve {
+        "html"
+    } else {
+        options.format.as_str()
     };
-    Ok((text, workspace.loaded_paths(), sidecar_script))
+    Ok(ViewRender {
+        text: render_view(&graph, format)?,
+        mermaid: model::view::to_mermaid(&graph),
+        loaded: workspace.loaded_paths(),
+    })
 }
 
-/// How often `view --live` checks the watched files' modification times.
-/// Polling rather than a filesystem-events crate: one fewer dependency
-/// (CLAUDE.md), and half a second is invisible when you're editing a model
-/// by hand.
-const LIVE_POLL: std::time::Duration = std::time::Duration::from_millis(500);
-/// Pause after noticing a change, so an editor's write-then-rename (or a
-/// formatter touching several files) has finished before we re-read.
-const LIVE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
-
-type FileStamp = Option<(std::time::SystemTime, u64)>;
-
-fn stamp(path: &Path) -> FileStamp {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
-}
-
-/// `view <path> --live`: renders `path`, then watches it and every file it
-/// loaded (imports, schemas), re-rendering whenever any changes. Never
-/// returns — stop it with Ctrl-C. A render that fails (say, YAML half-typed
-/// mid-edit) prints its diagnostics to stderr and leaves the last good
-/// output in place; the next save tries again. Output goes to `save_to`
-/// (rewritten atomically, so a browser never reads half a file) or stdout.
-/// With `--format html`, a sidecar `<save-to>.version.js` is written next to
-/// the page; the page polls it and reloads only when the diagram changed.
+/// `view <path> --live`/`--serve`: never returns. See `live::run`.
 pub fn run_view_live(path: &Path, options: &ViewOptions) -> ! {
-    let sidecar_name = options.save_to.as_ref().and_then(|target| {
-        let mut name = target.file_name()?.to_os_string();
-        name.push(".version.js");
-        Some(name)
-    });
-    let mut watched: Vec<PathBuf> = vec![path.to_path_buf()];
-    let mut announced = false;
-    loop {
-        let sidecar_arg = sidecar_name.as_ref().and_then(|name| name.to_str());
-        match render_view_once(path, options, sidecar_arg) {
-            Ok((text, loaded, sidecar_script)) => {
-                watched = std::iter::once(path.to_path_buf()).chain(loaded).collect();
-                match &options.save_to {
-                    Some(target) => {
-                        // Page first, then the sidecar that tells open tabs
-                        // to reload — so a tab never reloads into stale HTML.
-                        let written = write_atomically(target, &text).and_then(|()| {
-                            match (&sidecar_name, &sidecar_script) {
-                                (Some(name), Some(script)) => {
-                                    write_atomically(&target.with_file_name(name), script)
-                                }
-                                _ => Ok(()),
-                            }
-                        });
-                        match written {
-                            Ok(()) => eprintln!("wrote {}", target.display()),
-                            Err(error) => eprint!("{}", render_yaml(&error)),
-                        }
-                    }
-                    None => print!("{text}"),
-                }
-                if !announced {
-                    eprintln!("watching {} file(s) — Ctrl-C to stop", watched.len());
-                    announced = true;
-                }
-            }
-            Err(error) => eprint!("{}", render_yaml(&error)),
-        }
-
-        let before: Vec<FileStamp> = watched.iter().map(|p| stamp(p)).collect();
-        loop {
-            std::thread::sleep(LIVE_POLL);
-            let now: Vec<FileStamp> = watched.iter().map(|p| stamp(p)).collect();
-            if now != before {
-                std::thread::sleep(LIVE_SETTLE);
-                break;
-            }
-        }
-    }
+    live::run(path, options)
 }
 
 /// Writes `text` to a sibling temp file, then renames it into place — the
 /// target is always either the old or the new content, never half of one.
-fn write_atomically(target: &Path, text: &str) -> Result<(), DiagnosticDocument> {
+pub(crate) fn write_atomically(target: &Path, text: &str) -> Result<(), DiagnosticDocument> {
     let mut temp_name = target
         .file_name()
         .map(|name| name.to_os_string())
@@ -379,7 +316,7 @@ pub fn render_view(
         "text" => Ok(render_yaml(graph)),
         "dot" => Ok(model::view::to_dot(graph)),
         "mermaid" => Ok(model::view::to_mermaid(graph)),
-        "html" => Ok(model::view::to_html(graph, None)),
+        "html" => Ok(model::view::to_html(graph)),
         other => Err(single(format!(
             "unknown view format {other:?} — expected \"text\", \"dot\", \"mermaid\", or \"html\""
         ))),
