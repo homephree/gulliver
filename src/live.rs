@@ -23,7 +23,7 @@
 
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::model::view::{ServedPage, html_page};
-use crate::{ViewOptions, render_view_once, render_yaml, write_atomically};
+use crate::{ViewFormat, ViewOptions, render_view_once, render_yaml, write_atomically};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -62,21 +62,30 @@ pub fn run(path: &Path, options: &ViewOptions) -> Result<(), DiagnosticDocument>
     let mut watched: Vec<PathBuf> = vec![path.to_path_buf()];
     let mut first = true;
     loop {
-        match render_view_once(path, options) {
+        // A served page embeds the Mermaid text, so that's the one thing
+        // rendered when serving; anything saved is derived from it.
+        let format = if options.serve {
+            ViewFormat::Mermaid
+        } else {
+            options.format
+        };
+        match render_view_once(path, options, format) {
             Ok(rendered) => {
                 watched = std::iter::once(path.to_path_buf())
                     .chain(rendered.loaded)
                     .collect();
-                if let Some((shared, _)) = &server {
-                    shared.update(Some(rendered.mermaid), None);
-                }
-                match &options.save_to {
-                    Some(target) => match write_atomically(target, &rendered.text) {
-                        Ok(()) => eprintln!("wrote {}", target.display()),
-                        Err(error) => eprint!("{}", render_yaml(&error)),
+                let output = rendered.output;
+                match &server {
+                    Some((shared, _)) => {
+                        if let Some(target) = &options.save_to {
+                            save(target, &html_page(&output, None));
+                        }
+                        shared.update(Some(output), None);
+                    }
+                    None => match &options.save_to {
+                        Some(target) => save(target, &output),
+                        None => print!("{output}"),
                     },
-                    None if server.is_none() => print!("{}", rendered.text),
-                    None => {}
                 }
             }
             Err(error) => {
@@ -115,6 +124,13 @@ pub fn run(path: &Path, options: &ViewOptions) -> Result<(), DiagnosticDocument>
 
 fn single(message: impl Into<String>) -> DiagnosticDocument {
     DiagnosticDocument::from_iter([Diagnostic::new(message)])
+}
+
+fn save(target: &Path, text: &str) {
+    match write_atomically(target, text) {
+        Ok(()) => eprintln!("wrote {}", target.display()),
+        Err(error) => eprint!("{}", render_yaml(&error)),
+    }
 }
 
 /// Blocks until one of `watched` differs from `before` (`true`), or Ctrl-C

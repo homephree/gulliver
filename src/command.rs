@@ -82,8 +82,8 @@ pub struct ViewArgs {
     pub label_property: Option<String>,
     /// "text" (YAML, default), "dot" (Graphviz), "mermaid", or "html" (a
     /// plain page embedding the Mermaid diagram).
-    #[serde(default = "default_view_format")]
-    pub format: String,
+    #[serde(default)]
+    pub format: crate::ViewFormat,
     /// REPL only: write the rendering here instead of printing it. Not
     /// offered over MCP (nothing there writes files on a caller's behalf).
     #[serde(default)]
@@ -107,10 +107,6 @@ pub struct ViewArgs {
     #[serde(default)]
     #[cfg_attr(feature = "mcp", schemars(skip))]
     pub no_open: bool,
-}
-
-fn default_view_format() -> String {
-    "text".to_string()
 }
 
 /// Why a typed line didn't parse into a command.
@@ -184,8 +180,6 @@ macro_rules! spec {
     };
 }
 
-const FORMAT_VALUES: &[&str] = &["text", "dot", "mermaid", "html"];
-
 const SCHEMA_FLAG: FlagSpec = FlagSpec {
     name: "--schema",
     description: "Schemas to check against, in addition to whatever the file names itself — a \
@@ -232,7 +226,7 @@ const VIEW_FLAGS: &[FlagSpec] = &[
         name: "--format",
         description: "\"text\" (YAML, default), \"dot\" (Graphviz), \"mermaid\", or \"html\" \
                       (a plain page embedding the Mermaid diagram, rendered by mermaid.js).",
-        value: FlagValue::Enum(FORMAT_VALUES),
+        value: FlagValue::Enum(crate::ViewFormat::NAMES),
     },
     FlagSpec {
         name: "--save-to",
@@ -447,7 +441,7 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
         focus: Vec::new(),
         depth: None,
         label_property: None,
-        format: default_view_format(),
+        format: crate::ViewFormat::default(),
         save_to: None,
         live: false,
         serve: false,
@@ -475,7 +469,7 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
             "--label-property" => {
                 args.label_property = Some(next_arg(flags, &mut i, "--label-property")?)
             }
-            "--format" => args.format = next_arg(flags, &mut i, "--format")?,
+            "--format" => args.format = next_arg(flags, &mut i, "--format")?.parse()?,
             "--save-to" => args.save_to = Some(next_arg(flags, &mut i, "--save-to")?),
             "--live" => {
                 args.live = true;
@@ -606,7 +600,7 @@ mod tests {
         assert_eq!(args.types, vec!["A".to_string(), "B".to_string()]);
         assert_eq!(args.focus, vec!["e1".to_string()]);
         assert_eq!(args.depth, Some(2));
-        assert_eq!(args.format, "dot");
+        assert_eq!(args.format, crate::ViewFormat::Dot);
     }
 
     #[test]

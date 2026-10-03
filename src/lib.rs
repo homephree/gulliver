@@ -211,9 +211,9 @@ pub struct ViewOptions {
     pub focus: Vec<String>,
     pub depth: Option<usize>,
     pub label_property: Option<String>,
-    /// `"text"`/`"dot"`/`"mermaid"`/`"html"`. Ignored with `serve`, which
-    /// always renders HTML.
-    pub format: String,
+    /// Ignored with `serve`, which always draws the Mermaid diagram in a
+    /// page it builds itself.
+    pub format: ViewFormat,
     /// Write the rendering here (atomically) instead of returning it. A
     /// static file: it never refreshes itself.
     pub save_to: Option<PathBuf>,
@@ -239,29 +239,32 @@ pub fn run_view_command(path: &Path, options: &ViewOptions) -> Result<String, Di
         live::run(path, options)?;
         return Ok(String::new());
     }
-    let rendered = render_view_once(path, options)?;
+    let rendered = render_view_once(path, options, options.format)?;
     match &options.save_to {
         Some(target) => {
-            write_atomically(target, &rendered.text)?;
+            write_atomically(target, &rendered.output)?;
             Ok(format!("wrote {}\n", target.display()))
         }
-        None => Ok(rendered.text),
+        None => Ok(rendered.output),
     }
 }
 
-/// One rendering of `path`.
+/// What one render produced.
 pub(crate) struct ViewRender {
-    /// In the requested format (always plain HTML when serving).
-    pub text: String,
-    /// The Mermaid text — what a served page embeds.
-    pub mermaid: String,
+    /// The rendering, in the format it was asked for.
+    pub output: String,
     /// Every file loaded to produce it — what `live` watches.
     pub loaded: Vec<PathBuf>,
 }
 
+/// Renders `path` once, in `format` — and only that format. (`live` asks
+/// for `Mermaid` when serving, since the page it serves embeds that text;
+/// anything saved from it is derived from the same string, not rendered
+/// again.)
 pub(crate) fn render_view_once(
     path: &Path,
     options: &ViewOptions,
+    format: ViewFormat,
 ) -> Result<ViewRender, DiagnosticDocument> {
     let mut workspace = Workspace::new()?;
     let raw = model::view::RawSelection {
@@ -276,14 +279,8 @@ pub(crate) fn render_view_once(
         options.own,
         raw,
     )?;
-    let format = if options.serve {
-        "html"
-    } else {
-        options.format.as_str()
-    };
     Ok(ViewRender {
-        text: render_view(&graph, format)?,
-        mermaid: model::view::to_mermaid(&graph),
+        output: format.render(&graph),
         loaded: workspace.loaded_paths(),
     })
 }
@@ -302,21 +299,55 @@ pub(crate) fn write_atomically(target: &Path, text: &str) -> Result<(), Diagnost
         .map_err(|e| single(format!("failed to write {}: {e}", target.display())))
 }
 
-/// Renders a `ViewGraph` per `format` — shared by `run_view_command` and
-/// `command::Command::View`'s execution, so the CLI and every session
-/// front end render identically.
-pub fn render_view(
-    graph: &model::view::ViewGraph,
-    format: &str,
-) -> Result<String, DiagnosticDocument> {
-    match format {
-        "text" => Ok(render_yaml(graph)),
-        "dot" => Ok(model::view::to_dot(graph)),
-        "mermaid" => Ok(model::view::to_mermaid(graph)),
-        "html" => Ok(model::view::to_html(graph)),
-        other => Err(single(format!(
-            "unknown view format {other:?} — expected \"text\", \"dot\", \"mermaid\", or \"html\""
-        ))),
+/// How `view` renders a graph. Parsed once, at the edge (clap, the REPL's
+/// `--format`, or MCP's JSON), so nothing past that has to handle a format
+/// that doesn't exist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
+#[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
+#[serde(rename_all = "lowercase")]
+pub enum ViewFormat {
+    /// The nodes and edges as YAML, like every other read command.
+    #[default]
+    Text,
+    /// Graphviz DOT.
+    Dot,
+    /// Mermaid flowchart text.
+    Mermaid,
+    /// A plain page embedding the Mermaid diagram.
+    Html,
+}
+
+impl ViewFormat {
+    /// The spellings accepted on the command line, in a stable order —
+    /// the one list clap, REPL completion and error messages share.
+    pub const NAMES: &'static [&'static str] = &["text", "dot", "mermaid", "html"];
+
+    /// Renders `graph` — one pass, one format.
+    pub fn render(self, graph: &model::view::ViewGraph) -> String {
+        match self {
+            ViewFormat::Text => render_yaml(graph),
+            ViewFormat::Dot => model::view::to_dot(graph),
+            ViewFormat::Mermaid => model::view::to_mermaid(graph),
+            ViewFormat::Html => model::view::to_html(graph),
+        }
+    }
+}
+
+impl std::str::FromStr for ViewFormat {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        match name {
+            "text" => Ok(ViewFormat::Text),
+            "dot" => Ok(ViewFormat::Dot),
+            "mermaid" => Ok(ViewFormat::Mermaid),
+            "html" => Ok(ViewFormat::Html),
+            other => Err(format!(
+                "unknown view format {other:?} — expected one of: {}",
+                ViewFormat::NAMES.join(", ")
+            )),
+        }
     }
 }
 
@@ -520,7 +551,7 @@ mod tests {
         let note = run_view_command(
             &schema,
             &ViewOptions {
-                format: "html".to_string(),
+                format: ViewFormat::Html,
                 save_to: Some(target.clone()),
                 ..ViewOptions::default()
             },
@@ -538,17 +569,31 @@ mod tests {
     }
 
     #[test]
-    fn view_command_rejects_an_unknown_format() {
+    fn view_format_parses_every_advertised_name_and_rejects_others() {
+        for name in ViewFormat::NAMES {
+            assert!(name.parse::<ViewFormat>().is_ok(), "{name} should parse");
+        }
+        let error = "svg".parse::<ViewFormat>().unwrap_err();
+        assert!(error.contains("svg") && error.contains("html"));
+    }
+
+    #[test]
+    fn rendering_is_one_pass_per_format() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/hospital-baseline.yaml");
-        let error = run_view_command(
-            &path,
-            &ViewOptions {
-                format: "svg".to_string(),
-                ..ViewOptions::default()
-            },
-        )
-        .unwrap_err();
-        assert!(error.diagnostics.iter().any(|d| d.message.contains("html")));
+        let render = |format| {
+            run_view_command(
+                &path,
+                &ViewOptions {
+                    format,
+                    ..ViewOptions::default()
+                },
+            )
+            .unwrap()
+        };
+        assert!(render(ViewFormat::Text).starts_with("nodes:"));
+        assert!(render(ViewFormat::Dot).starts_with("digraph"));
+        assert!(render(ViewFormat::Mermaid).starts_with("flowchart TD"));
+        assert!(render(ViewFormat::Html).starts_with("<!doctype html>"));
     }
 }

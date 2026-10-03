@@ -127,7 +127,11 @@ struct ViewArgs {
     /// "text" (YAML, default), "dot" (Graphviz), "mermaid", or "html"
     /// (a plain page embedding the Mermaid diagram, rendered by mermaid.js
     /// from a CDN).
-    #[arg(long, default_value = "text")]
+    #[arg(
+        long,
+        default_value = "text",
+        value_parser = clap::builder::PossibleValuesParser::new(gulliver::ViewFormat::NAMES)
+    )]
     format: String,
     /// Write the rendering to this file (atomically) instead of stdout. A
     /// static file — it never refreshes itself.
@@ -286,7 +290,10 @@ fn run_view(args: &ViewArgs) -> ExitCode {
             focus: args.focus.clone(),
             depth: args.depth,
             label_property: args.label_property.clone(),
-            format: args.format.clone(),
+            format: args
+                .format
+                .parse()
+                .expect("clap only accepts the names ViewFormat parses"),
             save_to: args.save_to.as_ref().map(std::path::PathBuf::from),
             live: args.live,
             serve: args.serve,
