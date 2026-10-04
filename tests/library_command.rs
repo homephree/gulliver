@@ -376,6 +376,20 @@ fn a_conflicting_collision_is_reported_never_resolved_by_picking_a_winner() {
             .any(|d| d.message.contains("2 value(s)") && d.message.contains("at most 1")),
         "{diagnostics:?}"
     );
+    // …and it names the two files that disagree, with what each says.
+    let message = &diagnostics.diagnostics[0].message;
+    assert!(
+        message.contains("h1.model.yaml") && message.contains("\"A\""),
+        "{message}"
+    );
+    assert!(
+        message.contains("h2.model.yaml") && message.contains("\"B\""),
+        "{message}"
+    );
+    assert!(
+        !message.contains("gulliver:model/"),
+        "graph IRIs become paths: {message}"
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -437,4 +451,78 @@ fn library_list_shows_every_id_and_the_files_that_make_it_up() {
     let listing = gulliver::run_library_list(&[dir_str(&dir)]).unwrap();
     assert!(listing.contains("id: hospital"), "{listing}");
     assert!(listing.contains("hospital-a.model.yaml") && listing.contains("hospital-b.model.yaml"));
+}
+
+// ---------------------------------------------------------------------
+// --explain
+// ---------------------------------------------------------------------
+
+#[test]
+fn explain_reports_each_ids_files_and_the_entry_that_selected_them() {
+    let dir = scratch();
+    model(&dir, "lib/hospital.model.yaml", "hospital", HOSPITAL_BASE);
+    let app = model(
+        &dir,
+        "app/app.model.yaml",
+        "app",
+        "imports: [h:@hospital]\n",
+    );
+    let lib = dir_str(&dir.join("lib"));
+    let report = gulliver::run_explain_command(&app, &[schema_lib(), lib.clone()], &[]).unwrap();
+    assert!(
+        report.contains("id: hospital") && report.contains("hospital.model.yaml"),
+        "{report}"
+    );
+    assert!(report.contains(&format!("selected_by: {lib}")), "{report}");
+    assert!(
+        report.contains("archlang-lite"),
+        "schemas are listed too: {report}"
+    );
+}
+
+#[test]
+fn explain_lists_collisions_as_identical_or_conflicting() {
+    let dir = scratch();
+    let with = |name: &str| {
+        format!(
+            "elements:\n  - id: x\n    type: ApplicationComponent\n    properties:\n      name: [\"{name}\"]\n"
+        )
+    };
+    model(&dir, "same1.model.yaml", "same", &with("A"));
+    model(&dir, "same2.model.yaml", "same", &with("A"));
+    let same =
+        gulliver::run_explain_command(&dir.join("same1.model.yaml"), &[schema_lib()], &[]).unwrap();
+    assert!(same.contains("outcome: identical"), "{same}");
+
+    let dir = scratch();
+    model(&dir, "diff1.model.yaml", "diff", &with("A"));
+    model(&dir, "diff2.model.yaml", "diff", &with("B"));
+    let diff =
+        gulliver::run_explain_command(&dir.join("diff1.model.yaml"), &[schema_lib()], &[]).unwrap();
+    assert!(diff.contains("outcome: conflict"), "{diff}");
+    assert!(diff.contains("diff1.model.yaml") && diff.contains("diff2.model.yaml"));
+}
+
+#[test]
+fn explain_flags_a_retraction_that_removed_another_parts_content() {
+    let dir = scratch();
+    model(&dir, "base/hospital.model.yaml", "hospital", HOSPITAL_BASE);
+    let cyber = model(
+        &dir,
+        "cyber/hospital-cyber.model.yaml",
+        "hospital",
+        "retract: [clin]\n",
+    );
+    let report =
+        gulliver::run_explain_command(&cyber, &[schema_lib(), dir_str(&dir.join("base"))], &[])
+            .unwrap();
+    assert!(report.contains("entry: clin"), "{report}");
+    assert!(
+        report.contains("hospital-cyber.model.yaml"),
+        "declared in: {report}"
+    );
+    assert!(
+        report.contains("note:") && report.contains("hospital.model.yaml"),
+        "{report}"
+    );
 }

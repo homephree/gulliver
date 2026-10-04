@@ -463,8 +463,9 @@ fn check_property_shape(
         && values.len() > max
     {
         diagnostics.push(Diagnostic::new(format!(
-            "{focus_label} has {} value(s) for {path_iri}, expected at most {max}",
-            values.len()
+            "{focus_label} has {} value(s) for {path_iri}, expected at most {max}{}",
+            values.len(),
+            asserted_in(store, model, focus_node, &path_iri, &values)
         )));
     }
 
@@ -943,6 +944,43 @@ fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<Stri
 /// De-duplicates across the view's graphs: the union of RDF graphs is a set,
 /// so the same triple in two graphs is one value — which matters here,
 /// because these results are counted for `sh:minCount`/`sh:maxCount`.
+/// `" — asserted by: <graph> = <value>, ..."`: which named graph (a part of
+/// an id, so a file) asserts each value, so a conflict between parts can be
+/// traced to the files that disagree. The workspace swaps each graph IRI for
+/// its file's path. Empty when nothing is found.
+fn asserted_in(
+    store: &Store,
+    view: &GraphView,
+    subject: &NamedOrBlankNode,
+    predicate_iri: &str,
+    values: &[Term],
+) -> String {
+    let predicate = nn(predicate_iri);
+    let mut found = Vec::new();
+    for value in values {
+        for graph in view.graphs() {
+            if store
+                .quads_for_pattern(
+                    Some(subject.as_ref()),
+                    Some(predicate.as_ref()),
+                    Some(value.as_ref()),
+                    Some(graph.into()),
+                )
+                .filter_map(Result::ok)
+                .next()
+                .is_some()
+            {
+                found.push(format!("{} = {value}", graph.as_str()));
+            }
+        }
+    }
+    if found.is_empty() {
+        String::new()
+    } else {
+        format!(" — asserted by: {}", found.join("; "))
+    }
+}
+
 pub(crate) fn objects_for(
     store: &Store,
     view: &GraphView,

@@ -79,6 +79,17 @@ parts, not one id per concept.
 models see that one, without being edited. Put one set on the path, not both
 — alternatives that don't contradict structurally would simply union.
 
+## `--explain`
+
+`gulliver model <path> --explain` (and `check <path> --explain` in the REPL/
+MCP) reports instead of checking: each id's files and the library entry that
+selected each; every name declared in more than one place, as `identical`
+(they union to what each says) or `conflict`; and, per `retract:` entry, who
+declared it, what it resolved to, which files asserted what it removed, and a
+note when some of that came from a part other than the declaring one. A
+conflict that `check` reports (two values for a single-valued property) also
+names the files and values involved.
+
 ## Imports
 
 `label:@id`, or `@id` (the label is then the id). The label is **your own

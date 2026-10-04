@@ -99,6 +99,10 @@ struct ModelArgs {
     /// model, which has no `schemas:` field of its own to declare this in.
     #[arg(long = "schema")]
     schemas: Vec<String>,
+    /// Instead of checking, report what the library resolved to: the files
+    /// behind each id, name collisions, and what each `retract:` removed.
+    #[arg(long)]
+    explain: bool,
 }
 
 #[derive(Args)]
@@ -217,7 +221,13 @@ fn main() -> ExitCode {
             }
             // `--check` is the default action — it only needs to be
             // skipped when `--test` was given on its own (test-only).
-            if args.check || args.test.is_none() {
+            if args.explain {
+                run_convert(gulliver::run_explain_command(
+                    Path::new(&args.path),
+                    &args.library,
+                    &args.schemas,
+                ))
+            } else if args.check || args.test.is_none() {
                 run_model_check(&args.path, &args.library, &args.schemas)
             } else {
                 ExitCode::SUCCESS

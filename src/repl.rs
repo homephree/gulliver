@@ -436,7 +436,7 @@ mod tests {
             HelpLookup::Entry(entry) => {
                 assert_eq!(
                     entry.usage,
-                    "check <path> [--library <entry>]... [--schema <id>]..."
+                    "check <path> [--library <entry>]... [--schema <id>]... [--explain]"
                 )
             }
             _ => panic!("expected an exact entry match for `check`"),

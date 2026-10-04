@@ -385,8 +385,8 @@ identity is set locally to `homephree <github@homephree.org>`.
    schemas import an *id* under a local name (`[label:@id]`); a library path
    (with wildcards) selects the candidate files; an id is the union of its
    parts; scenarios are a different library path, not a different id.
-   Still owed from that record: the `--explain` retraction/collision
-   reports, and file names in cross-part conflict diagnostics.
+   `--explain` reports the library's resolution (ids, collisions,
+   retractions); cross-part conflict diagnostics name the files.
 10. Fitness tests — a stub (`--test`)
 11. `merge` — not designed; likely just a model that imports two others
 12. `remove` — done, as `retract:`

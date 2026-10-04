@@ -46,6 +46,11 @@ pub struct CheckArgs {
     /// which has no `schemas:` field of its own to declare this in.
     #[serde(default)]
     pub schemas: Vec<String>,
+    /// Instead of checking a model, report what the library resolved to:
+    /// the files behind each id, name collisions, and what each `retract:`
+    /// removed.
+    #[serde(default)]
+    pub explain: bool,
 }
 
 #[derive(Deserialize)]
@@ -205,7 +210,14 @@ const SCHEMA_FLAG: FlagSpec = FlagSpec {
     value: FlagValue::Text,
 };
 
-const CHECK_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, SCHEMA_FLAG];
+const EXPLAIN_FLAG: FlagSpec = FlagSpec {
+    name: "--explain",
+    description: "Instead of checking a model, report what the library resolved to: the files \
+                  behind each id, name collisions, and what each `retract:` removed.",
+    value: FlagValue::None,
+};
+
+const CHECK_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, SCHEMA_FLAG, EXPLAIN_FLAG];
 
 const VIEW_FLAGS: &[FlagSpec] = &[
     FlagSpec {
@@ -286,7 +298,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "check",
         words: ["check"],
-        usage: "check <path> [--library <entry>]... [--schema <id>]...",
+        usage: "check <path> [--library <entry>]... [--schema <id>]... [--explain]",
         args: CheckArgs,
         description: "Loads and checks a schema or model file — auto-detecting which it is — \
                       the same check `gulliver schema`/`gulliver model` run from the CLI. \
@@ -299,11 +311,12 @@ pub const COMMANDS: &[CommandSpec] = &[
                 return Err(ArgError::Usage);
             }
             parse_path_and_schemas(args)
-                .map(|(path, library, schemas)| {
+                .map(|(path, library, schemas, explain)| {
                     Command::Check(CheckArgs {
                         path,
                         library,
                         schemas,
+                        explain,
                     })
                 })
                 .map_err(ArgError::Invalid)
@@ -387,9 +400,14 @@ impl Command {
                 path,
                 library,
                 schemas,
-            }) => crate::run_check_command(Path::new(&path), &library, &schemas)
-                .map(Output)
-                .map_err(|d| Output(render_yaml(&d))),
+                explain,
+            }) => if explain {
+                crate::run_explain_command(Path::new(&path), &library, &schemas)
+            } else {
+                crate::run_check_command(Path::new(&path), &library, &schemas)
+            }
+            .map(Output)
+            .map_err(|d| Output(render_yaml(&d))),
             Command::Describe(DescribeArgs { path }) => {
                 crate::run_describe_command(Path::new(&path))
                     .map(Output)
@@ -448,21 +466,29 @@ fn one(args: &[&str]) -> Result<String, ArgError> {
 }
 
 /// Parses `<path> [--library <entry>]... [--schema <id>]...` for `check`.
-fn parse_path_and_schemas(rest: &[&str]) -> Result<(String, Vec<String>, Vec<String>), String> {
+#[allow(clippy::type_complexity)]
+fn parse_path_and_schemas(
+    rest: &[&str],
+) -> Result<(String, Vec<String>, Vec<String>, bool), String> {
     let [path, flags @ ..] = rest else {
         return Err("requires a path".to_string());
     };
     let mut library = Vec::new();
     let mut schemas = Vec::new();
+    let mut explain = false;
     let mut i = 0;
     while i < flags.len() {
         match flags[i] {
             "--library" => library.push(next_arg(flags, &mut i, "--library")?),
             "--schema" => schemas.push(next_arg(flags, &mut i, "--schema")?),
+            "--explain" => {
+                explain = true;
+                i += 1;
+            }
             other => return Err(format!("unrecognized argument: {other}")),
         }
     }
-    Ok((path.to_string(), library, schemas))
+    Ok((path.to_string(), library, schemas, explain))
 }
 
 /// Parses `view`'s flags — see its `usage` string in `COMMANDS`.
@@ -649,7 +675,7 @@ mod tests {
 
     #[test]
     fn parse_path_and_schemas_collects_repeated_schema_flags() {
-        let (path, library, schemas) = parse_path_and_schemas(&[
+        let (path, library, schemas, _) = parse_path_and_schemas(&[
             "x.ttl",
             "--library",
             "lib",

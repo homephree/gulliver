@@ -98,6 +98,22 @@ pub fn run_model_check_command(
     Ok(ModelCheckSummary::from(checked))
 }
 
+/// `gulliver model <path> --explain`: instead of checking, reports what the
+/// library resolved to — the files behind each id and which library entry
+/// selected them, every name declared in more than one place (and whether the
+/// declarations agree), and what each `retract:` entry matched and which files
+/// asserted it.
+pub fn run_explain_command(
+    model_path: &Path,
+    library: &[String],
+    schema_ids: &[String],
+) -> Result<String, DiagnosticDocument> {
+    let mut workspace = Workspace::open(Some((model_path, model::files::Kind::Model)), library)?;
+    workspace
+        .explain_model_file(model_path, schema_ids)
+        .map(|explanation| render_yaml(&explanation))
+}
+
 impl From<(model::Model, Vec<model::Schema>)> for ModelCheckSummary {
     fn from((model, schemas): (model::Model, Vec<model::Schema>)) -> Self {
         Self {

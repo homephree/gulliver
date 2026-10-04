@@ -12,11 +12,11 @@ tests of step 6 (`tests/library_command.rs`, `tests/labels_command.rs`) and
 the docs (`gulliver doc library`; `yaml-schema`/`yaml-model` rewritten).
 Differences from the plan as written, and what is still owed:
 
-- **Owed:** the `--explain` reports (retraction: what each entry matched and
-  which part asserted it; collisions: every name declared in more than one
-  place, and which library entry each id's files came from), and naming the
-  files in cross-part conflict diagnostics (`app has 2 value(s) for name…`).
-  Graph-per-part provenance is in place for both; nothing reads it yet.
+- **Done after the first cut:** `--explain` (`workspace/explain.rs`: ids and
+  the entry that selected each file, collisions as identical/conflict,
+  per-entry retraction reports with a cross-part note) and file names in
+  cross-part conflict diagnostics. Not covered: a retraction of something an
+  imported id had itself retracted reports the id's resolved graph, not a file.
 - **Changed:** the plan's `Workspace` keyed by (kind, id); as built it is
   opened over a `Library`, and loading walks only the ids a command needs.
   The materialised resolved graph exists per id *that retracts* (others are

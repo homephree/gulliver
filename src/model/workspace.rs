@@ -24,12 +24,15 @@ use crate::model::{
     ArchitectureStore, Model, ModelError, Schema, change_set, model_compile, turtle, view,
 };
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Quad, Term};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The base every derived namespace hangs off — one constant, so it can
 /// later become a project setting. An absolute IRI ending in `#`, so label
 /// resolution stays pure concatenation.
+mod explain;
+pub use explain::Explanation;
+
 pub const DERIVED_NAMESPACE_BASE: &str = "https://humphries.tech";
 
 /// The reserved label of the `schemas:` entry a model's bare `type:` resolves against.
@@ -38,6 +41,7 @@ const DEFAULT_LABEL: &str = "default";
 pub struct Workspace {
     store: ArchitectureStore,
     files: FileCache,
+    library: Library,
     index: Index,
     /// Loaded ids, in the order they were discovered.
     schemas: Vec<LoadedId>,
@@ -112,6 +116,7 @@ impl Workspace {
         Ok(Self {
             store: ArchitectureStore::new_in_memory()?,
             files,
+            library,
             index,
             schemas: Vec::new(),
             models: Vec::new(),
@@ -174,7 +179,7 @@ impl Workspace {
             }
         }
         if !diagnostics.is_empty() {
-            return Err(diagnostics);
+            return Err(self.name_files(diagnostics));
         }
         let header = &self.loaded(Kind::Model, &root).header;
         let (element_count, relationship_count) =
@@ -542,6 +547,34 @@ impl Workspace {
     // -----------------------------------------------------------------
     // Views and checks
     // -----------------------------------------------------------------
+
+    /// Graph IRI → the path of the file whose triples it holds.
+    fn graph_files(&self) -> HashMap<String, String> {
+        self.schemas
+            .iter()
+            .chain(&self.models)
+            .flat_map(|loaded| &loaded.parts)
+            .map(|part| {
+                (
+                    part.graph.as_str().to_string(),
+                    part.path.display().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    /// Replaces graph IRIs in diagnostics with the files they stand for.
+    fn name_files(&self, mut doc: DiagnosticDocument) -> DiagnosticDocument {
+        let files = self.graph_files();
+        for diagnostic in &mut doc.diagnostics {
+            for (graph, path) in &files {
+                if diagnostic.message.contains(graph.as_str()) {
+                    diagnostic.message = diagnostic.message.replace(graph.as_str(), path);
+                }
+            }
+        }
+        doc
+    }
 
     fn loaded(&self, kind: Kind, id: &str) -> &LoadedId {
         let list = match kind {
