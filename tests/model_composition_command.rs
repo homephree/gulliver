@@ -1,18 +1,17 @@
-//! Integration tests for Phase 5's model composition: a model's
-//! `imports:` names other model *files*, resolved relative to its own
-//! directory (the same convention as `schemas:`), composing their data
-//! into its own view — discovered and ingested automatically, with no
-//! flag needed at all (there is no `--model` flag; a model's own
-//! `imports:` is the only mechanism). See `dev_log/PHASE-5.md` and
-//! `docs/yaml-model.md`.
+//! Integration tests for model composition: a model's `imports:` names other
+//! models *by id* (`label:@id`), found on the library path, composing their
+//! data into its own view — discovered and ingested automatically, with no
+//! flag needed (a model's own directory is always on the path). See
+//! `dev_log/PHASE-5.md`, `dev_log/PHASE-9.md` and `docs/yaml-model.md`.
 //!
-//! `hospital-baseline.model.yaml` <- `hospital-plus-telehealth.model.yaml` <-
-//! `hospital-plus-telehealth-and-monitoring.model.yaml` is the fixture chain:
-//! each imports the one before it (by path) and adds one element
-//! realising something declared further back, proving composition is
-//! transitive — and self-sufficient: `gulliver model
-//! hospital-plus-telehealth-and-monitoring.model.yaml` alone resolves the whole
-//! chain.
+//! `hospital-baseline` <- `hospital-plus-telehealth` <-
+//! `hospital-plus-telehealth-and-monitoring` is the fixture chain: each
+//! imports the one before it and adds one element realising something
+//! declared further back, proving composition of *data* is transitive — and
+//! self-sufficient: `gulliver model
+//! hospital-plus-telehealth-and-monitoring.model.yaml` alone resolves the
+//! whole chain. (Naming is not transitive: the last one imports the
+//! baseline itself to point into it.)
 
 mod common;
 use common::{fixture, scratch, write_in};
@@ -139,12 +138,11 @@ fn diamond_shaped_model_imports_do_not_double_count_the_shared_baseline() {
 }
 
 #[test]
-fn a_labeled_import_reaches_the_baseline_without_sharing_its_namespace() {
+fn a_labeled_import_reaches_the_baseline_with_a_namespace_of_its_own() {
     // hospital-qualified-change-set.model.yaml has its own, distinct namespace
-    // from hospital-baseline.model.yaml — only reachable because `imports:
-    // [baseline hospital-baseline.model.yaml]` gives it a label, letting
-    // `retract:`/`target:` qualify their way in (`baseline:<id>`) instead
-    // of relying on a shared namespace.
+    // from hospital-baseline.model.yaml — reachable because `imports:
+    // [baseline:@hospital-baseline]` gives the id a local label, letting
+    // `retract:`/`target:` qualify their way in (`baseline:<id>`).
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-qualified-change-set.model.yaml"),
         &[],

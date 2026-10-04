@@ -13,11 +13,12 @@ an agent, and point these at it.
 | `view <path> [flags]` | draw a model — see `gulliver doc view` |
 
 `check` and `describe` work out whether `<path>` is a schema or a model
-themselves: a YAML/JSON file that parses as a schema (it needs `version` and
-`prefix`, which a model lacks) is one; anything else is a model. A `.ttl`
-file can't be told apart by content, so it is treated as a model.
-`--schema <path>` (repeatable) supplies schemas for a hand-authored Turtle
-model, as with `gulliver model`.
+themselves: the filename says it (`*.schema.*` is a schema, `*.model.*` a
+model — Turtle too); a file with neither infix is a schema if its YAML/JSON
+parses as one, else a model. `--library <entry>` (repeatable) says where the
+ids it names are found (`gulliver doc library`), and `--schema <id>`
+(repeatable) names schemas for a hand-authored Turtle model, as with
+`gulliver model`.
 
 Every call is independent — there is no session and nothing carries over
 between commands.

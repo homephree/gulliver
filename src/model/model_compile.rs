@@ -379,8 +379,8 @@ mod tests {
             namespace: "https://example.org/model#".to_string(),
             // `model_compile::compile_to_turtle` reads `prefixes`/`default`
             // directly and doesn't care how they were populated — real
-            // callers derive them from `schemas` (see `mod.rs`'s
-            // `derive_prefixes_from_schemas`), but these unit tests exercise
+            // callers derive them from `schemas` (see `workspace.rs`'s
+            // `Workspace::scope`), but these unit tests exercise
             // the compiler in isolation, so they're set directly here and
             // `schemas` itself is left empty.
             schemas: vec![],

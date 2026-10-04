@@ -35,6 +35,11 @@ pub const TOPICS: &[DocTopic] = &[
         body: include_str!("../docs/ttl-model.md"),
     },
     DocTopic {
+        slug: "library",
+        title: "The library path, ids and parts",
+        body: include_str!("../docs/library.md"),
+    },
+    DocTopic {
         slug: "profiles",
         title: "Profiles and stereotypes",
         body: include_str!("../docs/profiles.md"),

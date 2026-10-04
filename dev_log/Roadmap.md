@@ -19,14 +19,15 @@ Status as of Phase 8. `CLAUDE.md` carries the same list in brief.
    c. SPARQL-based selection — not started
    (the incremental, session-held view this item once listed was
    superseded by dropping the session)
-9. Library and id-based imports — designed, not built (`PHASE-9.md`): a
-   library path (with wildcards), imports that name an *id* under a local
-   name, an id as the union of its parts, and retraction/collision reports
+9. Library and id-based imports — done (`PHASE-9.md`): a library path (with
+   wildcards), imports that name an *id* under a local name, an id as the
+   union of its parts; the `--explain` retraction/collision reports are
+   still owed
 10. Fitness tests — `--test` flag exists, a stub
 11. `merge` — not designed; likely just a model that imports two others
 12. `remove` — done, as `retract:` (item 5/6)
 13. Start planning the simulation phase
 
-Next: Phase 9, then real resources — the full ArchiMate-like and FHIR
+Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a
 separate repository (see `PHASE-9.md`, "Related decisions").

@@ -1,9 +1,31 @@
 # Phase 9 — Library and id-based imports
 
-**Roadmap item 9.** Design record — no code yet. Written from a long design
-conversation; where it records a decision the user made it says so, and what
-is still undecided is listed under "Open" — nothing below depends on it
-silently.
+**Roadmap item 9.** Design record, **now built** except where "Status" says
+otherwise. Written from a long design conversation; where it records a
+decision the user made it says so, and what is still undecided is listed
+under "Open" — nothing below depends on it silently.
+
+## Status
+
+Implementation steps 1–4 and the retraction half of 5 are done, with the
+tests of step 6 (`tests/library_command.rs`, `tests/labels_command.rs`) and
+the docs (`gulliver doc library`; `yaml-schema`/`yaml-model` rewritten).
+Differences from the plan as written, and what is still owed:
+
+- **Owed:** the `--explain` reports (retraction: what each entry matched and
+  which part asserted it; collisions: every name declared in more than one
+  place, and which library entry each id's files came from), and naming the
+  files in cross-part conflict diagnostics (`app has 2 value(s) for name…`).
+  Graph-per-part provenance is in place for both; nothing reads it yet.
+- **Changed:** the plan's `Workspace` keyed by (kind, id); as built it is
+  opened over a `Library`, and loading walks only the ids a command needs.
+  The materialised resolved graph exists per id *that retracts* (others are
+  a list of graphs), and a cycle contributes its members' own parts only.
+- **Changed:** a schema's own prefix in compiled Turtle is its id, and a
+  model's `default` schema is also reachable under its id (when free) — purely
+  for readable `gulliver convert` output.
+- **Not built:** the project file's `library:` is read, but no command writes
+  one; an index cache (as planned: deferred until measured).
 
 ## Why
 
@@ -321,7 +343,7 @@ same path would union without complaint when they don't contradict
 structurally — kept apart by what you put on the library path, not by a
 declaration (see "Considered and not adopted").
 
-## Impact on the existing fixtures and tests
+## Impact on the existing fixtures and tests (as planned; done)
 
 29 fixtures — **6 schema files and 23 model files** — and 9 test files of
 ~1,200 lines.
@@ -357,7 +379,8 @@ neither kind infix; both diagnostics above.
 
 ## Implementation order
 
-Each step lands green and committed. No released compatibility is promised
+Each step lands green and committed. (Steps 1–4 and the retraction half of 5
+are done; see Status.) No released compatibility is promised
 (nobody else uses the format), so any dual old/new support is a development
 scaffold removed before the phase closes.
 

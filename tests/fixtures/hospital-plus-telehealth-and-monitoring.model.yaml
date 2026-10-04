@@ -1,11 +1,9 @@
-# A second change set stacked on top of `hospital-plus-telehealth.model.yaml`,
-# which itself imports `hospital-baseline.model.yaml` — proving `imports:`
-# composition is transitive at the *model* level, the same way it already
-# was for schemas: `remote-monitoring`'s relationship targets
-# `summary-service`, an element declared only in `hospital-baseline.model.yaml`,
-# two import-hops away from this file. Checked with both
-# `--model hospital-plus-telehealth.model.yaml --model hospital-baseline.model.yaml`
-# supplied.
+# A second change set stacked on top of `hospital-plus-telehealth`, which
+# itself imports `hospital-baseline` — proving `imports:` composes *data*
+# transitively: `remote-monitoring`'s relationship targets `summary-service`,
+# an element declared only in `hospital-baseline`, two import-hops away.
+# Naming is not transitive, though: to point into the baseline this file
+# imports it too (`base:`), rather than reaching through `tele:`.
 id: hospital-plus-telehealth-and-monitoring
 schemas: [default:@archlang-lite]
 imports: [tele:@hospital-plus-telehealth, base:@hospital-baseline]

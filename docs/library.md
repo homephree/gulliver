@@ -1,0 +1,138 @@
+# The library path, ids and parts
+
+A schema or model reaches another **by id**, never by file path. The
+analogy is a language's `import`: `import abc as xyz`, with a search path.
+The **library path** says where to look; an **import** names an id and gives
+it a local name.
+
+```yaml
+schemas: [default:@archlang, fhir:@fhir-r4]   # ids; `default` serves bare `type:`
+imports: [hosp:@hospital]                       # a model, under the local name `hosp`
+```
+
+## Vocabulary
+
+| term | meaning |
+|---|---|
+| **file** | a schema or model file. A *part* of an id. Never a lookup key. |
+| **id** | the stable name of a thing — a schema or a model (separate id spaces). Stated in the file's header. |
+| **part** | one file declaring that id. An id is the union of all its parts. |
+| **library path** | an ordered list of entries selecting the candidate files. |
+| **import** | brings an id into scope under a local name (its *label*). |
+| **retraction** | deliberate removal, by id: `retract: [x]`. |
+| **collision** | one name declared by more than one part. Nothing is erased: declarations union. |
+
+## What the library path is
+
+An ordered list of entries. Each is a **file**, a **directory** (the files
+directly in it — not recursive) or a **glob** (`*`, `?`, `**`):
+
+```
+gulliver model hospital.model.yaml \
+    --library laputa/schemas \
+    --library 'laputa/models/hospital/**/*.model.yaml' \
+    --library laputa/models/hospital/cyber-perimeter
+```
+
+Where the entries come from — the first present wins; they replace one
+another rather than adding:
+
+1. `--library <entry>` flags (repeatable) on any command that loads files;
+2. a project file, `gulliver.yaml`, holding `library: [entries]`, found as
+   the nearest ancestor of the working directory that has one (its relative
+   entries are relative to it) — a scenario workspace is then a directory;
+3. `GULLIVER_LIBRARY`, a path list in the platform's separator (like
+   `PYTHONPATH`).
+
+Then **the directory of the file named on the command line is always added**
+as a last entry, so a file with sibling files works with no configuration.
+
+A file's **kind is its filename**: `*.schema.yaml` is a schema,
+`*.model.yaml` a model (likewise `.yml`, `.json`, `.ttl`, `.turtle`). A
+directory entry quietly skips files with neither infix; a file or glob entry
+that selects one is an error naming it (you asked for it by name). A
+selected file that does not parse is an error naming it.
+
+Because parts union, entries never shadow one another, and their order
+carries no meaning for results.
+
+`gulliver library list [--library <entry>]...` prints the entries, what each
+selected, and every id found with the files that make it up — which is how a
+stale file anywhere on the path becomes visible.
+
+## An id is the union of its parts
+
+Many files may declare one id — that is how a large vocabulary (FHIR) or a
+large model (a hospital estate) is spread over files. Parts must **agree on
+`namespace`** if they state one, and **union** on everything else
+(`schemas`, `imports`, `retract`, `log`, and the elements, relationships,
+classes and enums they declare). A part that omits `namespace` takes the
+one the others state; if none does, it is derived — see below.
+
+An id is the unit you would **own, version or swap** — think tens of ids
+(`hospital-estates`, `hospital-clinical`, `hospital-cyber`), each with many
+parts, not one id per concept.
+
+**Scenarios are different library paths, not different ids.** Put
+`…/hospital/cyber-perimeter` on the path and every model importing
+`@hospital` sees that part; put `…/cyber-in-depth` there instead and the same
+models see that one, without being edited. Put one set on the path, not both
+— alternatives that don't contradict structurally would simply union.
+
+## Imports
+
+`label:@id`, or `@id` (the label is then the id). The label is **your own
+local name** for that one id:
+
+- **One label, one id.** (Two labels for one id is fine.)
+- **Scope is explicit, not transitive.** An import brings that id into
+  scope; objects of ids reached only through it are not nameable unless you
+  import them too. Checks and views still include the whole closure.
+- **Own objects are bare.** A reference with no label is this file's own id
+  (all its parts).
+- `default` is reserved: the one `schemas:` entry that bare `type:`
+  references resolve against.
+
+Only the ids a command needs are *ingested*: from the file you named, the
+models it imports (transitively), the schemas those name, and the schemas
+those import. Every selected file is *read* (its header) to learn the ids at
+all.
+
+## Namespaces
+
+A namespace may be left out. It is then derived from kind and id:
+
+```
+https://humphries.tech/<kind>/<id>#
+    https://humphries.tech/model/hospital#svc      (an element)
+    https://humphries.tech/schema/archlang#Node    (a class)
+```
+
+Every concept should resolve to a web entity where it can: the domain is one
+we own, so an IRI can be dereferenced to describe what it names. The IRI is
+absolute and ends in `#`, so label resolution stays pure concatenation. A
+published vocabulary should state its `namespace:` explicitly — renaming an
+id changes every derived IRI.
+
+## Retraction and collisions
+
+- **Retraction** is by id and changes **the id that declares it**: retract
+  something in one of `hospital`'s parts and `hospital` is different for
+  everyone who imports it. You cannot retract and replace within an id (the
+  retraction removes a re-assertion in another part too — give replacements
+  new names). A retraction does not reach back into the id it retracts from:
+  a model importing both the retracting model and the original sees the
+  thing again. A retract that matches nothing is an error. See
+  [`yaml-model.md`](yaml-model.md).
+- **Collisions never erase.** Gulliver never picks a winner; declarations
+  union. A compatible duplicate merges silently. An incompatible one — two
+  values for a single-valued property, contradictory constraints — is a
+  violation `check` reports (`app has 2 value(s) for name, expected at most
+  1`). Nothing depends on load order.
+
+## Turtle files
+
+A Turtle file has no header, so its id is its filename without the kind
+infix and extension (`archlang-lite.schema.ttl` is `archlang-lite`). A
+Turtle model cannot say which schemas it uses, so name them with `--schema
+<id>` (resolved through the library, like any id).

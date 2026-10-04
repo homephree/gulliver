@@ -7,7 +7,7 @@
 # model's view before checking, not merely its presence (contrast a
 # model's `imports:` of a *schema*, which is presence-only — see
 # `docs/yaml-model.md` and `dev_log/PHASE-5.md`). Checked with
-# `--model hospital-baseline.model.yaml` supplied alongside this file.
+# nothing but this file's own directory on the library path.
 id: hospital-plus-telehealth
 schemas: [default:@archlang-lite]
 imports: [base:@hospital-baseline]

@@ -75,5 +75,6 @@ interactive`).
 ## Hand-authored Turtle
 
 A `.ttl` model has no `schemas:` to resolve `--type`/`--focus` against, so
-those flags need a YAML model. `--schema <path>` (repeatable) supplies
-schemas for one, as with `gulliver model`.
+those flags need a YAML model. `--schema <id>` (repeatable) names
+schemas for one, and `--library <entry>` says where ids are found, as with
+`gulliver model`.

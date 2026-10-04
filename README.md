@@ -13,7 +13,9 @@ done by commands, and diagrams are generated artefacts.
 
 A *change set* is just a model file — one that `imports:` a baseline and
 adds or `retract:`s things — so scenarios are layered on top of what they
-change rather than copied from it.
+change rather than copied from it. Models and schemas reach each other **by
+id**, found on a *library path* (like a language's import search path), and
+one id may be spread over many files — see `gulliver doc library`.
 
 ## Try it
 
@@ -30,13 +32,15 @@ gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it,
 | `gulliver schema <path>` | load and check a schema |
 | `gulliver model <path>` | load and check a model (and everything it imports) |
 | `gulliver view <path>` | draw a model as YAML, Graphviz, Mermaid or HTML; `--live`/`--serve` keep it current while you edit |
+| `gulliver library list` | the library path's entries and every id found, with the files behind each |
 | `gulliver convert schema\|model <path>` | print the compiled Turtle |
 | `gulliver repl` | an interactive prompt for `check`, `describe` and `view` |
 | `gulliver mcp` | the same three as an MCP server (`--features mcp`) |
 | `gulliver doc [topic]` | built-in documentation |
 
 `gulliver doc` is the user manual: how to write a schema or a model in
-[YAML](docs/yaml-schema.md) or Turtle, how profiles/stereotypes work
+[YAML](docs/yaml-schema.md) or Turtle, how ids, parts and the library path work ([docs/library.md](docs/library.md)),
+how profiles/stereotypes work
 ([docs/profiles.md](docs/profiles.md)), how to draw a model
 ([docs/view.md](docs/view.md)), and the REPL/MCP
 ([docs/interactive.md](docs/interactive.md)).

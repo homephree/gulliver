@@ -60,37 +60,35 @@ authoritative for intent; this file is authoritative for how we build.
   identifier-safety checks are the one exception — kept at compile time
   because RDF is a set and would silently destroy that information, not
   because they're "validation."
-- **Namespaces are authored minimally, resolved mechanically, never as a
-  free-form map on either side.** A schema declares exactly one namespace —
-  `namespace: <IRI>` + `prefix: <label>` (`SchemaSource`) — since it has no
-  instances of its own and so never needed more than one; an optional
-  `references: {label: IRI}` names any *other* schema's vocabulary it
-  quotes in a qualified `extends:`/`source:`/`target:`/`range:` (a profile,
-  mostly — see `docs/profiles.md`). A model declares no prefix map at all
-  any more: each `schemas:` entry (`ModelSource`) is `"<default|label>:
-  <path>"` — a schema *file*, resolved relative to the model's own
-  directory, paired with a label **this model chooses**, not one borrowed
-  from the schema's own `prefix:` header; exactly one entry must say the
-  keyword `default`. `workspace.rs`'s `derive_prefixes_from_schemas` reads each
-  named schema's `namespace` header (and, only for the `default` entry,
-  its `prefix`, purely so compiled Turtle stays readable) to derive the
-  model's prefixes. Because the label is self-declared per model, two
-  independently-authored schemas that happen to share a `prefix:` header
-  can still be composed by one model — the old "first schema listed is
-  the default, and every model is stuck with each schema's own label"
-  design left no escape from that collision. A model additionally keeps a
-  separate `namespace:` for its own element/relationship identity (see
-  `model_source.rs`'s doc comment for why that's not folded into
-  `schemas:` too). Whichever side, a bare name resolves under the
-  default; `prefix:Name` resolves under that prefix instead; resolution
-  is pure string concatenation, never a search — a model's `type:`
-  references are no longer matched by name against loaded `Schema`s at
-  all, which is also why compiling a model needs no `--schema` **flag**
-  (it does read, never validate, whatever `schemas:` names — a real,
-  deliberate narrowing of what "no dependency on a schema" used to mean,
-  see `dev_log/PHASE-5.md`). This is also what lets `gulliver convert` emit
-  clean, `@prefix`-qualified Turtle using the author's own chosen labels,
-  rather than full bracketed IRIs everywhere.
+- **Models and schemas reach each other by id, never by path; an id is the
+  union of its parts.** A `schemas:`/`imports:` entry is `"<label>:@<id>"`
+  (or `"@<id>"`, the label then being the id) — a *local name* for one
+  remote id, like `import abc as xyz`. The **library path**
+  (`model::library`: `--library` flags, else a `gulliver.yaml` project file,
+  else `GULLIVER_LIBRARY`, plus the named file's own directory) selects
+  candidate files; every selected file's header is *read* (the `Index`) to
+  learn which id it declares, and only the ids a command needs are
+  *ingested*. Many files may declare one id — they are *parts*, and the id
+  is their union (`dev_log/PHASE-9.md`, `docs/library.md`). A file's kind is
+  its filename (`*.schema.<ext>`, `*.model.<ext>`; works for Turtle).
+  Scenarios are a different library path, not a different id.
+- **Labels are chosen by the importer, resolved mechanically, scope is
+  explicit.** One label maps to exactly one id (checked eagerly, naming
+  both files); two labels for one id is fine. Scope is *not* transitive —
+  an import brings that id into scope, nothing reached only through it —
+  while checks and views still include the whole closure. Own objects are
+  bare. `default` is the one reserved label: the single `schemas:` entry
+  that bare `type:` references resolve against. Resolution is pure string
+  concatenation against the label's *namespace*, never a search: a
+  `type:` is never matched by name against loaded `Schema`s. A schema
+  declares `id`, optional `namespace`, and `imports:` — there is no
+  `prefix:`, `references:` or `version:` (versions live in the id). The
+  `namespace` is optional on both kinds: stated, parts must agree; omitted,
+  derived as `https://humphries.tech/<kind>/<id>#` (the base is one
+  constant, `workspace::DERIVED_NAMESPACE_BASE`) — absolute, ending in
+  `#`, resolvable by design. `Workspace::scope` turns an id's merged
+  header into the prefixes the compilers need (the `default` schema also
+  gets its own id as a prefix so `gulliver convert` stays readable).
 - **Checks read a `GraphView`, never a named graph.** `checks::check_schema`
   /`check_model` take views — *sets* of the store's named graphs queried as
   one RDF graph — mirroring SHACL's own `validate(data, shapes)` contract.
@@ -100,49 +98,27 @@ authoritative for intent; this file is authoritative for how we build.
   assembles the views. This is what makes cross-schema references work at
   all — a shape in one schema resolving a class in another is just both
   graphs being in one view.
-- **`imports` is scope; `prefixes` is syntax — for schemas.** A schema's
-  `imports:` lists other schema *ids* whose vocabulary its own declarations
-  may reference (transitively — the closure). `check_schema` therefore
-  takes *two* views: `own` (what it reports, whose shapes it runs) and
-  `vocab` (own plus the closure, what references resolve against). Without
-  that split, importing a schema would make its classes look like the
-  importer's own. Imports resolve by id against schemas loaded alongside —
-  never fetched. A schema that imports others purely to declare rules about
-  their vocabulary is a *profile*; see `docs/profiles.md`.
-- **A model's `schemas:` and `imports:` both name files, not ids.**
-  `schemas:` (which replaced a model's own hand-authored `prefixes`/
-  `default`) lists schema *files*, resolved relative to the model's own
-  directory: `workspace.rs`'s `derive_prefixes_from_schemas` reads each one's
-  `namespace` header to derive this model's own self-labeled prefixes (see
-  above), and those same files are folded into the schema set `model
-  check` validates against — so `--schema` is no longer mandatory, only
-  additive. This does **not** walk a named schema's own `imports:` for
-  you: a model must name every schema whose prefix it actually writes a
-  `type:` under, directly (see "yaml-model.md"'s "What `schemas:` does,
-  precisely"). `imports:` (Phase 5, `dev_log/PHASE-5.md`) is a separate field
-  doing a separate job — it composes *data* from other *models* — but
-  resolves the same way: file paths, not ids, discovered by
-  `Workspace::load_model_tree` breadth-first (a change set's own
-  `imports:` gets ingested, and *its* `imports:` in turn, and so on) so
-  `--model` is additive here too, never mandatory. A schema need and a
-  model need are different fields entirely, so an `imports:` entry naming
-  a nonexistent file is an ordinary "failed to read", not a "wasn't
-  supplied" hedge.
-
-  Unlike `schemas:`, an `imports:` entry's label is optional — a bare path
-  stays legal, addressable only via the shared-namespace bare-id
-  convention `source:`/`target:`/`retract:` always had, but only if that
-  import's own namespace actually *is* the model's own: `derive_import_
-  labels` reads and rejects an unlabeled entry whose namespace differs
-  (a bare id is always resolved by concatenating this model's own
-  namespace, never a search, so a mismatch would silently produce a
-  wrong IRI — caught eagerly here instead, the same "resolved
-  mechanically, checked eagerly" treatment `schemas:`'s own `default`
-  requirement already gets). A labeled entry (`"<label>:<path>"`)
-  additionally becomes addressable as `label:id` from those same fields,
-  reaching directly into that import's own namespace without requiring
-  this model to share it — see `model::change_set` and "yaml-model.md"'s
-  `imports:` section for the worked example.
+- **A schema's `imports:` is scope; `check_schema` takes two views.** A
+  schema's `imports:` names other schema ids whose vocabulary its own
+  declarations may reference (transitively — the closure). `check_schema`
+  therefore takes `own` (what it reports, whose shapes it runs) and `vocab`
+  (own plus the closure, what references resolve against). Without that
+  split, importing a schema would make its classes look like the importer's
+  own. Imports resolve by id through the library — never fetched. A schema
+  that imports others purely to declare rules about their vocabulary is a
+  *profile*; see `docs/profiles.md`.
+- **A model's `imports:` composes data; a retraction changes the id that
+  declares it.** `imports:` names other *models* by id; their data joins
+  this model's view. `retract:` (by id: bare = own, `label:x` = imported)
+  is resolved once, against the loaded set, into a negative-image graph
+  (`change_set::resolve_retractions`). Scope of retraction: **it changes the
+  declaring id** — `view(i) = own(i) ∪ ⋃ view(j) − retract(i)`. An id that
+  retracts gets a materialised *resolved graph* (`Workspace::resolve`); one
+  that doesn't is just a list of graphs. It does not reach back into the id
+  it retracts from; it can reach across parts of the same id; a retract
+  matching nothing is an error. Collisions (one name declared twice)
+  never erase: declarations union, and contradictions surface as ordinary
+  check violations.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -229,8 +205,10 @@ src/
   mcp.rs                  # MCP front end: tool list/calls from COMMANDS, #[cfg(feature = "mcp")]
   model/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
-    files.rs               # FileCache: every schema/model file parsed once, by canonical path
-    workspace.rs           # Workspace: load (compile + ingest once), resolve closures, check, cache, view
+    files.rs               # FileCache (each file parsed once, by canonical path), Kind, kind-by-filename
+    library.rs             # library path (entries, globs), Index of ids → parts, `library list`
+    entry.rs               # parse `label:@id` / `@id` entries
+    workspace.rs           # Workspace: open library, load ids (graph per part), resolved views, check, view
     view.rs                # ViewGraph: query-selected diagram extraction (Phase 8, dev_log/PHASE-8.md)
     schema_source.rs        # SchemaSource: YAML-facing schema shape
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
@@ -275,11 +253,13 @@ Command output is **YAML by default** (subject to flags).
 
 ```
 gulliver schema archlang.schema.yaml
-gulliver schema interface-profile.schema.yaml --schema archlang.schema.yaml --schema fhir.schema.yaml
-gulliver model health-care.yaml                 # loads + checks; schemas named in its own `schemas:`
-gulliver model health-care.yaml --check         # same thing, explicit — --check is the default action
-gulliver model health-care.yaml --test fixture.yaml   # fitness tests (stub) instead of/alongside --check
-gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing a .ttl model still needs it for
+gulliver schema interface-profile.schema.yaml --library laputa/schemas   # where its imported ids are found
+gulliver model health-care.model.yaml           # loads + checks; schemas named (by id) in its own `schemas:`
+gulliver model health-care.model.yaml --library 'lib/**/*.model.yaml' --library lib/cyber-perimeter
+gulliver model health-care.model.yaml --check   # same thing, explicit — --check is the default action
+gulliver model health-care.model.yaml --test fixture.yaml   # fitness tests (stub) instead of/alongside --check
+gulliver model my-model.model.ttl --schema archlang   # --schema <id>: the one thing a .ttl model still needs it for
+gulliver library list [--library <entry>]...    # entries, and every id found with the files behind it
 gulliver convert schema archlang.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
 gulliver view health-care.yaml                  # draws it + its imports (Phase 8) — see `gulliver doc view`
@@ -288,7 +268,7 @@ gulliver view m.yaml --serve                    # localhost page that refreshes 
 gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
 gulliver repl                                   # interactive prompt for check/describe/view — see `gulliver doc interactive`
 gulliver mcp                                    # MCP stdio server (needs --features mcp)
-gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, profiles, view, interactive
+gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, profiles, view, interactive
 ```
 
 Neither `schema` nor `model` is subcommand-nested any more: each is
@@ -312,36 +292,23 @@ in one step either way, mirroring `gulliver schema`'s own load-and-check
 shape. `model test` (Roadmap item 10, fitness tests) is still a stub,
 folded into `--test <fixture>` on the same command.
 
-**Since Phase 5:** a model names its own schema needs via `schemas:`, and
-its own model-composition needs via `imports:` (see `docs/yaml-model.md`),
-both resolved and discovered automatically with no flag at all for the
-common case.
+**Since Phase 9:** a model names the schemas and models it needs **by id**
+(`schemas:`/`imports:`, `label:@id`), found on the library path — see the
+principles above and `docs/library.md`. `--library <entry>` (repeatable: a
+file, a directory, or a glob) replaces the old path-valued `--schema`;
+`--schema <id>` survives narrowly for a hand-authored `.ttl`/`.turtle`
+model, which has no `schemas:` field of its own to declare anything in. The
+`run_*_command` functions take `library: &[String]` (and `run_model_check_
+command` also `schema_ids`). `--model` is long gone: a model's own `imports:`
+is the only way to compose with another model. `check`/`test` are flags on
+the bare `model <path>` command; `convert` is a top-level command taking
+the noun as a subcommand (`gulliver convert schema|model <path>`), since its
+output (raw Turtle) is a different shape from a check outcome.
 
-**Since the "tidy up" pass (post Phase 5/6):** `--model` is gone entirely
-— a model's own `imports:` is now the *only* way to compose with another
-model, no CLI escape hatch left (there never was a case it could do that
-`imports:` couldn't). `--schema` survives, narrowly: a hand-authored
-`.ttl`/`.turtle` model has no `schemas:` field of its own to declare
-anything in, so it's the only mechanism such a model has; a YAML model
-normally needs it for nothing. `--schema` still accepts a directory
-(non-recursive, `.yaml`/`.yml`/`.ttl`/`.turtle`) in place of a single
-file. `check`/`test` collapsed from subcommands into flags on the bare
-`model <path>` command (see "Target CLI shape" above) — the underlying
-library functions (`run_model_check_command`) shed the now-dead
-`model_import_paths` parameter entirely, not just the CLI flag.
-`schema check`/`schema convert` and `model convert` were also
-restructured the same pass: `schema` dropped its own `check`/`convert`
-subcommand nesting (mirroring `model`'s), and `convert` moved out to a
-top-level command of its own, taking the noun as a subcommand
-(`gulliver convert schema|model <path>`) — see "Target CLI shape" above.
-
-**Since Phase 5/6:** a model may also declare `retract:` — bare (or
-`label:id`-qualified, reaching a labeled `imports:` entry directly) ids
-from its own resolved import closure, expanded at resolve time
-(`model::change_set::resolve_retractions`) into a literal negative-image
-graph excluded from every read of that model's view before `check_model`
-runs. "A model is a change set with nothing retracted" — see
-`dev_log/PHASE-5.md` and `docs/yaml-model.md`'s `retract:` section.
+**Since Phase 5/6:** a model may also declare `retract:` — see the
+principles above, `dev_log/PHASE-5.md`, `dev_log/PHASE-9.md` and
+`docs/yaml-model.md`'s `retract:` section. "A model is a change set with
+nothing retracted."
 
 **Since Roadmap item 7 ("interactive mode"), simplified:** `gulliver
 repl`/`gulliver mcp` are **stateless, one-shot readers** — `check <path>`,
@@ -361,13 +328,16 @@ of 18 commands) in service of a workflow nobody actually used.
 
 - **`model::files::FileCache`** — each schema/model file parsed once,
   keyed by canonical path. Nothing else reads a model or schema file.
-- **`model::workspace::Workspace`** — owns the one oxigraph store; loads
-  each schema/model (compile + ingest) exactly once, resolves import
-  closures, and caches check results (a schema's for good; a model's
-  until more schemas are loaded, since they're all part of its shapes
-  view). The `run_*_command` functions in `lib.rs` — called by `main.rs`'s
-  CLI commands *and* by `command::Command::execute` — are thin wrappers
-  over a fresh, one-shot `Workspace` each time.
+- **`model::library`** — resolves the library path and builds the `Index`
+  (every selected file's header: its kind, id, and stated namespace).
+- **`model::workspace::Workspace`** — opened over a library (`Workspace::
+  open`); loads the ids a command needs (compile + ingest each *part* into
+  a graph of its own, so every quad names its file), presents an id as a
+  `GraphView` over its parts, resolves each model id's view (applying
+  retractions), and runs the checks. The `run_*_command` functions in
+  `lib.rs` — called by `main.rs`'s CLI commands *and* by
+  `command::Command::execute` — are thin wrappers over a fresh, one-shot
+  `Workspace` each time.
 - **`command::COMMANDS`** — `check`/`describe`/`view` described once each
   (MCP tool name, REPL words, usage, prose, argument types, each taking a
   `path`); `Command::execute` is the one dispatcher, with no receiver —
@@ -411,18 +381,18 @@ identity is set locally to `homephree <github@homephree.org>`.
    that builds a change set (which is just a model file, authored
    directly — see the "Since Roadmap item 7" note above)
 8. Views — done (`gulliver view`, Phase 8; see `dev_log/PHASE-8.md`)
-9. Library and id-based imports — **designed, not built**; see
-   `dev_log/PHASE-9.md`. Models and schemas will import an *id* under a local
-   name (`[label:@id]`) instead of a path; a library path (with wildcards)
-   selects the candidate files; an id is the union of its parts; scenarios are
-   a different library path, not a different id. Until it lands, everything
-   above describes the code as it is: imports are still path-spelled.
+9. Library and id-based imports — done (`dev_log/PHASE-9.md`): models and
+   schemas import an *id* under a local name (`[label:@id]`); a library path
+   (with wildcards) selects the candidate files; an id is the union of its
+   parts; scenarios are a different library path, not a different id.
+   Still owed from that record: the `--explain` retraction/collision
+   reports, and file names in cross-part conflict diagnostics.
 10. Fitness tests — a stub (`--test`)
 11. `merge` — not designed; likely just a model that imports two others
 12. `remove` — done, as `retract:`
 13. Begin the simulation phase
 
-**Next:** Phase 9, then real resources — the full ArchiMate-like and FHIR
+**Next:** real resources — the full ArchiMate-like and FHIR
 schemas, the profiles mapping them, and example hospital models — in a separate
 repository (licensing; see `dev_log/PHASE-9.md`).
 

@@ -3,8 +3,10 @@
 Like schemas, a model's representation *is* RDF — YAML authoring (see
 [`yaml-model.md`](yaml-model.md)) is a convenience layer that compiles down
 to it. Load a hand-authored Turtle model directly with
-`gulliver model my-model.ttl --schema my-schema.yaml` (or `.ttl`) and
-skip the YAML step entirely.
+`gulliver model my-model.model.ttl --schema my-schema-id` and skip the
+YAML step entirely. (The filename's `.model.` infix says what kind of file
+it is; `--schema` takes a schema **id**, found on the library path — see
+`gulliver doc library`.)
 
 ## `id` — a gap worth knowing about
 
@@ -23,7 +25,7 @@ Gulliver takes it from the filename (`hospital-baseline.model.ttl` → id
 ```
 
 An element is just an `rdf:type` triple pointing at a class from one of the
-schemas given via `--schema` — no separate "shape" declaration needed on the
+schemas it is checked against (`--schema <id>`) — no separate "shape" declaration needed on the
 model side (unlike a schema's classes, which pair each `rdfs:Class` with a
 `sh:NodeShape`). Property values go directly on the element:
 
@@ -93,15 +95,17 @@ them from a YAML envelope that was never there.
 ```
 
 (The direct Turtle equivalent of `yaml-model.md`'s worked example — load
-either against `archlang-lite.schema.yaml`/`.schema.ttl` and Gulliver
+either against the `archlang-lite` schema (YAML or Turtle) and Gulliver
 reports the same element and relationship counts.)
 
 ## Seeing the result
 
 ```
-gulliver model my-model.ttl --schema my-schema.yaml
+gulliver model my-model.model.ttl --schema my-schema-id [--library <entry>]...
 ```
 
 Same command as YAML, dispatched by file extension (`.ttl`/`.turtle` vs.
 `.yaml`/`.yml`) — and the two can be mixed freely (a Turtle model checked
-against a YAML schema, or vice versa).
+against a YAML schema, or vice versa). A Turtle model has no `schemas:`
+field, so `--schema <id>` (repeatable) is how it says which schemas to be
+checked against.

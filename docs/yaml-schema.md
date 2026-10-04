@@ -17,65 +17,43 @@ and are checked the same way once loaded.
 
 ```yaml
 id: <string>
-version: <string>
-namespace: <IRI>            # this schema's own base IRI
-prefix: <label>             # the short label this schema calls itself by
-references:                 # optional, defaults to {} — see "Referencing another schema" below
-  <label>: <IRI>
-imports: [<schema-id>]      # optional, defaults to []
+namespace: <IRI>            # optional — derived from the id when left out
+imports: [<label>:@<id>]    # optional, defaults to [] — see "Referencing another schema"
 classes: [...]         # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 enums: [...]            # optional, defaults to []
 ```
 
-- **`id`** — this schema's identifier. Combined with `version`, it forms the
-  named graph the schema's triples are stored under internally, so it should
-  be stable and unique among the schemas you load side by side.
-- **`version`** — a free-form version string (e.g. `"0.1"`). Quote it if it
-  could be read as a YAML number.
+- **`id`** — this schema's identifier, and the name other files use to reach
+  it (`@archlang`). The id is the unit you would own, version or swap; a
+  big vocabulary (FHIR, say) can be spread over many files that all say the
+  same `id` — each file is a *part* of the schema, and the schema is their
+  union (see [`library.md`](library.md), `gulliver doc library`). Ids are
+  restricted to a prefix-safe charset: a letter or `_`, then letters,
+  digits, `_` or `-`.
+
+  Versions live in the id, not in a field: if a version matters, make it part
+  of the name — `fhir-r4`, `archlang-4` — so two versions sit side by side
+  as two ids and an importer chooses by naming one. Nothing asserts or
+  compares versions.
 - **`namespace`** — this schema's own base IRI. Every class, relationship,
   and property name you *declare* in this file (below) is appended to it
   when compiled to RDF (e.g. `MyClass` under
   `namespace: "https://example.org/schema#"` becomes
-  `https://example.org/schema#MyClass`). A schema has no separate
-  "identity" concept the way a model does — it has no instances of its
-  own — so there's exactly one namespace to declare, never several: this
-  replaced an earlier design (`prefixes: {label: IRI}` + `default: label`)
-  that let a schema declare more than one, for no reason a schema ever
-  actually needed to.
-- **`prefix`** — the short label this schema calls itself by. Every bare
-  name in this file resolves under it; another file quoting this schema's
-  vocabulary (a model's `schemas:`, or another schema's `references:` —
-  see below) uses this exact label.
-- **`references`** — optional, defaults to `{}`. Extra prefix labels for
-  *quoting* another schema's vocabulary in a qualified `extends:`/
-  `source:`/`target:`/property `range:` (see "Referencing another schema").
-  Most schemas declare nothing here — only ones that constrain or extend
-  another schema's classes need it.
-- **`imports`** — other schemas' `id`s whose vocabulary this schema's own
-  declarations may reference. A schema that imports `archlang-epr` may
-  give `arch:ApplicationInterface` as a relationship endpoint, or extend
-  one of its classes. Imports are **transitive**: importing a schema also
-  brings in whatever it imports.
-
-  `references` and `imports` do different jobs and are usually both
-  needed: a reference-prefix says how to *write* a name in this file, an
-  import says whose vocabulary is in *scope* when checking it (and is what
-  the reference is actually validated against). Declaring a reference
-  prefix without importing the schema leaves references to it unresolved;
-  importing without a prefix leaves you no way to write them.
-
-  Imports are resolved **by `id`, against the schemas loaded alongside this
-  one** — they are never fetched, over the network or otherwise, even
-  though a namespace IRI often looks like a URL. So supply them:
-
-  ```
-  gulliver schema interface-profile.schema.yaml \
-      --schema archlang-epr.schema.yaml --schema fhir-lite.schema.yaml
-  ```
-
-  A declared import that wasn't supplied is reported as such, rather than
-  showing up as a pile of "undeclared class" errors.
+  `https://example.org/schema#MyClass`). Optional: left out, it is derived
+  from the kind and id — `https://humphries.tech/schema/<id>#` — which is
+  resolvable by design (the domain is one we own, so an IRI can be
+  dereferenced to describe the thing it names). **A published vocabulary
+  should state its namespace explicitly**, since renaming the id would
+  otherwise change every derived IRI. When several files are parts of one
+  schema, any that state a namespace must agree (a part that omits it takes
+  the one the others state); disagreement is an error naming both files.
+- **`imports`** — other schemas, by id, whose vocabulary this schema's own
+  declarations may reference. Each entry is `"<label>:@<id>"`, or `"@<id>"`
+  in which case the label is the id. The label is *this file's own local
+  name* for that schema — see below. Where `<id>` is found is the library
+  path's business, not written here; a schema that imports something no file
+  on the library declares is reported as such, naming who asked.
 
   A schema that declares rules about *other* schemas' vocabularies is a
   profile — see [`profiles.md`](profiles.md) (`gulliver doc profiles`).
@@ -83,18 +61,12 @@ enums: [...]            # optional, defaults to []
 ## Referencing another schema
 
 A schema that only ever declares its own vocabulary needs nothing beyond
-`namespace`/`prefix`. One that constrains or extends *another* schema's
-classes — a profile, most often — needs a label for that schema's
-vocabulary too, declared in `references`:
+`id`. One that constrains or extends *another* schema's classes — a profile,
+most often — imports it under a label of its own choosing:
 
 ```yaml
 id: interface-profile
-version: "0.1"
-namespace: "https://gulliver.dev/schema/interface-profile#"
-prefix: prof
-references:
-  arch: "https://gulliver.dev/schema/archlang-epr#"
-imports: [archlang-epr]
+imports: [arch:@archlang-epr]
 
 relationships:
   - name: usesProtocol
@@ -102,31 +74,32 @@ relationships:
     target: [Protocol]
 ```
 
-**This IRI has to match archlang-epr's own `namespace:` exactly**, and
-today that match is only as good as your typing — `references` doesn't
-read archlang-epr's file to check, the same way a model's `schemas:`
-reads a schema's header automatically (see "yaml-model.md"). Deriving a
-schema's reference prefixes from `imports:` the same way is a deliberate,
-tracked gap, not an oversight — see `dev_log/PHASE-5.md` for why it's harder for
-schemas than it was for models (a model's `schemas:` names files, readable
-independently in any order; a schema's `imports:` names *ids*, resolvable
-only once every schema in a batch is known, which today happens only after
-Turtle has already been compiled). Until that lands, get the IRI right by
-copying it from the referenced schema's own `namespace:` line.
+`arch` is a name *this file* picked, mapped to one id (`archlang-epr`) —
+the same way `import abc as xyz` works in a programming language, with the
+library path as the search path. It is not borrowed from anything
+`archlang-epr` says about itself, so two independently-authored schemas that
+would like the same name can still be composed. Rules:
+
+- **One label maps to exactly one id.** A label shared by two ids would turn
+  resolution into a search. (Two labels for one id is fine.)
+- **Scope is explicit, not transitive.** An import brings *that id* into
+  scope. Objects of an id reached only through it are not nameable unless
+  you import that id yourself. (Checking still sees the whole closure — "in
+  scope" means you can *refer to* it, not that the rest is hidden.)
+- A label may not be this schema's own id, and `default` is reserved.
 
 ## Qualified references
 
 Anywhere this doc says "names a class" (`extends`, a property `range`, a
 relationship `source`/`target` entry), the reference may be written two ways:
 
-- **bare** — `Capability` — resolves under this schema's own `prefix`, i.e.
-  a class declared in this same file;
-- **qualified** — `otherprefix:Capability` — resolves under whichever
-  entry in `references` uses that label instead, for referencing a
-  *different* schema's namespace (see "Referencing another schema" above).
+- **bare** — `Capability` — a class declared in this schema (any of its parts);
+- **qualified** — `arch:Capability` — resolves under whichever `imports:`
+  entry uses that label, for referencing a *different* schema's vocabulary
+  (see "Referencing another schema" above).
 
 Declared names (`name:` on a class/relationship/enum/property) are always
-bare — you only ever declare new vocabulary under your own `prefix`.
+bare — you only ever declare new vocabulary in your own namespace.
 
 ## Element types — `classes`
 
@@ -221,9 +194,9 @@ check at compile time — there's nothing in this file alone that could
 confirm or deny it. It's still validated, just later and elsewhere: once
 the triples are in the store, the reference is resolved against this
 schema's **import closure**. So `arch:ApplicationInterface` resolves when
-`archlang-epr` is imported and supplied, and is reported as an undeclared
-class when it isn't — which is the same diagnostic a typo'd local name
-gets, from the same check.
+`archlang-epr` is imported and found on the library path, and is reported
+as an undeclared class when it isn't declared there — which is the same
+diagnostic a typo'd local name gets, from the same check.
 
 Problems are **collected, not stopped at the first one** — a single run
 reports everything wrong with the file at once as one diagnostics document,
@@ -233,9 +206,7 @@ so you can fix a schema in one pass rather than one error at a time.
 
 ```yaml
 id: archlang-lite
-version: "0.1"
 namespace: "https://gulliver.dev/schema/archlang-lite#"
-prefix: arch
 
 classes:
   - name: Capability
@@ -270,15 +241,17 @@ the same schema hand-authored instead of compiled, lives alongside it as
 ## Seeing the result
 
 ```
-gulliver schema archlang-lite.schema.yaml
+gulliver schema archlang-lite.schema.yaml [--library <entry>]...
 ```
 
+(the schemas it imports are found on the library path — `--library`, a
+project file, or the file's own directory; see `gulliver doc library`)
 prints a summary of the element and relationship types found on success, or
 the collected diagnostics (and a non-zero exit code) if something's wrong.
 Use it to sanity-check a schema as you write it.
 
-To see the actual compiled Turtle+SHACL — e.g. to check how `namespace`/
-`prefix` turned out, or to save a `.ttl` copy — use `gulliver convert schema
+To see the actual compiled Turtle+SHACL — e.g. to check how `namespace`
+turned out, or to save a `.ttl` copy — use `gulliver convert schema
 archlang-lite.schema.yaml` instead. `convert` only runs the up-front checks
 above (it never ingests or runs `check_schema`), so it can show you the RDF
 even for a file that wouldn't actually validate.

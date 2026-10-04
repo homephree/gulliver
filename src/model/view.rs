@@ -59,8 +59,8 @@ pub struct Selection {
 
 #[derive(Debug, Serialize)]
 pub struct ViewNode {
-    /// Full IRI — stable identity, unique even across a `--model`/`--all`
-    /// union of several graphs.
+    /// Full IRI — stable identity, unique even across the union of
+    /// several graphs (a model's own parts and what it imports).
     pub id: String,
     pub type_iri: String,
     /// Display text: `label_property`'s value if requested and present,

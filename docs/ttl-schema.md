@@ -25,14 +25,19 @@ one once it's in the store — both are checked the same way.
   `gul:source`, `gul:target`) — always `https://gulliver.dev/ns#`, not
   something you define yourself.
 
-## `id` and `version` — a gap worth knowing about
+## `id` — a gap worth knowing about
 
-Unlike a YAML file, a Turtle file carries no `id`/`version` fields of its
-own. When you load one, Gulliver takes the schema's `id` from the file's
-name (`archlang-lite.schema.ttl` → id `archlang-lite`) and always sets `version`
-to the empty string. If you need several versions of a hand-authored Turtle
-schema loaded side by side, name the files to keep them apart — there's no
-in-file convention for this yet.
+Unlike a YAML file, a Turtle file carries no `id` field of its own. When you
+load one, Gulliver takes the schema's `id` from the file's name
+(`archlang-lite.schema.ttl` → id `archlang-lite`; the `.schema.` infix is
+what says it is a schema at all). It is then a *part* of that id like any
+other file — if a YAML file says the same id, the two are unioned, so put
+only one encoding on the library path (see `gulliver doc library`). If you
+need several versions, put the version in the id, i.e. in the filename
+(`fhir-r4.schema.ttl`). A Turtle file also cannot state a `namespace:`
+header: the IRIs in the file are whatever they are, so another file naming
+this schema gets its labels from the *derived* namespace unless a YAML part
+of the same id states the real one.
 
 ## Element types
 
