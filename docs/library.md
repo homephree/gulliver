@@ -121,7 +121,14 @@ https://humphries.tech/<kind>/<id>#
 
 Every concept should resolve to a web entity where it can: the domain is one
 we own, so an IRI can be dereferenced to describe what it names. The IRI is
-absolute and ends in `#`, so label resolution stays pure concatenation. A
+absolute and ends in `#`, so label resolution stays pure concatenation. The
+base is `https://humphries.tech` unless the project file says otherwise:
+
+```yaml
+# gulliver.yaml
+library: ["schemas/**/*.schema.*", "models/**/*.model.*"]
+namespace_base: "https://github.com/homephree/laputa"   # → <base>/<kind>/<id>#
+``` A
 published vocabulary should state its `namespace:` explicitly — renaming an
 id changes every derived IRI.
 

@@ -24,6 +24,9 @@ Differences from the plan as written, and what is still owed:
 - **Changed:** a schema's own prefix in compiled Turtle is its id, and a
   model's `default` schema is also reachable under its id (when free) — purely
   for readable `gulliver convert` output.
+- **Added:** the project file may set `namespace_base:` (default
+  `https://humphries.tech`), so a resource repository's derived IRIs can name
+  the repository itself — `laputa` does.
 - **Not built:** the project file's `library:` is read, but no command writes
   one; an index cache (as planned: deferred until measured).
 

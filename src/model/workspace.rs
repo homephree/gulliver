@@ -89,8 +89,8 @@ struct Scope {
 
 /// The namespace an id gets when no part states one:
 /// `https://humphries.tech/<kind>/<id>#`.
-pub fn derived_namespace(kind: Kind, id: &str) -> String {
-    format!("{DERIVED_NAMESPACE_BASE}/{}/{id}#", kind.word())
+pub fn derived_namespace(base: &str, kind: Kind, id: &str) -> String {
+    format!("{}/{}/{id}#", base.trim_end_matches('/'), kind.word())
 }
 
 impl Workspace {
@@ -270,7 +270,16 @@ impl Workspace {
             .parts(kind, id)
             .iter()
             .find_map(|part| part.namespace.clone())
-            .unwrap_or_else(|| derived_namespace(kind, id))
+            .unwrap_or_else(|| {
+                derived_namespace(
+                    self.library
+                        .namespace_base
+                        .as_deref()
+                        .unwrap_or(DERIVED_NAMESPACE_BASE),
+                    kind,
+                    id,
+                )
+            })
     }
 
     /// Merges the headers of every part of `id`.

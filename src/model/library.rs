@@ -35,6 +35,10 @@ pub const ENV_VAR: &str = "GULLIVER_LIBRARY";
 struct ProjectFile {
     #[serde(default)]
     library: Vec<String>,
+    /// Base of derived namespaces (`<base>/<kind>/<id>#`) — for ids that
+    /// state none. Default: `workspace::DERIVED_NAMESPACE_BASE`.
+    #[serde(default)]
+    namespace_base: Option<String>,
 }
 
 /// Where a library entry came from — for reports.
@@ -69,20 +73,23 @@ pub struct LibraryEntry {
 #[derive(Debug, Clone, Default)]
 pub struct Library {
     pub entries: Vec<LibraryEntry>,
+    /// From the project file's `namespace_base:`, if it has one.
+    pub namespace_base: Option<String>,
 }
 
 impl Library {
     /// Resolves the request against the filesystem, relative to `cwd`.
     pub fn resolve(request: &LibraryRequest, cwd: &Path) -> Result<Library, DiagnosticDocument> {
+        let project = find_project_file(cwd)?;
         let mut raw: Vec<(String, PathBuf, Origin)> = Vec::new();
         if !request.flags.is_empty() {
             for flag in &request.flags {
                 raw.push((flag.clone(), cwd.to_path_buf(), Origin::Flag));
             }
-        } else if let Some((project, entries)) = find_project_file(cwd)? {
-            let base = project.parent().unwrap_or(Path::new("")).to_path_buf();
-            for entry in entries {
-                raw.push((entry, base.clone(), Origin::ProjectFile));
+        } else if let Some(entries) = project.as_ref().filter(|p| !p.1.library.is_empty()) {
+            let base = entries.0.parent().unwrap_or(Path::new("")).to_path_buf();
+            for entry in &entries.1.library {
+                raw.push((entry.clone(), base.clone(), Origin::ProjectFile));
             }
         } else if let Some(value) = std::env::var_os(ENV_VAR) {
             for path in std::env::split_paths(&value) {
@@ -117,7 +124,10 @@ impl Library {
                 files,
             });
         }
-        Ok(Library { entries })
+        Ok(Library {
+            entries,
+            namespace_base: project.and_then(|(_, file)| file.namespace_base),
+        })
     }
 
     /// Every selected file once, in entry order then path order.
@@ -143,16 +153,13 @@ fn absolute(path: &Path, cwd: &Path) -> PathBuf {
     }
 }
 
-fn find_project_file(cwd: &Path) -> Result<Option<(PathBuf, Vec<String>)>, DiagnosticDocument> {
+fn find_project_file(cwd: &Path) -> Result<Option<(PathBuf, ProjectFile)>, DiagnosticDocument> {
     for dir in cwd.ancestors() {
         let candidate = dir.join(PROJECT_FILE);
         if candidate.is_file() {
             let project: ProjectFile = loader::load_document(&candidate)
                 .map_err(|e| single(format!("{}: {e}", candidate.display())))?;
-            if project.library.is_empty() {
-                return Ok(None);
-            }
-            return Ok(Some((candidate, project.library)));
+            return Ok(Some((candidate, project)));
         }
     }
     Ok(None)
@@ -692,5 +699,29 @@ mod tests {
         assert_eq!(flagged.entries.len(), 1);
         assert_eq!(flagged.entries[0].origin, Origin::Flag);
         assert!(flagged.files()[0].ends_with("f.model.yaml"));
+    }
+
+    #[test]
+    fn the_project_file_can_set_the_base_of_derived_namespaces() {
+        let dir = temp_dir();
+        write(
+            &dir,
+            "gulliver.yaml",
+            "namespace_base: \"https://github.com/homephree/laputa\"\n",
+        );
+        let library = Library::resolve(&LibraryRequest::default(), &dir).unwrap();
+        assert_eq!(
+            library.namespace_base.as_deref(),
+            Some("https://github.com/homephree/laputa")
+        );
+        assert!(library.entries.is_empty(), "no `library:` is fine");
+        assert_eq!(
+            crate::model::workspace::derived_namespace(
+                "https://github.com/homephree/laputa/",
+                Kind::Schema,
+                "archlang"
+            ),
+            "https://github.com/homephree/laputa/schema/archlang#"
+        );
     }
 }
