@@ -1,5 +1,5 @@
 //! The YAML/JSON-facing shape of a schema, before it is compiled to RDF.
-//! See "RDF wrapping design.md" for the mapping onto RDF/SHACL.
+//! See "dev_log/RDF wrapping design.md" for the mapping onto RDF/SHACL.
 //!
 //! These are *pre-validation, as-authored* shapes. They are compiled
 //! (`turtle::compile_to_turtle`) and checked (`checks::check_schema`) into
@@ -40,7 +40,7 @@ pub struct SchemaSource {
     /// a profile writing `arch:ApplicationInterface` needs "arch" mapped
     /// to archimate-epr's own namespace IRI somewhere, and until a
     /// schema's `imports:` derives that automatically from the imported
-    /// schema's own `namespace`/`prefix` (deferred — see `PHASE-5.md`),
+    /// schema's own `namespace`/`prefix` (deferred — see `dev_log/PHASE-5.md`),
     /// it's declared here instead. Optional, defaults to `{}`: most
     /// schemas reference nothing outside themselves and need this field
     /// only when they do. Deliberately a separate, secondary field from

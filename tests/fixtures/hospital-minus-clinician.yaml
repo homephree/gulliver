@@ -2,7 +2,7 @@
 # `ambulance-clinician` and the `serving-1` relationship that pointed at
 # it, replacing both with a new BusinessActor and a fresh relationship —
 # demonstrating "a model is a change set with nothing retracted" now with
-# something actually retracted. See `PHASE-5.md`'s retraction design.
+# something actually retracted. See `dev_log/PHASE-5.md`'s retraction design.
 id: hospital-minus-clinician
 namespace: "https://example.org/hospital#"
 schemas: [default:archimate-lite.schema.yaml]

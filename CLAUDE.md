@@ -12,18 +12,26 @@ is **no GUI** — views are generated artefacts (text, graphviz), and interactio
 happens through commands.
 
 Think of it as a compiler/interpreter for architecture model files with
-arbitrarily mapped schemas. See the design docs for the full vision:
+arbitrarily mapped schemas. See the design docs for the full vision. (Where
+the docs live: `Design concept.md` and this file stay at the repo root;
+`docs/` holds the user-facing topics `gulliver doc` prints; every other
+design/history document is in `dev_log/` — see "Documentation layout" below.)
 
 - `Design concept.md` — vision, conceptual model, entities, stakeholders
-- `Coding hints and stages.md` — implementation approach, types, CLI shape
-- `Example of design.md` — a concrete ArchiMate/FHIR vertical slice
-- `Roadmap.md` — ordered delivery phases
-- `PHASE-1.md` — retro log of the hello-world scaffold (done)
-- `PHASE-2.md` — the Option 1 vs. Option 2 decision record for schema
+- `dev_log/Coding hints and stages.md` — implementation approach, types, CLI shape
+- `dev_log/Example of design.md` — a concrete ArchiMate/FHIR vertical slice
+- `dev_log/Roadmap.md` — ordered delivery phases
+- `dev_log/PHASE-1.md` — retro log of the hello-world scaffold (done)
+- `dev_log/PHASE-2.md` — the Option 1 vs. Option 2 decision record for schema
   representation (done; Option 2 — RDF/SHACL — was chosen)
-- `RDF wrapping design.md` — the resulting cross-phase architecture: named
+- `dev_log/RDF wrapping design.md` — the resulting cross-phase architecture: named
   graphs, the schema/model-as-RDF mapping, the wrapper types, model
   arithmetic
+- `dev_log/PHASE-5.md` — model composition: `imports:`, `retract:`, labels (done)
+- `dev_log/PHASE-8.md` — views: scope, selection, formats, `--live`/`--serve`
+  (done; its 8b was superseded by dropping the session)
+- `dev_log/graph_wrapper_design.md`, `dev_log/RDF_and_ARROW.md` — earlier
+  design notes on the graph wrapper and a possible Arrow/simulation path
 
 **Read the design docs before making non-trivial changes.** They are
 authoritative for intent; this file is authoritative for how we build.
@@ -79,7 +87,7 @@ authoritative for intent; this file is authoritative for how we build.
   all, which is also why compiling a model needs no `--schema` **flag**
   (it does read, never validate, whatever `schemas:` names — a real,
   deliberate narrowing of what "no dependency on a schema" used to mean,
-  see `PHASE-5.md`). This is also what lets `gulliver convert` emit
+  see `dev_log/PHASE-5.md`). This is also what lets `gulliver convert` emit
   clean, `@prefix`-qualified Turtle using the author's own chosen labels,
   rather than full bracketed IRIs everywhere.
 - **Checks read a `GraphView`, never a named graph.** `checks::check_schema`
@@ -110,7 +118,7 @@ authoritative for intent; this file is authoritative for how we build.
   additive. This does **not** walk a named schema's own `imports:` for
   you: a model must name every schema whose prefix it actually writes a
   `type:` under, directly (see "yaml-model.md"'s "What `schemas:` does,
-  precisely"). `imports:` (Phase 5, `PHASE-5.md`) is a separate field
+  precisely"). `imports:` (Phase 5, `dev_log/PHASE-5.md`) is a separate field
   doing a separate job — it composes *data* from other *models* — but
   resolves the same way: file paths, not ids, discovered by
   `Workspace::load_model_tree` breadth-first (a change set's own
@@ -158,7 +166,7 @@ Minimal dependency set — do **not** add more without reason:
 | `rmcp`, `tokio` | MCP server (`mcp.rs`) — `optional = true`, only pulled in by the `mcp` Cargo feature; see below |
 
 Gulliver wraps an RDF toolset rather than defining a native metamodel format
-— see "RDF wrapping design.md". `oxigraph` has no built-in SHACL, and model
+— see "dev_log/RDF wrapping design.md". `oxigraph` has no built-in SHACL, and model
 checking (Phases 3–4) deliberately does **not** pull in a SHACL engine:
 `rudof`'s published crate was spiked and rejected — it's a `cdylib`/PyO3
 Python binding, not a usable Rust library dependency, and doesn't even
@@ -222,7 +230,7 @@ src/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
     files.rs               # FileCache: every schema/model file parsed once, by canonical path
     workspace.rs           # Workspace: load (compile + ingest once), resolve closures, check, cache, view
-    view.rs                # ViewGraph: query-selected diagram extraction (Phase 8, PHASE-8.md)
+    view.rs                # ViewGraph: query-selected diagram extraction (Phase 8, dev_log/PHASE-8.md)
     schema_source.rs        # SchemaSource: YAML-facing schema shape
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
     model_source.rs          # ModelSource: YAML-facing model shape
@@ -232,6 +240,21 @@ src/
 
 Keep `main.rs` thin so the library stays unit-testable. Prefer small modules
 over one large file.
+
+## Documentation layout
+
+- **`README.md`** — the repo's front page.
+- **`CLAUDE.md`** (this file) and **`Design concept.md`** — the only other
+  Markdown at the root: how we build, and the vision.
+- **`docs/`** — *product* documentation, one file per `gulliver doc <topic>`,
+  compiled into the binary with `include_str!` (`src/docs.rs`'s `TOPICS`).
+  Written for someone using Gulliver. Add a file and a `TOPICS` entry to
+  add a topic; keep each topic true to what the binary does *now*.
+- **`dev_log/`** — design records and history: the `PHASE-N.md` decision
+  records, `Roadmap.md`, the RDF/graph design notes. Not shipped. Paths
+  these docs cite are relative to the repo root unless they name a sibling.
+  Write a `PHASE-N.md` *before* a non-trivial phase; update `CLAUDE.md` and
+  `docs/` *when it lands*, not before.
 
 ## Document / output types
 
@@ -258,12 +281,13 @@ gulliver model health-care.yaml --test fixture.yaml   # fitness tests (stub) ins
 gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing a .ttl model still needs it for
 gulliver convert schema archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
-gulliver view health-care.yaml                  # draws a diagram (Phase 8) — see `PHASE-8.md`
+gulliver view health-care.yaml                  # draws it + its imports (Phase 8) — see `gulliver doc view`
+gulliver view health-care.yaml --own --type ApplicationComponent --format mermaid --no-type
 gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)
 gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
-gulliver repl                                   # interactive prompt for check/describe/view
+gulliver repl                                   # interactive prompt for check/describe/view — see `gulliver doc interactive`
 gulliver mcp                                    # MCP stdio server (needs --features mcp)
-gulliver doc [topic]
+gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, profiles, view, interactive
 ```
 
 Neither `schema` nor `model` is subcommand-nested any more: each is
@@ -316,7 +340,7 @@ from its own resolved import closure, expanded at resolve time
 (`model::change_set::resolve_retractions`) into a literal negative-image
 graph excluded from every read of that model's view before `check_model`
 runs. "A model is a change set with nothing retracted" — see
-`PHASE-5.md` and `docs/yaml-model.md`'s `retract:` section.
+`dev_log/PHASE-5.md` and `docs/yaml-model.md`'s `retract:` section.
 
 **Since Roadmap item 7 ("interactive mode"), simplified:** `gulliver
 repl`/`gulliver mcp` are **stateless, one-shot readers** — `check <path>`,
@@ -357,8 +381,12 @@ of 18 commands) in service of a workflow nobody actually used.
 - Errors: use `thiserror` for library error enums; return `Result`, don't panic
   on bad input. `main` maps errors to a non-zero exit code and a diagnostic.
 - Deserialization: derive `serde::Deserialize` on document types; keep them
-  close to the on-disk YAML/JSON shape shown in `Example of design.md`.
-- Before finishing any change, run: `cargo fmt`, `cargo clippy`, `cargo test`.
+  close to the on-disk YAML/JSON shape shown in `dev_log/Example of design.md`.
+- `unsafe` is confined to `live::interrupt` (a few lines of FFI to
+  `signal(2)` so Ctrl-C can stop a live view without killing the REPL); keep
+  it that way, and keep the dependency set as it is (the `--serve` HTTP
+  server is `std::net`, not a crate).
+- Before finishing any change, run: `cargo fmt`, `cargo clippy`, `cargo test` — and the same two with `--features mcp`.
 - Commit style: short imperative subject (e.g. `Phase 1: hello world CLI`).
 
 ## Git
@@ -366,27 +394,29 @@ of 18 commands) in service of a workflow nobody actually used.
 Remote is `git@github.com:homephree/gulliver.git` (SSH). This repo's git
 identity is set locally to `homephree <github@homephree.org>`.
 
-## Delivery roadmap (from `Roadmap.md`)
+## Delivery roadmap (from `dev_log/Roadmap.md`)
 
-1. Hello world CLI — done (`PHASE-1.md`)
-2. Read a simple schema — done (`PHASE-2.md`, RDF wrapping design.md)
+1. Hello world CLI — done (`dev_log/PHASE-1.md`)
+2. Read a simple schema — done (`dev_log/PHASE-2.md`, dev_log/RDF wrapping design.md)
 3. Read a model file mapping to a schema (with import relation) — done
 4. Test model against schema — done (hand-rolled shape evaluation,
    `checks::check_model`)
-5. Compose schemas with `add` — done (`imports:` is the real mechanism;
-   `model add`/`merge`/`remove` CLI verbs are still items 10/11, not yet
-   built)
+5. Compose models — done (`imports:` is the real mechanism, plus `retract:`;
+   see `dev_log/PHASE-5.md`)
 6. Change set definition — done ("a model is a change set with nothing
    retracted", `retract:`, self-declared `schemas:`/`imports:` labels)
 7. Interactive mode — done, then simplified: `gulliver repl`/`gulliver
    mcp` are stateless `check`/`describe`/`view` readers, not a session
    that builds a change set (which is just a model file, authored
    directly — see the "Since Roadmap item 7" note above)
-8. Views — done (`gulliver view`, Phase 8a; see `PHASE-8.md`)  ← current phase
-9. Fitness tests
-10. `merge` command
-11. `remove` command
+8. Views — done (`gulliver view`, Phase 8; see `dev_log/PHASE-8.md`)
+9. Fitness tests — a stub (`--test`)
+10. `merge` — not designed; likely just a model that imports two others
+11. `remove` — done, as `retract:`
 12. Begin the simulation phase
+
+**Next:** real resources — the full ArchiMate and FHIR schemas, the profiles
+mapping them, and example hospital models (design pending).
 
 Build the schema-driven model compiler and checker first. Leave scenarios and
 simulation until the semantic core is trustworthy.

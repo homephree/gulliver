@@ -1,5 +1,5 @@
 //! Compiles a `SchemaSource` (YAML-facing) into Turtle text: RDFS vocabulary
-//! plus SHACL shapes, per "RDF wrapping design.md". Cross-references
+//! plus SHACL shapes, per "dev_log/RDF wrapping design.md". Cross-references
 //! (`extends`, relationship endpoints, property ranges) and duplicate names
 //! are checked here, before any Turtle is emitted, because RDF is a set and
 //! silently dedupes triples — a duplicate *declaration* can only be caught

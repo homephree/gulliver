@@ -1,0 +1,29 @@
+# Roadmap
+
+Status as of Phase 8. `CLAUDE.md` carries the same list in brief.
+
+1. Initial hello-world CLI — done (`PHASE-1.md`)
+2. Read a simple schema — done (`PHASE-2.md`)
+3. Read a model file mapping to a schema (with import relation) — done
+4. Test a model against a schema — done (`checks::check_model`)
+5. Compose models — done: a model's `imports:` composes other models' data,
+   plus `retract:` (`PHASE-5.md`)
+6. Change-set definition — done: "a model is a change set with nothing
+   retracted"; self-declared `schemas:`/`imports:` labels
+7. Interactive mode — done, then simplified: `repl`/`mcp` are stateless
+   `check`/`describe`/`view` readers. A change set is a model file, authored
+   directly (by hand or by an agent), not built up through commands.
+8. Views — done (`PHASE-8.md`)
+   a. query-selected diagrams (type/focus/depth) as YAML, DOT, Mermaid, HTML
+   b. `--live` / `--serve`: keep a view current while the model is edited
+   c. SPARQL-based selection — not started
+   (the incremental, session-held view this item once listed was
+   superseded by dropping the session)
+9. Fitness tests — `--test` flag exists, a stub
+10. `merge` — not designed; likely just a model that imports two others
+11. `remove` — done, as `retract:` (item 5/6)
+12. Start planning the simulation phase
+
+Next: real resources — the full ArchiMate and FHIR schemas, the profiles that
+map them, and example hospital models — under a `library/` directory
+(design pending).

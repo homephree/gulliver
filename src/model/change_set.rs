@@ -1,7 +1,7 @@
 //! Resolves a model's `retract:` list into a literal-triple retraction
 //! graph, once the model's import closure is already loaded — the
 //! concrete mechanism behind "a model is a change set with nothing
-//! retracted" (see `PHASE-5.md`). Kept out of `checks.rs`: this is
+//! retracted" (see `dev_log/PHASE-5.md`). Kept out of `checks.rs`: this is
 //! Stage-2 *view construction*, run once before `check_model` sees
 //! anything, not a constraint the evaluator itself learns about (see
 //! `checks::GraphView`'s own doc comment on retraction).

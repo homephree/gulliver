@@ -16,7 +16,7 @@
 //! declares — this is purely a readability choice for the emitted Turtle
 //! text: a CURIE and the full IRI it expands to parse to the identical RDF
 //! term, so nothing downstream (`checks::check_model`) can tell the
-//! difference. See "RDF wrapping design.md".
+//! difference. See "dev_log/RDF wrapping design.md".
 //!
 //! What *does* stay a hard compile-time check is narrower than any of that:
 //! checks needed so the output is even valid, safe RDF — not business-logic
@@ -36,7 +36,7 @@ use std::fmt::Write as _;
 /// unlike a schema's class/relationship/property names (`is_valid_local_name`,
 /// documented as ASCII-alnum-and-underscore-only in "yaml-schema.md"),
 /// they're commonly natural kebab-case (e.g. `cap-integrated-record`, per
-/// "Example of design.md"), which Turtle's own local-name grammar allows.
+/// "dev_log/Example of design.md"), which Turtle's own local-name grammar allows.
 /// So model ids get their own, slightly more permissive rule: still no
 /// leading hyphen (Turtle disallows that too), but `-` is fine after the
 /// first character.

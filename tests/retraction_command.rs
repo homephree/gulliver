@@ -1,4 +1,4 @@
-//! Integration tests for retraction (Roadmap item 6 / `PHASE-5.md`'s
+//! Integration tests for retraction (Roadmap item 6 / `dev_log/PHASE-5.md`'s
 //! "change set" design): a model's `retract:` list expands, once its
 //! import closure is loaded, to every triple currently asserted with that
 //! id's subject — excluded from the view before `check_model` ever runs.
@@ -37,7 +37,7 @@ fn retracting_an_element_and_its_relationship_then_replacing_them_checks_cleanly
 
 #[test]
 fn retracting_an_element_without_its_relationship_reports_the_dangling_endpoint() {
-    // PHASE-5.md: "retraction cascades are reported, not automatic" — the
+    // dev_log/PHASE-5.md: "retraction cascades are reported, not automatic" — the
     // relationship that still targets the retracted element must surface
     // as an ordinary check_model diagnostic.
     let diagnostics = gulliver::run_model_check_command(

@@ -21,7 +21,7 @@
 # `references`' two IRIs are hand-copied from archimate-epr.schema.yaml
 # and fhir-lite.schema.yaml's own `namespace:` today, a duplication that's
 # meant to go away once a schema's `imports:` can derive them automatically
-# (deferred — see PHASE-5.md).
+# (deferred — see dev_log/PHASE-5.md).
 
 id: interface-profile
 version: "0.1"

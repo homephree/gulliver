@@ -48,7 +48,7 @@ The predicate must be the property's IRI **in the schema's namespace**
 A relationship instance is its own resource: an `rdf:type` naming the
 relationship type, plus `gul:source` and `gul:target` pointing at two
 elements — the same edge-node shape a compiled YAML model produces (see
-"RDF wrapping design.md"). `gul:source`/`gul:target` are Gulliver's own
+"dev_log/RDF wrapping design.md"). `gul:source`/`gul:target` are Gulliver's own
 fixed vocabulary, always `https://gulliver.dev/ns#`.
 
 ## What gets checked

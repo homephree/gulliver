@@ -122,7 +122,7 @@ describes: without it, the profile couldn't reference `arch:
 ApplicationInterface` or `fhir:Bundle` at all.
 
 The implementation model's relationship to all this changed with Phase 5
-(`PHASE-5.md`): a model no longer writes its own `prefixes:` by hand and
+(`dev_log/PHASE-5.md`): a model no longer writes its own `prefixes:` by hand and
 relies on `--schema` to separately supply the files — it names the schema
 files it's based on directly, in `schemas:`. Naming a schema there does two
 things at once: it derives this model's own prefix from that schema's

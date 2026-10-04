@@ -39,7 +39,7 @@ goes in `schemas:` instead. It accepts a directory in place of a single
 file (expanded non-recursively to every `.yaml`/`.yml`/`.ttl`/`.turtle`
 file directly inside it).
 
-A *model* importing another model (Phase 5, [`PHASE-5.md`](../PHASE-5.md))
+A *model* importing another model (Phase 5, [`dev_log/PHASE-5.md`](../dev_log/PHASE-5.md))
 is a different kind of composition: its elements and relationships join
 the importing model's own data before checking, which is what makes model
 arithmetic and change sets possible without a separate mechanism. That's
@@ -72,7 +72,7 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
   identity space (where the things it describes live), while `schemas`
   names vocabulary (what classes/relationship types those things are
   instances of). Conflating them would make the common case more verbose,
-  not less — see "RDF wrapping design.md" for the reasoning.
+  not less — see "dev_log/RDF wrapping design.md" for the reasoning.
 - **`schemas`** — each entry is `"<default|label>:<path>"`: a schema file
   path, resolved relative to *this file's own directory* (so the list is
   portable regardless of what directory you run `gulliver` from), prefixed
@@ -167,7 +167,7 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
   below). List the relationship ids alongside it to retract them too.
   There is deliberately no query-style retraction (e.g. "retract
   everything of type X") — an id you write down is an id you can read
-  back later. See [`PHASE-5.md`](../PHASE-5.md) for why this needs no new
+  back later. See [`dev_log/PHASE-5.md`](../dev_log/PHASE-5.md) for why this needs no new
   constraint kind: it's resolved before `check_model` ever runs.
 
 ## What `schemas:` does, precisely

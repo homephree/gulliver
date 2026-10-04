@@ -24,7 +24,7 @@ enum Command {
     Model(ModelArgs),
 
     /// Draws a diagram of a model — Roadmap item 8, design record
-    /// `PHASE-8.md`. No selection at all draws everything in scope.
+    /// `dev_log/PHASE-8.md`. No selection at all draws everything in scope.
     View(ViewArgs),
 
     /// Compile a schema or model straight to Turtle text, without

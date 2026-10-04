@@ -3,7 +3,7 @@
 //! directory (the same convention as `schemas:`), composing their data
 //! into its own view — discovered and ingested automatically, with no
 //! flag needed at all (there is no `--model` flag; a model's own
-//! `imports:` is the only mechanism). See `PHASE-5.md` and
+//! `imports:` is the only mechanism). See `dev_log/PHASE-5.md` and
 //! `docs/yaml-model.md`.
 //!
 //! `hospital-baseline.yaml` <- `hospital-plus-telehealth.yaml` <-

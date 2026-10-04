@@ -107,7 +107,7 @@ today that match is only as good as your typing — `references` doesn't
 read archimate-epr's file to check, the same way a model's `schemas:`
 reads a schema's header automatically (see "yaml-model.md"). Deriving a
 schema's reference prefixes from `imports:` the same way is a deliberate,
-tracked gap, not an oversight — see `PHASE-5.md` for why it's harder for
+tracked gap, not an oversight — see `dev_log/PHASE-5.md` for why it's harder for
 schemas than it was for models (a model's `schemas:` names files, readable
 independently in any order; a schema's `imports:` names *ids*, resolvable
 only once every schema in a batch is known, which today happens only after

@@ -1,0 +1,79 @@
+# Drawing a model
+
+`gulliver view <path>` draws a model file as a diagram. It reads what the
+model *contains* — the elements and the relationships between them — and
+renders it as YAML, Graphviz DOT, Mermaid, or an HTML page. It never checks
+or changes anything; for that see `gulliver doc yaml-model` and `gulliver
+model`.
+
+```
+gulliver view health-care.yaml                       # nodes and edges, as YAML
+gulliver view health-care.yaml --format mermaid      # a Mermaid flowchart
+gulliver view health-care.yaml --format dot | dot -Tsvg > view.svg
+gulliver view health-care.yaml --serve               # a live, self-refreshing page
+```
+
+## What gets drawn
+
+By default a view is the model **unioned with everything it imports**
+(`imports:`, transitively) — "what does this actually contain". `--own`
+narrows it to the file's own elements and relationships.
+
+Retractions (`retract:`) are honoured: a retracted element isn't drawn.
+
+## Choosing what's shown
+
+| flag | effect |
+|---|---|
+| `--type <T>` (repeatable) | keep only elements of type `T` **or a stereotype/subclass of it** (`ApplicationComponent` also keeps an `EPRSystem` that extends it) |
+| `--focus <id>` (repeatable) | start from these elements and walk outwards |
+| `--depth <n>` | with `--focus`, stop after `n` hops (cycles are fine) |
+| `--label-property <name>` | label each node with this property's value (e.g. `name`) instead of its id |
+| `--no-type` | leave off the `«Type»` line above each node's name |
+
+`--type` is *node-first*: an element that doesn't match disappears, and takes
+its relationships with it — a relationship is drawn only if both ends
+survive. `--type` and `--focus` take a bare name (resolved against the
+model's default schema) or `prefix:Name` / `label:id`.
+
+## Formats
+
+`--format` is one of:
+
+- **text** (default) — nodes and edges as YAML, like every other read command.
+  Always lists each element's type.
+- **dot** — Graphviz. Pipe to `dot -Tsvg`.
+- **mermaid** — a `flowchart TD`; renders in GitHub/GitLab Markdown fences,
+  VS Code with a Mermaid extension, or <https://mermaid.live>.
+- **html** — a plain page embedding the Mermaid diagram, drawn by mermaid.js
+  loaded from a CDN (so it needs network access when opened). Static: it
+  doesn't refresh itself.
+
+`--save-to <file>` writes the result there (atomically) instead of printing it.
+
+## Staying current while you edit
+
+`--live` re-renders whenever the file **or anything it loaded** (an import, a
+schema) changes — to stdout, or to `--save-to`. A bad edit doesn't stop it:
+the problem is reported and the last good output stays. Ctrl-C stops it.
+
+`--serve` implies `--live` and is the one that updates a browser for you: it
+serves the diagram on `localhost` (loopback only), opens it in your browser,
+and the page reloads itself whenever the model changes. A render error shows
+as a banner over the last good diagram. `--port <n>` picks a port (default:
+any free one); `--no-open` just prints the URL.
+
+```
+gulliver view hospital.yaml --serve                    # open, edit, watch it follow
+gulliver view hospital.yaml --format html --save-to out.html --live   # a static file, rewritten on change
+```
+
+Live and serve are for the command line and the REPL; over MCP, `view`
+returns the rendering as text and writes nothing (see `gulliver doc
+interactive`).
+
+## Hand-authored Turtle
+
+A `.ttl` model has no `schemas:` to resolve `--type`/`--focus` against, so
+those flags need a YAML model. `--schema <path>` (repeatable) supplies
+schemas for one, as with `gulliver model`.

@@ -1,5 +1,5 @@
 //! Query-selected diagrams over already-loaded graphs (Roadmap item 8;
-//! design record: `PHASE-8.md`).
+//! design record: `dev_log/PHASE-8.md`).
 //!
 //! `extract` turns a [`GraphView`] (which named graphs — a scope decision
 //! made by the caller, workspace.rs/session.rs) plus a [`Selection`]

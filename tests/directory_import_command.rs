@@ -1,6 +1,6 @@
 //! Integration tests for `--schema`/`--model` accepting a directory,
 //! expanded non-recursively to every `.yaml`/`.yml`/`.ttl`/`.turtle` file
-//! directly inside it. See `PHASE-5.md` and the doc comments on
+//! directly inside it. See `dev_log/PHASE-5.md` and the doc comments on
 //! `model::expand_paths`/`ArchitectureStore::load_schemas`.
 
 use std::path::PathBuf;

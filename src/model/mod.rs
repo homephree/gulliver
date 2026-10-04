@@ -1,5 +1,5 @@
 //! The RDF wrappers. `oxigraph::*` must never leak past this module (or its
-//! submodules) to `lib.rs`/`main.rs` — see "RDF wrapping design.md" for the
+//! submodules) to `lib.rs`/`main.rs` — see "dev_log/RDF wrapping design.md" for the
 //! architecture this implements.
 //!
 //! Three layers, each built on the one before:

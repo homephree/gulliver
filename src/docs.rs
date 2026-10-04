@@ -39,6 +39,16 @@ pub const TOPICS: &[DocTopic] = &[
         title: "Profiles and stereotypes",
         body: include_str!("../docs/profiles.md"),
     },
+    DocTopic {
+        slug: "view",
+        title: "Drawing a model",
+        body: include_str!("../docs/view.md"),
+    },
+    DocTopic {
+        slug: "interactive",
+        title: "The REPL and MCP server",
+        body: include_str!("../docs/interactive.md"),
+    },
 ];
 
 pub fn find_topic(slug: &str) -> Option<&'static DocTopic> {

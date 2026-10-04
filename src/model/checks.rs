@@ -55,7 +55,7 @@ pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipTyp
 /// **Retraction.** A retraction graph holds literal triples — the exact
 /// same subject/predicate/object as whatever is being removed, in the
 /// model's own schema vocabulary, never a bespoke marker predicate (see
-/// `PHASE-5.md`). Excluding them is therefore ordinary triple-membership
+/// `dev_log/PHASE-5.md`). Excluding them is therefore ordinary triple-membership
 /// testing, done once per read by `retracted_triples` and checked by every
 /// pattern-query helper below, alongside the dedup logic they already do.
 /// Only a model's own data view is ever built `with_retracted` — a
@@ -310,7 +310,7 @@ pub struct ModelCheck {
 /// `sh:minCount`/`sh:maxCount`, `sh:datatype`, `sh:class` (direct or via
 /// `sh:or`), `sh:in`. A relationship's `gul:source`/`gul:target` endpoints
 /// are ordinary property shapes in this representation (see
-/// "RDF wrapping design.md"), so this one evaluator checks both element
+/// "dev_log/RDF wrapping design.md"), so this one evaluator checks both element
 /// properties and relationship endpoints — no special-casing needed.
 pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> ModelCheck {
     let mut diagnostics = DiagnosticDocument::default();

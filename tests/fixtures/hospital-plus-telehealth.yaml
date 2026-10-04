@@ -6,7 +6,7 @@
 # purely because `imports:` composes the baseline's *data* into this
 # model's view before checking, not merely its presence (contrast a
 # model's `imports:` of a *schema*, which is presence-only — see
-# `docs/yaml-model.md` and `PHASE-5.md`). Checked with
+# `docs/yaml-model.md` and `dev_log/PHASE-5.md`). Checked with
 # `--model hospital-baseline.yaml` supplied alongside this file.
 id: hospital-plus-telehealth
 namespace: "https://example.org/hospital#"
