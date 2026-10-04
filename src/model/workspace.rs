@@ -257,7 +257,7 @@ impl Workspace {
     /// `imports:` closure) — "show me what this actually contains" is
     /// the useful default for a file you haven't built up a session
     /// around; `own: true` narrows to `root`'s own graph alone. See
-    /// `PHASE-8.md`'s scope table. Type/focus arguments are resolved
+    /// `dev_log/PHASE-8.md`'s scope table. Type/focus arguments are resolved
     /// against `root`'s own derived prefixes/namespace before
     /// extraction, the same resolution `check_model_file` implicitly
     /// relies on for `type:` references.
@@ -296,7 +296,27 @@ impl Workspace {
                 }
             }
         }
-        Ok(self.extract_view(GraphView::union(graphs), &selection))
+        let mut data = GraphView::union(graphs);
+        // Draw what `check` validates: this model's own `retract:` removes
+        // those ids from the composed view. (Only meaningful with the
+        // import closure in view — `--own` has nothing to retract from.)
+        if !own {
+            let header = &self.model(&root).expect("root was just loaded").header;
+            if !header.retract.is_empty() {
+                let retract_graph = model_retract_graph_iri(&header.id).map_err(to_doc)?;
+                self.store.clear_graph(&retract_graph).map_err(to_doc)?;
+                change_set::resolve_retractions(
+                    &self.store.store,
+                    &data,
+                    &retract_graph,
+                    &header.namespace,
+                    &header.import_prefixes,
+                    &header.retract,
+                )?;
+                data = data.with_retracted([retract_graph]);
+            }
+        }
+        Ok(self.extract_view(data, &selection))
     }
 
     /// Every schema and model file loaded so far — what `view --live`
