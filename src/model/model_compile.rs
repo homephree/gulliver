@@ -350,7 +350,10 @@ fn resolved_reference(
 fn resolved_endpoint(reference: &str, import_prefixes: &BTreeMap<String, String>) -> String {
     match reference.split_once(':') {
         Some((label, id)) if import_prefixes.contains_key(label) => format!("{label}:{id}"),
-        Some((label, id)) => format!("<gulliver:unresolved-model-ref/{label}:{id}>"),
+        Some((label, id)) => format!(
+            "<{}{label}:{id}>",
+            crate::model::checks::UNRESOLVED_MODEL_REF
+        ),
         None => format!(":{reference}"),
     }
 }

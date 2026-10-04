@@ -201,12 +201,10 @@ fn a_relationship_endpoint_qualified_with_an_unknown_import_label_is_reported() 
             .expect_err(
                 "an endpoint qualified with a label imports: never declares should fail to check",
             );
-    assert!(
-        diagnostics
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("expected one of"))
-    );
+    assert!(diagnostics.diagnostics.iter().any(|d| {
+        d.message
+            .contains("is not one of this model's import labels")
+    }));
 }
 
 #[test]

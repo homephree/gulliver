@@ -39,6 +39,9 @@ const SH_DATATYPE: &str = "http://www.w3.org/ns/shacl#datatype";
 const SH_IN: &str = "http://www.w3.org/ns/shacl#in";
 const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
 const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+/// The placeholder IRI prefix `model_compile` emits for a `label:id`
+/// endpoint whose label the model doesn't declare.
+pub(crate) const UNRESOLVED_MODEL_REF: &str = "gulliver:unresolved-model-ref/";
 pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
 
 /// A set of the store's named graphs, read as one RDF graph, optionally
@@ -604,7 +607,31 @@ fn check_value_class(
         .into_iter()
         .filter_map(|t| as_named_node_string(&t))
         .collect();
-    if !actual_types.iter().any(|t| allowed.contains(t)) {
+    if actual_types.is_empty() {
+        // Nothing declares this IRI — a different failure from a thing of
+        // the wrong type, and worth saying so: the reference itself is what
+        // is wrong. `model_compile` marks a `label:id` whose label isn't one
+        // of the model's own with a placeholder IRI, so that case can be
+        // named exactly.
+        let target = as_named_node_string(value).unwrap_or_default();
+        let message = match target.strip_prefix(UNRESOLVED_MODEL_REF) {
+            Some(reference) => format!(
+                "{focus_label} value for {path} is `{reference}`, but `{}` is not one of this \
+                 model's import labels",
+                reference
+                    .split_once(':')
+                    .map_or(reference, |(label, _)| label)
+            ),
+            None => format!(
+                "{focus_label} value for {path} is {target}, which this model's view does not \
+                 declare — it may have been retracted, or the label and id may not resolve to \
+                 what you meant (a label stands for that import's own namespace, so \
+                 `label:id` must be declared in that namespace, not merely somewhere in its \
+                 imports)"
+            ),
+        };
+        diagnostics.push(Diagnostic::new(message));
+    } else if !actual_types.iter().any(|t| allowed.contains(t)) {
         diagnostics.push(Diagnostic::new(format!(
             "{focus_label} value for {path} has type(s) {actual_types:?}, expected one of {allowed:?}"
         )));

@@ -49,7 +49,7 @@ fn retracting_an_element_without_its_relationship_reports_the_dangling_endpoint(
         diagnostics
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("expected one of"))
+            .any(|d| d.message.contains("does not declare") && d.message.contains("retracted"))
     );
 }
 

@@ -72,6 +72,38 @@ fn non_conforming_model_is_reported_as_diagnostics() {
 }
 
 #[test]
+fn an_endpoint_with_an_unknown_import_label_names_the_label() {
+    // `nope:svc` where `nope` isn't one of this model's import labels used
+    // to surface as "has type(s) [], expected one of [...]", as if a type
+    // were wrong. The reference itself is what's wrong, so say that.
+    let path = std::env::temp_dir().join("gulliver_model_command_test_unknown_label.yaml");
+    let yaml = format!(
+        "\
+id: unknown-label-model
+namespace: \"https://example.org/unknown-label#\"
+schemas: [{:?}]
+elements:
+  - id: actor
+    type: BusinessActor
+relationships:
+  - id: r1
+    type: serving
+    source: nope:svc
+    target: actor
+",
+        format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
+    );
+    std::fs::write(&path, yaml).unwrap();
+
+    let diagnostics = gulliver::run_model_check_command(&path, &[])
+        .expect_err("an unknown import label should fail");
+    assert!(diagnostics.diagnostics.iter().any(|d| {
+        d.message.contains("`nope:svc`")
+            && d.message.contains("not one of this model's import labels")
+    }));
+}
+
+#[test]
 fn model_with_undeclared_type_reference_is_reported_by_check_model() {
     // model_compile.rs deliberately does *not* reject this at compile
     // time — it emits a placeholder type IRI and lets check_model catch it
@@ -108,7 +140,8 @@ fn model_with_dangling_relationship_endpoint_is_reported_by_check_model() {
     // Same story as the undeclared-type case: an endpoint id that doesn't
     // match any element in this model isn't rejected at compile time — it
     // becomes an IRI with no rdf:type triple, and check_model's
-    // endpoint-class check reports it via an empty/mismatched type set.
+    // endpoint-class check reports it as *undeclared* (not as a wrongly
+    // typed thing: nothing declares it at all).
     let temp_dir = std::env::temp_dir();
     let path = temp_dir.join("gulliver_model_command_test_dangling_endpoint.yaml");
     let yaml = format!(
@@ -135,7 +168,8 @@ relationships:
         diagnostics
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("expected one of"))
+            .any(|d| d.message.contains("does not declare")
+                && d.message.contains("nonexistent-actor"))
     );
 }
 
