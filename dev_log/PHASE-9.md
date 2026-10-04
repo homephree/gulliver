@@ -86,10 +86,10 @@ Two words are easy to conflate and must not be:
    `imports: [local:@id]` supplies the labels it needs for qualified
    `extends:`/`source:`/`target:`/`range:`. `namespace:` stays but is
    optional (below).
-9. **Versions are optional metadata.** A schema or model may say `version:`
-   (today a schema must). Nothing requires it and nothing checks that parts
-   agree on it; it is shown, not asserted. (If a version matters to you,
-   say so in the id — `fhir-r4`, `archlang-4` — so two can sit side by side.)
+9. **Versions live in the name only.** There is no `version:` field (today a
+   schema must have one): if a version matters, it is part of the id —
+   `fhir-r4`, `archlang-4` — so two versions sit side by side as two ids and
+   an importer chooses by naming one. Nothing asserts or compares versions.
 
 ## The library path
 
@@ -141,17 +141,37 @@ what it *lists*.
 |---|---|---|
 | `id` | the key | the key |
 | `namespace` | must agree (or all omitted) | must agree (or all omitted) |
-| `version` | optional, not checked | optional, not checked |
 | `schemas`, `imports`, `retract`, `log` | union | `imports` union |
 | content | elements / relationships union | classes / relationships / enums union |
 
-Disagreement on `namespace` is an error **naming both files**. That also
-makes a label unambiguous: label → id → one namespace.
+A part that states a `namespace` must agree with every other part that does;
+a part that omits it takes the id's (the stated one, else the derived one),
+so a part file need not repeat it. Disagreement is an error **naming both
+files**. That also makes a label unambiguous: label → id → one namespace.
 
-**Namespace may default**: derived from kind and id (shape to be fixed at
-implementation, e.g. `urn:gulliver:model:<id>#`). It must be written
-explicitly only where an external IRI base matters (FHIR's, ArchiMate's).
-Changing an id changes the derived IRIs.
+**Namespace may default.** When omitted it is derived from kind and id:
+
+```
+urn:gulliver:<kind>:<id>#        e.g.  urn:gulliver:model:hospital#   (element IRI: …#svc)
+                                       urn:gulliver:schema:archlang#  (class IRI:   …#Node)
+```
+
+Why this shape: it is an absolute IRI ending in `#`, so label resolution stays
+pure concatenation; it contains no path, host or library root, so it is
+identical for every part of an id and on every machine; `<kind>` keeps a
+schema and a model that share an id from minting colliding IRIs (a schema
+class `Capability` and a model element `Capability`); it claims no domain and
+cannot be dereferenced (unlike an `https://` form on a domain we don't own;
+the `https://gulliver.invalid/…` form would also work but is 12 characters
+longer in every id a user sees); and ids are restricted to a prefix-safe
+charset, so nothing needs escaping. Checked against the real tools: `check`,
+`view` (text, Mermaid, DOT) and the compiled Turtle all handle it. It
+replaces the `https://gulliver.invalid/unset-namespace#` placeholder an empty
+namespace gets today. Two caveats: `urn:gulliver:` is an unregistered
+namespace (fine for a private identifier, wrong for a published vocabulary),
+and renaming an id changes every derived IRI. **A published vocabulary — FHIR,
+archlang — should state its `namespace:` explicitly**, so its IRIs survive a
+rename and mean the same to everyone. *(Proposed; not yet confirmed.)*
 
 ## Storage: a graph per file, an id as a view
 
@@ -162,36 +182,46 @@ read a `GraphView`"). Keeping per-file graphs preserves **provenance**:
 every quad names its graph, so conflict messages and both reports below can
 name files for free. Collapsing parts into one graph would lose that.
 
-## Retraction (decided in part)
+## Retraction (decided)
 
 `retract:` entries are written as today: **by id** — bare means the file's
 own id, `label:x` an imported id — and resolved once, against the fully
 loaded set, into a negative-image graph.
 
-- **A retract may reach across parts of the same id.** Required for scenario
-  swaps: the perimeter part removes something the baseline part declared,
-  under the same id.
-- **It is order-independent**: resolved after everything is loaded, as today,
-  not in file order. A consequence: if `x` is retracted and another part of
-  the id re-asserts `x`, that re-assertion is removed too — to replace
-  something, give the replacement a new id.
-- "Retract matches nothing" stays an error.
-- **Retraction report**: for each retract entry, the declaring file, what it
-  matched, and which file/id asserted each removed thing; flagged where the
-  removed thing came from a part other than the one that declared the
-  retract. Provenance is free from graph-per-file.
+**Scope (decided): a retraction changes the id that declares it.** The
+resulting graph of that id — its resolved content — is what every importer of
+that id sees. Retract something from `@hospital` (in one of `hospital`'s
+parts) and `@hospital` is different for everyone who references it. In terms
+of each id's *resolved view*:
 
-**Open — scope of retraction.** Today a model's retractions apply only to its
-**own** view; an importer does not see them (non-transitive). With an id
-spread over parts and swapped by path, an importer of `@hospital` has to see
-the post-retraction hospital, so retractions declared by an id's parts must
-apply to that id's *resolved* content as every importer sees it. Recommended:
-per id, `view(i) = own(i) ∪ ⋃ view(j) over i's imports − retract(i)`,
-set-based and order-independent, computed once per id (cycles: a visited
-set). Because each id then subtracts different things, `view(i)` cannot be
-one `GraphView` with a single retraction set; the plan is to **materialise a
-resolved graph per id** in dependency order — costly for big ids, simple and
-correct. **Not yet agreed.**
+```
+view(i) = own(i) ∪ ⋃ view(j) over i's imports − retract(i)
+```
+
+Set-based, order-independent, computed once per id (cycles: a visited set).
+
+Consequences:
+
+- **You cannot retract and replace within an id.** The retraction removes the
+  named thing wherever it was asserted — including a re-assertion in another
+  part of the same id. To replace something, give the replacement a new name.
+- **A retraction does not reach back into the id it retracts from.** If model
+  `m` says `retract: [hosp:firewall]`, `m`'s resolved view lacks `firewall`
+  and so does everything importing `m`; `@hospital` itself is unchanged. A
+  model that imports both `m` and `hospital` sees `firewall` again via
+  `hospital` unless it retracts it too — explicit, not surprising.
+- **A retract may reach across parts of the same id** (needed for scenario
+  swaps: the perimeter part removes something the baseline part declared).
+- "Retract matches nothing" stays an error.
+- **Retraction report** (under `--explain`): for each retract entry, the
+  declaring file, what it matched, which file/id asserted each removed
+  thing, and a flag where the removed thing came from a part other than the
+  one that declared the retract. Provenance is free from graph-per-file.
+
+*Implementation (planned, to be validated by measurement):* because each id
+subtracts different things, `view(i)` cannot be one `GraphView` with a single
+retraction set; materialise a **resolved graph per id**, in dependency order.
+Costly for large ids, simple and correct.
 
 ## Collisions
 
@@ -206,8 +236,7 @@ A **collision** is one name declared by more than one part (or id).
   order-dependent. (Checked: two schema files in one namespace both declaring
   class `Host`, the second adding a required property, union — the required
   property then applies to every `Host`; nothing can delete a declaration.)
-- **Collision report** (a flag on load/check/view; name to be chosen,
-  `--explain` proposed): lists, for every name declared in more than one
+- **Collision report** (`--explain`, on load/check/view): lists, for every name declared in more than one
   place, the files involved and whether they unioned cleanly or conflicted.
   Also lists, per imported id, the files it resolved to and from which
   library entry — which is how a stale file anywhere on the path becomes
@@ -222,7 +251,6 @@ Model:
 
 ```yaml
 id: hospital-cyber-alice
-version: "1"                                   # optional
 namespace: "https://example.org/hospital#"    # optional
 schemas: [default:@archlang, fhir:@fhir-r4]    # `default` stays: bare type: resolves here
 imports: [hosp:@hospital, base:@hospital-baseline]
@@ -256,7 +284,7 @@ one among `schemas:`), keeping bare `type:` ergonomic — the same mechanism,
 not a second one. Labels (and ids) are restricted to a Turtle-prefix-safe
 charset because compiled Turtle declares them as `@prefix`.
 
-**Removed:** `prefix:`; `references:`; a *required* `version:`; path-spelled
+**Removed:** `prefix:`; `references:`; `version:` (versions are in the id); path-spelled
 `schemas:`/`imports:` entries; the "unlabeled import must share the
 namespace" rule and `derive_import_labels`'s namespace check; the
 duplicate-id error (replaced by header agreement); `--schema` as the way to
@@ -305,8 +333,8 @@ declaration (see "Considered and not adopted").
   same thing. Under union-by-id they merge idempotently. Tests comparing the
   two encodings (`yaml_and_turtle_fixtures_agree_…`) need a library entry that
   selects one.
-- **Mechanical rewrites:** 5 schemas use `prefix:`, 1 `references:`, 1
-  imports other schemas by id; 21 models name schemas, 12 use `imports:`
+- **Mechanical rewrites:** 5 schemas use `prefix:` and `version:`, 1
+  `references:`, 1 imports other schemas by id; 21 models name schemas, 12 use `imports:`
   (mostly unlabeled → labels become mandatory, or default to the id); 5 use
   `retract:`; 13 use bare `type:` (unchanged while `default` is kept). 7 of
   the 9 test files touch rules being rewritten; `schema_prefix_command.rs` is
@@ -366,8 +394,10 @@ Docs follow the project convention: this record first, `CLAUDE.md` and
 
 These shaped the phase; recording them so they are not lost.
 
-- **Resources live in a separate repository, named `laputa`** (decided;
-  after Gulliver's Travels — the island of theorists who model everything).
+- **Resources live in a separate repository, `laputa`** — created **private**
+  (<https://github.com/homephree/laputa>, cloned beside this one) with only a
+  stub README; its own licence is undecided. Named after Gulliver's Travels —
+  the island of theorists who model everything.
   Reason: licence contamination. ArchiMate 4 was released in April 2026 under
   Open Group licences (free non-commercial, paid commercial) and
   redistribution of derived machine-readable schemas is **unverified** —
@@ -376,12 +406,10 @@ These shaped the phase; recording them so they are not lost.
   organisations, with an LGPL pilot implementation and an example/model
   library repo; DoDAF/FEA material is marked approved for public release (US
   government works are generally not copyrighted) but terms are unconfirmed
-  per document. UAF is OMG's. Initial visibility not yet chosen (private
-  first is the suggestion; flipping later is easy).
-- **This repo carries only its own neutral vocabulary.** Rename the
-  `archimate-*` fixtures and references to a neutral name (tentatively
-  `archlang`; 54 files, 147 occurrences) so nothing here claims to embed
-  ArchiMate. Name not yet confirmed.
+  per document. UAF is OMG's. It stays private while the licensing is unsettled.
+- **This repo carries only its own neutral vocabulary.** The `archimate-*`
+  fixtures and references are renamed to **`archlang`** (decided; 54 files,
+  147 occurrences) so nothing here claims to embed ArchiMate.
 - **FHIR in two tiers.** Tier 1: a *generated*, coarse schema — the ~150
   resource types as classes and the reference graph (Observation → Patient…)
   as relationships; small, and lossless for what architecture models say.
@@ -394,17 +422,17 @@ These shaped the phase; recording them so they are not lost.
 
 ## Out of scope
 
-The `laputa` repository itself; the archlang rename; the FHIR generator; the
+The contents of `laputa`; the archlang rename (a separate step, before or
+alongside step 1); the FHIR generator; the
 `merge` command; fitness tests; a modification-time index cache until
 measured.
 
 ## Open
 
-1. **Scope of retraction** (above) — recommended per-id resolved graphs; not
-   yet agreed.
-2. The **neutral name** replacing `archimate` (`archlang` tentative), and
-   `laputa`'s initial visibility.
-3. The exact **derived-namespace** shape.
-4. Whether to **show versions** anywhere (`describe`, the reports) — they are
-   optional metadata with no checks.
-5. The report flag's name (`--explain` proposed).
+1. The derived-namespace shape (`urn:gulliver:<kind>:<id>#`) — proposed, to
+   be confirmed.
+2. The archlang rename's place in the order — it touches 54 files and is
+   independent of the rest; before step 1 is least disruptive.
+
+Settled in discussion: scope of retraction; no `version:` field; `archlang`;
+`--explain` as the report flag; `laputa` created private.
