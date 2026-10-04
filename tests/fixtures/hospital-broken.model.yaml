@@ -1,6 +1,6 @@
 id: hospital-broken
 namespace: "https://example.org/hospital-broken#"
-schemas: [default:archlang-lite.schema.yaml]
+schemas: [default:@archlang-lite]
 
 elements:
   - id: app-ehr

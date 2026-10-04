@@ -15,6 +15,7 @@
 
 pub mod change_set;
 pub mod checks;
+pub mod entry;
 pub mod files;
 pub mod library;
 pub mod model_compile;
@@ -28,62 +29,15 @@ use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use oxigraph::io::{RdfFormat, RdfParser};
 use oxigraph::model::{IriParseError, NamedNode};
 use oxigraph::store::{LoaderError, StorageError, Store};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
-
-/// File extensions `expand_paths` picks up when a `--schema` argument names
-/// a directory rather than a file.
-const LOADABLE_EXTENSIONS: [&str; 4] = ["yaml", "yml", "ttl", "turtle"];
-
-/// Expands each of `inputs` into the concrete files it names: a path that
-/// is an existing directory expands, **non-recursively**, to every entry
-/// directly inside it whose extension is `.yaml`/`.yml`/`.ttl`/`.turtle`
-/// (sorted, for a deterministic load order). Anything else — including a
-/// directory with nothing loadable in it, or a path that doesn't exist at
-/// all — passes through unchanged: a genuinely missing file is reported
-/// clearly when it's read ("failed to read"), so this is deliberately not
-/// the place to duplicate that check.
-pub fn expand_paths(inputs: &[String]) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for input in inputs {
-        let path = Path::new(input);
-        if path.is_dir() {
-            let mut entries: Vec<PathBuf> = std::fs::read_dir(path)
-                .into_iter()
-                .flatten()
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|p| {
-                    p.extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| LOADABLE_EXTENSIONS.contains(&ext))
-                })
-                .collect();
-            entries.sort();
-            out.extend(entries);
-        } else {
-            out.push(path.to_path_buf());
-        }
-    }
-    out
-}
 
 #[derive(Debug, Error)]
 enum ModelError {
     #[error("failed to open in-memory store: {0}")]
     Storage(#[from] StorageError),
-    #[error(
-        "could not build a graph identifier from schema id {id:?} / version {version:?}: {source}"
-    )]
+    #[error("could not build a graph identifier for id {id:?}: {source}")]
     InvalidGraphIri {
-        id: String,
-        version: String,
-        #[source]
-        source: IriParseError,
-    },
-    #[error("could not build a graph identifier for model id {id:?}: {source}")]
-    InvalidModelGraphIri {
         id: String,
         #[source]
         source: IriParseError,
@@ -142,7 +96,6 @@ impl ArchitectureStore {
 /// contract.
 pub struct Schema {
     pub id: String,
-    pub version: String,
     pub element_types: Vec<String>,
     pub relationship_types: Vec<String>,
 }

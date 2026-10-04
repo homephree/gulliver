@@ -15,22 +15,14 @@
 #     so a binding in the profile would be exactly backwards.
 #
 # `imports` is why this file can mention `arch:` and `fhir:` classes at
-# all: it puts those schemas' vocabulary in scope so the references
-# resolve. `references` (below) says how to *write* those names; `imports`
-# says whose vocabulary is in *scope*. Both are needed together — and
-# `references`' two IRIs are hand-copied from archlang-epr.schema.yaml
-# and fhir-lite.schema.yaml's own `namespace:` today, a duplication that's
-# meant to go away once a schema's `imports:` can derive them automatically
-# (deferred — see dev_log/PHASE-5.md).
+# all: each entry gives a local name (the label) to another schema, by id,
+# and puts that schema's vocabulary in scope. The label is this file's own
+# choice — `arch` here, whatever the imported schema calls itself — and
+# where the id is found is the library path's business, not written here.
 
 id: interface-profile
-version: "0.1"
 namespace: "https://gulliver.dev/schema/interface-profile#"
-prefix: prof
-references:
-  arch: "https://gulliver.dev/schema/archlang-epr#"
-  fhir: "https://gulliver.dev/schema/fhir-lite#"
-imports: [archlang-epr, fhir-lite]
+imports: [arch:@archlang-epr, fhir:@fhir-lite]
 
 classes:
   # The stereotype itself, as a first-class element rather than a second

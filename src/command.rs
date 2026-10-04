@@ -36,11 +36,14 @@ pub enum Command {
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub struct CheckArgs {
     pub path: String,
-    /// Schemas to check against, in addition to whatever the file names
-    /// itself — a file, or a directory of them. Only matters for a
-    /// hand-authored `.ttl`/`.turtle` model, which has no `schemas:`
-    /// field of its own to declare this in; a YAML schema/model file
-    /// normally needs this for nothing.
+    /// Where to find the schemas and models `path` names by id — files,
+    /// directories (their `*.schema.*`/`*.model.*` files) or globs. The
+    /// directory of `path` is always searched too.
+    #[serde(default)]
+    pub library: Vec<String>,
+    /// Schema ids to check against, in addition to those the file names
+    /// itself. Only matters for a hand-authored `.ttl`/`.turtle` model,
+    /// which has no `schemas:` field of its own to declare this in.
     #[serde(default)]
     pub schemas: Vec<String>,
 }
@@ -55,6 +58,9 @@ pub struct DescribeArgs {
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub struct ViewArgs {
     pub path: String,
+    /// Same meaning as `check`'s own `library`.
+    #[serde(default)]
+    pub library: Vec<String>,
     /// Same meaning as `check`'s own `schemas` — only matters for a
     /// hand-authored `.ttl`/`.turtle` model.
     #[serde(default)]
@@ -183,16 +189,23 @@ macro_rules! spec {
     };
 }
 
-const SCHEMA_FLAG: FlagSpec = FlagSpec {
-    name: "--schema",
-    description: "Schemas to check against, in addition to whatever the file names itself — a \
-                  file, or a directory of them. Repeatable. Only matters for a hand-authored \
-                  `.ttl`/`.turtle` model, which has no `schemas:` field of its own to declare \
-                  this in.",
+const LIBRARY_FLAG: FlagSpec = FlagSpec {
+    name: "--library",
+    description: "Where to find the schemas and models the file names by id — a file, a \
+                  directory (its `*.schema.*`/`*.model.*` files) or a glob (`*`, `?`, `**`). \
+                  Repeatable. The file's own directory is always searched too.",
     value: FlagValue::Path,
 };
 
-const CHECK_FLAGS: &[FlagSpec] = &[SCHEMA_FLAG];
+const SCHEMA_FLAG: FlagSpec = FlagSpec {
+    name: "--schema",
+    description: "A schema id to check against, in addition to whatever the file names \
+                  itself. Repeatable. Only matters for a hand-authored `.ttl`/`.turtle` model, \
+                  which has no `schemas:` field of its own to declare this in.",
+    value: FlagValue::Text,
+};
+
+const CHECK_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, SCHEMA_FLAG];
 
 const VIEW_FLAGS: &[FlagSpec] = &[
     FlagSpec {
@@ -273,11 +286,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "check",
         words: ["check"],
-        usage: "check <path> [--schema <path>]...",
+        usage: "check <path> [--library <entry>]... [--schema <id>]...",
         args: CheckArgs,
         description: "Loads and checks a schema or model file — auto-detecting which it is — \
                       the same check `gulliver schema`/`gulliver model` run from the CLI. \
-                      --schema (repeatable) only matters for a hand-authored `.ttl`/`.turtle` \
+                      --library (repeatable) says where the ids it names are found; --schema \
+                      <id> (repeatable) only matters for a hand-authored `.ttl`/`.turtle` \
                       model, which has no `schemas:` field of its own to declare this in.",
         flags: CHECK_FLAGS,
         from_words: |args| {
@@ -285,7 +299,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 return Err(ArgError::Usage);
             }
             parse_path_and_schemas(args)
-                .map(|(path, schemas)| Command::Check(CheckArgs { path, schemas }))
+                .map(|(path, library, schemas)| {
+                    Command::Check(CheckArgs {
+                        path,
+                        library,
+                        schemas,
+                    })
+                })
                 .map_err(ArgError::Invalid)
         },
         from_json: |value| json(value).map(Command::Check),
@@ -305,7 +325,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "view",
         words: ["view"],
-        usage: "view <path> [--own] [--schema <path>]... [--type <type>]... [--focus <id>]... \
+        usage: "view <path> [--own] [--library <entry>]... [--schema <id>]... [--type <type>]... [--focus <id>]... \
                 [--depth <n>] [--label-property <name>] [--format text|dot|mermaid|html] \
                 [--no-type] [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
@@ -363,11 +383,13 @@ pub type Outcome = Result<Output, Output>;
 impl Command {
     pub fn execute(self) -> Outcome {
         match self {
-            Command::Check(CheckArgs { path, schemas }) => {
-                crate::run_check_command(Path::new(&path), &schemas)
-                    .map(Output)
-                    .map_err(|d| Output(render_yaml(&d)))
-            }
+            Command::Check(CheckArgs {
+                path,
+                library,
+                schemas,
+            }) => crate::run_check_command(Path::new(&path), &library, &schemas)
+                .map(Output)
+                .map_err(|d| Output(render_yaml(&d))),
             Command::Describe(DescribeArgs { path }) => {
                 crate::run_describe_command(Path::new(&path))
                     .map(Output)
@@ -375,6 +397,7 @@ impl Command {
             }
             Command::View(ViewArgs {
                 path,
+                library,
                 schemas,
                 own,
                 types,
@@ -391,6 +414,7 @@ impl Command {
             }) => crate::run_view_command(
                 Path::new(&path),
                 &crate::ViewOptions {
+                    library,
                     schemas,
                     own,
                     types,
@@ -423,20 +447,22 @@ fn one(args: &[&str]) -> Result<String, ArgError> {
     }
 }
 
-/// Parses `<path> [--schema <path>]...` for `check`.
-fn parse_path_and_schemas(rest: &[&str]) -> Result<(String, Vec<String>), String> {
+/// Parses `<path> [--library <entry>]... [--schema <id>]...` for `check`.
+fn parse_path_and_schemas(rest: &[&str]) -> Result<(String, Vec<String>, Vec<String>), String> {
     let [path, flags @ ..] = rest else {
         return Err("requires a path".to_string());
     };
+    let mut library = Vec::new();
     let mut schemas = Vec::new();
     let mut i = 0;
     while i < flags.len() {
         match flags[i] {
+            "--library" => library.push(next_arg(flags, &mut i, "--library")?),
             "--schema" => schemas.push(next_arg(flags, &mut i, "--schema")?),
             other => return Err(format!("unrecognized argument: {other}")),
         }
     }
-    Ok((path.to_string(), schemas))
+    Ok((path.to_string(), library, schemas))
 }
 
 /// Parses `view`'s flags — see its `usage` string in `COMMANDS`.
@@ -446,6 +472,7 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
     };
     let mut args = ViewArgs {
         path: path.to_string(),
+        library: Vec::new(),
         schemas: Vec::new(),
         own: false,
         types: Vec::new(),
@@ -463,6 +490,7 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
     let mut i = 0;
     while i < flags.len() {
         match flags[i] {
+            "--library" => args.library.push(next_arg(flags, &mut i, "--library")?),
             "--schema" => args.schemas.push(next_arg(flags, &mut i, "--schema")?),
             "--own" => {
                 args.own = true;
@@ -621,9 +649,18 @@ mod tests {
 
     #[test]
     fn parse_path_and_schemas_collects_repeated_schema_flags() {
-        let (path, schemas) =
-            parse_path_and_schemas(&["x.ttl", "--schema", "a.yaml", "--schema", "b.yaml"]).unwrap();
+        let (path, library, schemas) = parse_path_and_schemas(&[
+            "x.ttl",
+            "--library",
+            "lib",
+            "--schema",
+            "a",
+            "--schema",
+            "b",
+        ])
+        .unwrap();
+        assert_eq!(library, vec!["lib".to_string()]);
         assert_eq!(path, "x.ttl");
-        assert_eq!(schemas, vec!["a.yaml".to_string(), "b.yaml".to_string()]);
+        assert_eq!(schemas, vec!["a".to_string(), "b".to_string()]);
     }
 }

@@ -1,7 +1,6 @@
 id: diamond-branch-c
-namespace: "https://example.org/diamond#"
-schemas: [default:archlang-lite.schema.yaml]
-imports: [diamond-shared-baseline.model.yaml]
+schemas: [default:@archlang-lite]
+imports: [shared:@diamond-shared-baseline]
 
 elements:
   - id: c-widget

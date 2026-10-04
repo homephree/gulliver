@@ -5,8 +5,7 @@
 # this file's one element must be counted exactly once, not twice, no
 # matter how many paths through the import graph reach it.
 id: diamond-shared-baseline
-namespace: "https://example.org/diamond#"
-schemas: [default:archlang-lite.schema.yaml]
+schemas: [default:@archlang-lite]
 
 elements:
   - id: shared-widget

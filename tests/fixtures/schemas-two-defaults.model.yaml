@@ -1,5 +1,6 @@
-# Two entries both say `default` — rejected, exactly one schema may be
-# the default.
+# Two entries both say `default`, for different ids — rejected: a label
+# stands for exactly one id, and `default` is the label bare `type:`
+# references resolve against.
 id: schemas-two-defaults
 namespace: "https://example.org/two-defaults#"
-schemas: [default:archlang-lite.schema.yaml, default:fhir-lite.schema.yaml]
+schemas: [default:@archlang-lite, default:@fhir-lite]

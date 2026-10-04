@@ -1,5 +1,5 @@
-# The old bare single-token form (no `default`/label prefix) is no longer
-# legal — every entry must say `default` or a real label.
+# A path is not an entry: `schemas:` names ids (`default:@archlang-lite`),
+# never files — where an id is found is the library path's business.
 id: schemas-bare-entry
 namespace: "https://example.org/bare-entry#"
 schemas: [archlang-lite.schema.yaml]

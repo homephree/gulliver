@@ -1,6 +1,6 @@
 id: hospital-baseline
 namespace: "https://example.org/hospital#"
-schemas: [default:archlang-lite.schema.yaml]
+schemas: [default:@archlang-lite]
 
 elements:
   - id: cap-integrated-record

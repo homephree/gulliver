@@ -1,0 +1,440 @@
+//! Integration tests for the library path and id-based imports
+//! (`dev_log/PHASE-9.md`): ids resolved through a library, an id as the union
+//! of its parts, scenario swaps, scope, retraction across parts, collisions.
+//!
+//! Every test builds its own tree of files — a library's implicit entry is
+//! the directory of the file named on the command line, so no two tests may
+//! share one.
+
+mod common;
+use common::{fixture_str, scratch, write_in};
+use gulliver::{ViewOptions, run_model_check_command, run_view_command};
+use std::path::{Path, PathBuf};
+
+/// Where `archlang-lite` is, as a library entry.
+fn schema_lib() -> String {
+    fixture_str("archlang-lite.schema.yaml")
+}
+
+fn dir_str(dir: &Path) -> String {
+    dir.to_str().unwrap().to_string()
+}
+
+/// A model part: `id`, the `archlang-lite` default schema, plus `body`.
+fn model(dir: &Path, file: &str, id: &str, body: &str) -> PathBuf {
+    write_in(
+        dir,
+        file,
+        &format!("id: {id}\nschemas: [default:@archlang-lite]\n{body}"),
+    )
+}
+
+const HOSPITAL_BASE: &str = "\
+elements:
+  - id: svc
+    type: BusinessService
+  - id: clin
+    type: BusinessActor
+relationships:
+  - id: serving-1
+    type: serving
+    source: svc
+    target: clin
+";
+
+fn nodes(path: &Path, library: &[String]) -> Vec<String> {
+    let text = run_view_command(
+        path,
+        &ViewOptions {
+            library: library.to_vec(),
+            ..ViewOptions::default()
+        },
+    )
+    .expect("should draw");
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix("- id: "))
+        .map(|id| id.trim_matches('"').rsplit('#').next().unwrap().to_string())
+        .collect()
+}
+
+// ---------------------------------------------------------------------
+// Parts, and swapping them by library entry
+// ---------------------------------------------------------------------
+
+#[test]
+fn an_id_is_the_union_of_its_parts() {
+    let dir = scratch();
+    model(
+        &dir,
+        "base/hospital-estates.model.yaml",
+        "hospital",
+        HOSPITAL_BASE,
+    );
+    model(
+        &dir,
+        "base/hospital-cyber.model.yaml",
+        "hospital",
+        "elements:\n  - id: fw\n    type: BusinessActor\n",
+    );
+    let app = model(
+        &dir,
+        "app/app.model.yaml",
+        "app",
+        "imports: [h:@hospital]\n",
+    );
+    let summary = run_model_check_command(&app, &[schema_lib(), dir_str(&dir.join("base"))], &[])
+        .expect("both parts of `hospital` should be composed");
+    assert_eq!(
+        summary.element_count, 3,
+        "svc, clin and the other part's fw"
+    );
+    assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
+fn a_scenario_is_a_different_library_not_a_different_id() {
+    // One downstream model, one id (`hospital`), two sets of parts selected
+    // by library entry. Nothing in `app` changes between the runs.
+    let dir = scratch();
+    model(&dir, "base/hospital.model.yaml", "hospital", HOSPITAL_BASE);
+    model(
+        &dir,
+        "perimeter/hospital-cyber.model.yaml",
+        "hospital",
+        "elements:\n  - id: fw-perimeter\n    type: BusinessActor\n",
+    );
+    model(
+        &dir,
+        "in-depth/hospital-cyber.model.yaml",
+        "hospital",
+        "elements:\n  - id: fw-in-depth\n    type: BusinessActor\n",
+    );
+    let app = model(
+        &dir,
+        "app/app.model.yaml",
+        "app",
+        "imports: [h:@hospital]\nelements:\n  - id: portal\n    type: BusinessService\n",
+    );
+    let with = |scenario: &str| {
+        nodes(
+            &app,
+            &[
+                schema_lib(),
+                dir_str(&dir.join("base")),
+                dir_str(&dir.join(scenario)),
+            ],
+        )
+    };
+    let perimeter = with("perimeter");
+    let in_depth = with("in-depth");
+    assert!(
+        perimeter.contains(&"fw-perimeter".to_string()),
+        "{perimeter:?}"
+    );
+    assert!(!perimeter.contains(&"fw-in-depth".to_string()));
+    assert!(
+        in_depth.contains(&"fw-in-depth".to_string()),
+        "{in_depth:?}"
+    );
+    assert!(!in_depth.contains(&"fw-perimeter".to_string()));
+    for nodes in [&perimeter, &in_depth] {
+        assert!(nodes.contains(&"portal".to_string()), "app is untouched");
+        assert!(nodes.contains(&"svc".to_string()), "so is the baseline");
+    }
+}
+
+#[test]
+fn parts_that_state_different_namespaces_are_an_error_naming_both_files() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "a.model.yaml",
+        "id: h\nnamespace: \"https://example.org/one#\"\n",
+    );
+    write_in(
+        &dir,
+        "b.model.yaml",
+        "id: h\nnamespace: \"https://example.org/two#\"\n",
+    );
+    let diagnostics =
+        run_model_check_command(&dir.join("a.model.yaml"), &[], &[]).expect_err("must disagree");
+    let message = &diagnostics.diagnostics[0].message;
+    assert!(
+        message.contains("a.model.yaml") && message.contains("b.model.yaml"),
+        "{message}"
+    );
+    assert!(message.contains("disagree on its namespace"));
+}
+
+#[test]
+fn a_part_that_omits_the_namespace_takes_the_one_another_part_states() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "a.model.yaml",
+        "id: h\nnamespace: \"https://example.org/h#\"\nschemas: [default:@archlang-lite]\nelements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    write_in(
+        &dir,
+        "b.model.yaml",
+        "id: h\nschemas: [default:@archlang-lite]\nrelationships:\n  - id: r\n    type: serving\n    source: y\n    target: x\nelements:\n  - id: y\n    type: BusinessService\n",
+    );
+    let summary = run_model_check_command(&dir.join("b.model.yaml"), &[schema_lib()], &[])
+        .expect("`y` and `x` share the id's one namespace, so the relationship resolves");
+    assert_eq!(summary.element_count, 2);
+    assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
+fn a_namespace_left_out_is_derived_from_kind_and_id() {
+    let dir = scratch();
+    let path = model(
+        &dir,
+        "solo.model.yaml",
+        "solo",
+        "elements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    let text = run_view_command(
+        &path,
+        &ViewOptions {
+            library: vec![schema_lib()],
+            ..ViewOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        text.contains("https://humphries.tech/model/solo#x"),
+        "{text}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// Scope
+// ---------------------------------------------------------------------
+
+#[test]
+fn scope_is_explicit_and_not_transitive() {
+    // `a` imports `b`, which imports `c`: c's data is in a's view, but its
+    // objects are not *nameable* from `a` unless `a` imports `c` itself.
+    let dir = scratch();
+    model(
+        &dir,
+        "c.model.yaml",
+        "c",
+        "elements:\n  - id: cx\n    type: BusinessActor\n",
+    );
+    model(
+        &dir,
+        "b.model.yaml",
+        "b",
+        "imports: [c:@c]\nelements:\n  - id: bsvc\n    type: BusinessService\n",
+    );
+    let relationship =
+        "relationships:\n  - id: r\n    type: serving\n    source: b:bsvc\n    target: c:cx\n";
+    let without = model(
+        &dir,
+        "a-without.model.yaml",
+        "a-without",
+        &format!("imports: [b:@b]\n{relationship}"),
+    );
+    let diagnostics = run_model_check_command(&without, &[schema_lib()], &[])
+        .expect_err("`c:` is not a label `a-without` declares");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("`c:cx`")
+                && d.message.contains("not one of this model's import labels")),
+        "{diagnostics:?}"
+    );
+
+    let with = model(
+        &dir,
+        "a-with.model.yaml",
+        "a-with",
+        &format!("imports: [b:@b, c:@c]\n{relationship}"),
+    );
+    let summary = run_model_check_command(&with, &[schema_lib()], &[]).expect("now it is in scope");
+    assert_eq!(summary.element_count, 2);
+    assert_eq!(summary.relationship_count, 1);
+}
+
+// ---------------------------------------------------------------------
+// Retraction
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_retraction_in_one_part_removes_what_another_part_declared() {
+    // The scenario case: the perimeter part takes out something the base
+    // part declared, and everyone importing `hospital` sees it gone.
+    let dir = scratch();
+    model(&dir, "base/hospital.model.yaml", "hospital", HOSPITAL_BASE);
+    model(
+        &dir,
+        "cyber/hospital-cyber.model.yaml",
+        "hospital",
+        "retract: [clin, serving-1]\nelements:\n  - id: medic\n    type: BusinessActor\nrelationships:\n  - id: serving-2\n    type: serving\n    source: svc\n    target: medic\n",
+    );
+    let app = model(
+        &dir,
+        "app/app.model.yaml",
+        "app",
+        "imports: [h:@hospital]\n",
+    );
+    let summary = run_model_check_command(
+        &app,
+        &[
+            schema_lib(),
+            dir_str(&dir.join("base")),
+            dir_str(&dir.join("cyber")),
+        ],
+        &[],
+    )
+    .expect("the retraction applies to the id, so to its importers");
+    assert_eq!(summary.element_count, 2, "svc and medic; clin is gone");
+    assert_eq!(summary.relationship_count, 1, "serving-2 only");
+}
+
+#[test]
+fn a_retraction_changes_the_id_that_declares_it_for_its_importers_only() {
+    // `m` retracts clin from `hospital`. Anything importing `m` sees it gone;
+    // `hospital` itself is unchanged, so a model importing *both* sees it
+    // again — explicit, not surprising.
+    let dir = scratch();
+    model(&dir, "hospital.model.yaml", "hospital", HOSPITAL_BASE);
+    model(
+        &dir,
+        "m.model.yaml",
+        "m",
+        "imports: [h:@hospital]\nretract: [h:clin, h:serving-1]\n",
+    );
+    let through_m = model(&dir, "p.model.yaml", "p", "imports: [m:@m]\n");
+    let through_both = model(&dir, "q.model.yaml", "q", "imports: [m:@m, h:@hospital]\n");
+
+    let p = run_model_check_command(&through_m, &[schema_lib()], &[]).unwrap();
+    assert_eq!((p.element_count, p.relationship_count), (1, 0), "just svc");
+    let q = run_model_check_command(&through_both, &[schema_lib()], &[]).unwrap();
+    assert_eq!(
+        (q.element_count, q.relationship_count),
+        (2, 1),
+        "hospital brings it back"
+    );
+}
+
+#[test]
+fn you_cannot_retract_and_replace_within_an_id() {
+    // The retraction removes the named thing wherever it was asserted —
+    // including a re-assertion in another part of the same id. To replace
+    // something, give the replacement a new name.
+    let dir = scratch();
+    model(
+        &dir,
+        "h1.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    let second = model(
+        &dir,
+        "h2.model.yaml",
+        "h",
+        "retract: [x]\nelements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    let summary = run_model_check_command(&second, &[schema_lib()], &[]).unwrap();
+    assert_eq!(summary.element_count, 0, "x is gone, replacement and all");
+}
+
+// ---------------------------------------------------------------------
+// Collisions
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_compatible_collision_unions_silently() {
+    let dir = scratch();
+    let same = "elements:\n  - id: x\n    type: ApplicationComponent\n    properties:\n      name: [\"A\"]\n";
+    model(&dir, "h1.model.yaml", "h", same);
+    let second = model(&dir, "h2.model.yaml", "h", same);
+    let summary = run_model_check_command(&second, &[schema_lib()], &[]).unwrap();
+    assert_eq!(summary.element_count, 1);
+}
+
+#[test]
+fn a_conflicting_collision_is_reported_never_resolved_by_picking_a_winner() {
+    let dir = scratch();
+    let with = |name: &str| {
+        format!(
+            "elements:\n  - id: x\n    type: ApplicationComponent\n    properties:\n      name: [\"{name}\"]\n"
+        )
+    };
+    model(&dir, "h1.model.yaml", "h", &with("A"));
+    let second = model(&dir, "h2.model.yaml", "h", &with("B"));
+    let diagnostics = run_model_check_command(&second, &[schema_lib()], &[])
+        .expect_err("two values for a single-valued property is a violation");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("2 value(s)") && d.message.contains("at most 1")),
+        "{diagnostics:?}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// The library itself
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_selected_file_that_does_not_parse_is_an_error_naming_it() {
+    let dir = scratch();
+    write_in(&dir, "lib/broken.model.yaml", "::: not yaml :::");
+    let app = model(&dir, "app/app.model.yaml", "app", "");
+    let diagnostics =
+        run_model_check_command(&app, &[schema_lib(), dir_str(&dir.join("lib"))], &[])
+            .expect_err("you chose the file, so it must read");
+    assert!(
+        diagnostics.diagnostics[0]
+            .message
+            .contains("broken.model.yaml"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_file_entry_with_neither_kind_infix_is_an_error_naming_it() {
+    let dir = scratch();
+    let plain = write_in(&dir, "plain.yaml", "id: p\n");
+    let app = model(&dir, "app/app.model.yaml", "app", "");
+    let diagnostics = run_model_check_command(&app, &[plain.to_str().unwrap().to_string()], &[])
+        .expect_err("asked for by name, so it must say what it is");
+    assert!(diagnostics.diagnostics[0].message.contains("plain.yaml"));
+}
+
+#[test]
+fn a_directory_entry_ignores_files_without_a_kind_infix_and_globs_cherry_pick() {
+    let dir = scratch();
+    model(&dir, "lib/hospital.model.yaml", "hospital", HOSPITAL_BASE);
+    write_in(&dir, "lib/notes.yaml", "this is not a model: [");
+    write_in(&dir, "lib/README.md", "nothing");
+    let app = model(
+        &dir,
+        "app/app.model.yaml",
+        "app",
+        "imports: [h:@hospital]\n",
+    );
+    // A directory entry skips what it can't classify.
+    let by_dir = run_model_check_command(&app, &[schema_lib(), dir_str(&dir.join("lib"))], &[]);
+    assert!(by_dir.is_ok(), "{by_dir:?}");
+    // A glob picks just the files it names.
+    let glob = format!("{}/lib/hosp*.model.yaml", dir.display());
+    let by_glob = run_model_check_command(&app, &[schema_lib(), glob], &[]);
+    assert!(by_glob.is_ok(), "{by_glob:?}");
+}
+
+#[test]
+fn library_list_shows_every_id_and_the_files_that_make_it_up() {
+    let dir = scratch();
+    model(&dir, "hospital-a.model.yaml", "hospital", HOSPITAL_BASE);
+    model(&dir, "hospital-b.model.yaml", "hospital", "");
+    let listing = gulliver::run_library_list(&[dir_str(&dir)]).unwrap();
+    assert!(listing.contains("id: hospital"), "{listing}");
+    assert!(listing.contains("hospital-a.model.yaml") && listing.contains("hospital-b.model.yaml"));
+}

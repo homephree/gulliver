@@ -15,9 +15,9 @@
 //! Grammar (one command per line):
 //!
 //! ```text
-//! check <path> [--schema <path>]...
+//! check <path> [--library <entry>]... [--schema <id>]...
 //! describe <path>
-//! view <path> [--own] [--schema <path>]... [--type <type>]... [--focus <id>]...
+//! view <path> [--own] [--library <entry>]... [--schema <id>]... [--type <type>]... [--focus <id>]...
 //!      [--depth <n>] [--label-property <name>] [--format text|dot|mermaid]
 //! help
 //! quit / exit
@@ -434,7 +434,10 @@ mod tests {
     fn help_with_an_exact_command_shows_one_entry() {
         match lookup_help(&["check"]) {
             HelpLookup::Entry(entry) => {
-                assert_eq!(entry.usage, "check <path> [--schema <path>]...")
+                assert_eq!(
+                    entry.usage,
+                    "check <path> [--library <entry>]... [--schema <id>]..."
+                )
             }
             _ => panic!("expected an exact entry match for `check`"),
         }

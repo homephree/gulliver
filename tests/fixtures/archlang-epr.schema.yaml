@@ -1,7 +1,5 @@
 id: archlang-epr
-version: "0.1"
 namespace: "https://gulliver.dev/schema/archlang-epr#"
-prefix: arch
 
 classes:
   - name: Capability

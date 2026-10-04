@@ -4,13 +4,12 @@
 # demonstrating "a model is a change set with nothing retracted" now with
 # something actually retracted. See `dev_log/PHASE-5.md`'s retraction design.
 id: hospital-minus-clinician
-namespace: "https://example.org/hospital#"
-schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-baseline.model.yaml]
+schemas: [default:@archlang-lite]
+imports: [base:@hospital-baseline]
 log:
   - "retracted ambulance-clinician and its serving relationship"
   - "added paramedic-clinician as its replacement"
-retract: [ambulance-clinician, serving-1]
+retract: [base:ambulance-clinician, base:serving-1]
 
 elements:
   - id: paramedic-clinician
@@ -19,5 +18,5 @@ elements:
 relationships:
   - id: serving-2
     type: serving
-    source: summary-service
+    source: base:summary-service
     target: paramedic-clinician

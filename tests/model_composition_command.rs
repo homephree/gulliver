@@ -14,17 +14,8 @@
 //! hospital-plus-telehealth-and-monitoring.model.yaml` alone resolves the whole
 //! chain.
 
-use std::path::{Path, PathBuf};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn fixture_str(name: &str) -> String {
-    fixture(name).to_str().unwrap().to_string()
-}
+mod common;
+use common::{fixture, scratch, write_in};
 
 #[test]
 fn a_change_set_finds_its_baseline_via_imports_alone() {
@@ -32,9 +23,12 @@ fn a_change_set_finds_its_baseline_via_imports_alone() {
     // is a file path, resolved relative to its own directory — no flag
     // needed at all, mirroring how `schemas:` removed the need for
     // --schema.
-    let summary =
-        gulliver::run_model_check_command(&fixture("hospital-plus-telehealth.model.yaml"), &[])
-            .expect("the baseline should be discovered via imports: alone");
+    let summary = gulliver::run_model_check_command(
+        &fixture("hospital-plus-telehealth.model.yaml"),
+        &[],
+        &[],
+    )
+    .expect("the baseline should be discovered via imports: alone");
     // hospital-baseline's 3 elements/1 relationship, plus this file's own
     // telehealth-portal element and its realises relationship.
     assert_eq!(summary.element_count, 4);
@@ -49,34 +43,28 @@ fn a_change_set_finds_its_baseline_via_imports_alone() {
 }
 
 #[test]
-fn a_broken_import_path_is_reported_as_a_read_failure() {
-    // Since imports: are file paths now, a nonexistent one fails the same
-    // way a nonexistent --schema/--model always has: a plain "failed to
-    // read", not a "was not supplied" hedge — there's no flag to suggest
-    // passing, the fix is fixing the path written in the file itself.
-    let path = std::env::temp_dir().join("gulliver_model_composition_test_broken_import.yaml");
-    std::fs::write(
-        &path,
-        format!(
-            "\
-id: broken-import
-namespace: \"https://example.org/broken-import#\"
-schemas: [{:?}]
-imports: [does-not-exist.yaml]
-",
-            format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
-        ),
-    )
-    .unwrap();
-
-    let diagnostics = gulliver::run_model_check_command(&path, &[])
-        .expect_err("an imports: entry naming a nonexistent file should fail");
-    assert!(
-        diagnostics
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("failed to read"))
+fn an_import_of_an_id_nothing_declares_is_reported() {
+    // An import names an id, found on the library path. One that no file
+    // declares is reported with who asked for it — the fix is a file on the
+    // path (or a typo in the id), not a path written into the model.
+    let dir = scratch();
+    write_in(
+        &dir,
+        "archlang-lite.schema.yaml",
+        &std::fs::read_to_string(fixture("archlang-lite.schema.yaml")).unwrap(),
     );
+    let path = write_in(
+        &dir,
+        "broken-import.model.yaml",
+        "id: broken-import\nschemas: [default:@archlang-lite]\nimports: [gone:@does-not-exist]\n",
+    );
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+        .expect_err("an import of an id nothing declares should fail");
+    assert!(diagnostics.diagnostics.iter().any(|d| {
+        d.message.contains("does-not-exist")
+            && d.message.contains("model \"broken-import\"")
+            && d.message.contains("library path")
+    }));
 }
 
 #[test]
@@ -92,6 +80,7 @@ fn transitive_model_import_chain_resolves_with_no_flags_at_all() {
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-plus-telehealth-and-monitoring.model.yaml"),
         &[],
+        &[],
     )
     .expect("a transitive chain of model imports should resolve and check cleanly");
     assert_eq!(summary.element_count, 5);
@@ -101,45 +90,26 @@ fn transitive_model_import_chain_resolves_with_no_flags_at_all() {
 #[test]
 fn mutually_importing_models_do_not_hang_and_still_check() {
     // Only schema *inheritance* must be acyclic (per CLAUDE.md); a mutual
-    // model import is a coherent thing to write, and discovery's seen-set
-    // (keyed on canonical path) must terminate rather than loop forever.
-    // Both files live in the same directory, so each resolves the other's
-    // plain filename with no --model needed at all.
-    let dir = std::env::temp_dir();
-    let path_a = dir.join("gulliver_model_composition_test_mutual_a.yaml");
-    let path_b = dir.join("gulliver_model_composition_test_mutual_b.yaml");
-    // Both share one namespace: an unlabeled import must match the
-    // importing model's own namespace (see `derive_import_labels`) — a
-    // mutual import is otherwise unrelated to that check, so there's no
-    // reason for these two to disagree.
-    std::fs::write(
-        &path_a,
-        format!(
-            "\
-id: mutual-a
-namespace: \"https://example.org/mutual#\"
-schemas: [{:?}]
-imports: [gulliver_model_composition_test_mutual_b.yaml]
-",
-            format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
-        ),
+    // model import is a coherent thing to write, and loading's seen-set
+    // must terminate rather than loop forever.
+    let dir = scratch();
+    std::fs::copy(
+        fixture("archlang-lite.schema.yaml"),
+        dir.join("archlang-lite.schema.yaml"),
     )
     .unwrap();
-    std::fs::write(
-        &path_b,
-        format!(
-            "\
-id: mutual-b
-namespace: \"https://example.org/mutual#\"
-schemas: [{:?}]
-imports: [gulliver_model_composition_test_mutual_a.yaml]
-",
-            format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
-        ),
-    )
-    .unwrap();
+    let path_a = write_in(
+        &dir,
+        "mutual-a.model.yaml",
+        "id: mutual-a\nschemas: [default:@archlang-lite]\nimports: [b:@mutual-b]\n",
+    );
+    write_in(
+        &dir,
+        "mutual-b.model.yaml",
+        "id: mutual-b\nschemas: [default:@archlang-lite]\nimports: [a:@mutual-a]\n",
+    );
 
-    let summary = gulliver::run_model_check_command(&path_a, &[])
+    let summary = gulliver::run_model_check_command(&path_a, &[], &[])
         .expect("a mutual model import should terminate and check cleanly (both are empty)");
     assert_eq!(summary.element_count, 0);
     assert_eq!(summary.relationship_count, 0);
@@ -160,7 +130,7 @@ fn diamond_shaped_model_imports_do_not_double_count_the_shared_baseline() {
     // second time it's reached, and `checks::GraphView`'s own read helpers
     // deduplicate quads across whatever graphs a view does end up
     // unioning — either one alone would prevent double-counting here.
-    let summary = gulliver::run_model_check_command(&fixture("diamond-top.model.yaml"), &[])
+    let summary = gulliver::run_model_check_command(&fixture("diamond-top.model.yaml"), &[], &[])
         .expect("a diamond-shaped import graph should resolve and check cleanly");
     // top-widget + b-widget + c-widget + shared-widget — shared-widget
     // counted once despite being reached via both branches.
@@ -177,6 +147,7 @@ fn a_labeled_import_reaches_the_baseline_without_sharing_its_namespace() {
     // of relying on a shared namespace.
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-qualified-change-set.model.yaml"),
+        &[],
         &[],
     )
     .expect(
@@ -200,6 +171,7 @@ fn a_relationship_endpoint_qualified_with_an_unknown_import_label_is_reported() 
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-qualified-unknown-label.model.yaml"),
         &[],
+        &[],
     )
     .expect_err("an endpoint qualified with a label imports: never declares should fail to check");
     assert!(diagnostics.diagnostics.iter().any(|d| {
@@ -212,6 +184,7 @@ fn a_relationship_endpoint_qualified_with_an_unknown_import_label_is_reported() 
 fn a_retract_entry_qualified_with_an_unknown_import_label_is_reported() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-retract-unknown-label.model.yaml"),
+        &[],
         &[],
     )
     .expect_err("a retract entry qualified with an undeclared import label should be reported");

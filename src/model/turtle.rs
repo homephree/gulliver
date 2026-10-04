@@ -110,7 +110,7 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
             }
             if !is_builtin_range(&property.range) {
                 let (prefix, local) = split_qualified(&property.range, &source.default);
-                if !is_valid_local_name(prefix) || !is_valid_local_name(local) {
+                if !is_valid_label(prefix) || !is_valid_local_name(local) {
                     diagnostics.push(Diagnostic::new(format!(
                         "property {:?} on class {:?} has range {:?}, which is not a valid reference",
                         property.name, class.name, property.range
@@ -178,7 +178,7 @@ fn check_local_class_reference(
     describe: impl FnOnce() -> String,
 ) {
     let (prefix, local) = split_qualified(reference, default);
-    if !is_valid_local_name(prefix) || !is_valid_local_name(local) {
+    if !is_valid_label(prefix) || !is_valid_local_name(local) {
         diagnostics.push(Diagnostic::new(format!(
             "{} is not a valid reference",
             describe()
@@ -348,6 +348,19 @@ pub(crate) fn is_valid_local_name(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A label or id — becomes a Turtle `@prefix`, so: starts with a letter or
+/// `_`, then letters, digits, `_` or `-` (Turtle allows `-` inside a prefix).
+/// Wider than `is_valid_local_name`, which stays strict for class and
+/// property names.
+pub(crate) fn is_valid_label(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
 pub(crate) fn turtle_string_literal(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
@@ -372,16 +385,7 @@ mod tests {
     fn base_source() -> SchemaSource {
         SchemaSource {
             id: "test-schema".to_string(),
-            version: "0.1".to_string(),
-            // `namespace`/`prefix` aren't read by `compile_to_turtle` at
-            // all — only the derived `prefixes`/`default` below are (real
-            // callers populate those two from `namespace`/`prefix`/
-            // `references`, see `SchemaSource::derive_prefixes`) — so
-            // these two are left at plausible-but-unused placeholder
-            // values for these compiler-only unit tests.
             namespace: "https://example.org/test#".to_string(),
-            prefix: "sch".to_string(),
-            references: BTreeMap::new(),
             prefixes: [("sch".to_string(), "https://example.org/test#".to_string())]
                 .into_iter()
                 .collect(),

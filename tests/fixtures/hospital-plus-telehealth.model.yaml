@@ -9,9 +9,8 @@
 # `docs/yaml-model.md` and `dev_log/PHASE-5.md`). Checked with
 # `--model hospital-baseline.model.yaml` supplied alongside this file.
 id: hospital-plus-telehealth
-namespace: "https://example.org/hospital#"
-schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-baseline.model.yaml]
+schemas: [default:@archlang-lite]
+imports: [base:@hospital-baseline]
 log:
   - "imported hospital-baseline"
   - "added telehealth-portal, realising cap-integrated-record"
@@ -26,4 +25,4 @@ relationships:
   - id: telehealth-realises-record
     type: realization
     source: telehealth-portal
-    target: cap-integrated-record
+    target: base:cap-integrated-record

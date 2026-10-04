@@ -1,7 +1,5 @@
 id: fhir-lite
-version: "0.1"
 namespace: "https://gulliver.dev/schema/fhir-lite#"
-prefix: fhir
 
 classes:
   - name: Patient

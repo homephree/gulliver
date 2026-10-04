@@ -31,7 +31,6 @@ pub fn greeting() -> String {
 #[derive(Debug, Serialize)]
 pub struct SchemaSummary {
     pub id: String,
-    pub version: String,
     pub element_types: Vec<String>,
     pub relationship_types: Vec<String>,
 }
@@ -40,29 +39,18 @@ pub struct SchemaSummary {
 /// I/O, parsing, cross-reference and SHACL-shape problems alike — as a
 /// single `DiagnosticDocument` so the CLI has one thing to print.
 ///
-/// `import_paths` supplies any schemas this one declares in `imports:` (a
-/// profile importing two other schemas, say) — each entry may be a single
-/// schema file or a directory of them (`.yaml`/`.yml`/`.ttl`/`.turtle`,
-/// non-recursive; see `model::expand_paths`). They're loaded alongside so
-/// the schema's references resolve, but only the schema at `path` is
-/// reported on. A schema with no imports needs none.
+/// The schema is one *part* of the id it declares; the schemas its
+/// `imports:` name (by id) are found on the library path — `library` holds
+/// the `--library` entries, and the directory of `path` is always added —
+/// and checked alongside, but only the schema at `path`'s id is reported on.
 pub fn run_schema_command(
     path: &Path,
-    import_paths: &[String],
+    library: &[String],
 ) -> Result<SchemaSummary, DiagnosticDocument> {
-    let mut workspace = Workspace::new()?;
-    let mut paths = vec![path.to_path_buf()];
-    paths.extend(model::expand_paths(import_paths));
-    workspace.load_schemas(&paths)?;
-    // Schemas are reported in load order, so the subject is first.
-    let schema = workspace
-        .check_schemas()?
-        .into_iter()
-        .next()
-        .expect("the subject schema was loaded first");
+    let mut workspace = Workspace::open(Some((path, model::files::Kind::Schema)), library)?;
+    let schema = workspace.check_schema_file(path)?;
     Ok(SchemaSummary {
         id: schema.id,
-        version: schema.version,
         element_types: schema.element_types,
         relationship_types: schema.relationship_types,
     })
@@ -89,24 +77,24 @@ pub struct ModelCheckSummary {
 }
 
 /// Loads and checks the model at `model_path` — composed with whatever
-/// other models it transitively names in its own `imports:` (each one's
-/// elements and relationships join this model's own view before checking;
-/// see `model::ModelSource::imports`), against the schemas it names in its
-/// own `schemas:` (see "yaml-model.md"), plus whatever `schema_paths`
-/// additionally supplies. `--model` is gone entirely — a model's own
-/// `imports:` replaces it — but `schema_paths` (`--schema`) survives
-/// narrowly: a hand-authored `.ttl`/`.turtle` model has no `schemas:` field
-/// of its own to declare this in, so it's the only mechanism such a model
-/// has. A YAML model already supplies everything itself and normally needs
-/// this for nothing. `Err` covers every failure mode across both steps — a
-/// bad schema, a bad model file, or a model that fails to conform — as a
-/// single `DiagnosticDocument`.
+/// other models it imports (by id: each one's elements and relationships
+/// join this model's own view before checking; see
+/// `model::model_source::ModelSource::imports`), against the schemas it names
+/// in its own `schemas:` (see "yaml-model.md"). Every id is found on the
+/// library path (`library`: the `--library` entries; the directory of
+/// `model_path` is always added). `schema_ids` (`--schema <id>`) names
+/// further schemas to check against: a hand-authored `.ttl`/`.turtle` model
+/// has no `schemas:` field of its own to declare this in, so it's the only
+/// mechanism such a model has. `Err` covers every failure mode — a bad
+/// schema, a bad model file, or a model that fails to conform — as a single
+/// `DiagnosticDocument`.
 pub fn run_model_check_command(
     model_path: &Path,
-    schema_paths: &[String],
+    library: &[String],
+    schema_ids: &[String],
 ) -> Result<ModelCheckSummary, DiagnosticDocument> {
-    let mut workspace = Workspace::new()?;
-    let checked = workspace.check_model_file(model_path, &model::expand_paths(schema_paths))?;
+    let mut workspace = Workspace::open(Some((model_path, model::files::Kind::Model)), library)?;
+    let checked = workspace.check_model_file(model_path, schema_ids)?;
     Ok(ModelCheckSummary::from(checked))
 }
 
@@ -131,7 +119,7 @@ impl From<(model::Model, Vec<model::Schema>)> for ModelCheckSummary {
 /// validate.
 pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocument> {
     require_convertible_extension(path)?;
-    Workspace::new()?.convert_schema(path)
+    Workspace::open(Some((path, model::files::Kind::Schema)), &[])?.convert_schema(path)
 }
 
 /// The model-side equivalent of `run_convert_schema_command` — `gulliver
@@ -146,7 +134,7 @@ pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocum
 /// not none at all.
 pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocument> {
     require_convertible_extension(path)?;
-    Workspace::new()?.convert_model(path)
+    Workspace::open(Some((path, model::files::Kind::Model)), &[])?.convert_model(path)
 }
 
 /// The REPL/MCP `check <path>` command: works out whether `path` is a schema
@@ -160,12 +148,13 @@ pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocume
 /// neither infix is treated as a model.
 pub fn run_check_command(
     path: &Path,
-    schema_paths: &[String],
+    library: &[String],
+    schema_ids: &[String],
 ) -> Result<String, DiagnosticDocument> {
     if looks_like_schema(path) {
-        run_schema_command(path, schema_paths).map(|summary| render_yaml(&summary))
+        run_schema_command(path, library).map(|summary| render_yaml(&summary))
     } else {
-        run_model_check_command(path, schema_paths).map(|summary| render_yaml(&summary))
+        run_model_check_command(path, library, schema_ids).map(|summary| render_yaml(&summary))
     }
 }
 
@@ -222,7 +211,10 @@ pub fn run_library_list(flags: &[String]) -> Result<String, DiagnosticDocument> 
 /// CLI, the REPL and MCP.
 #[derive(Debug, Clone, Default)]
 pub struct ViewOptions {
-    /// Extra schemas, as `--schema` (only a hand-authored `.ttl` model
+    /// Library entries, as `--library` (files, directories or globs); see
+    /// `model::library`.
+    pub library: Vec<String>,
+    /// Extra schema ids, as `--schema` (only a hand-authored `.ttl` model
     /// needs these).
     pub schemas: Vec<String>,
     /// `path`'s own graph alone; by default it's unioned with its full
@@ -290,19 +282,14 @@ pub(crate) fn render_view_once(
     options: &ViewOptions,
     format: ViewFormat,
 ) -> Result<ViewRender, DiagnosticDocument> {
-    let mut workspace = Workspace::new()?;
+    let mut workspace = Workspace::open(Some((path, model::files::Kind::Model)), &options.library)?;
     let raw = model::view::RawSelection {
         types: options.types.clone(),
         focus: options.focus.clone(),
         depth: options.depth,
         label_property: options.label_property.clone(),
     };
-    let graph = workspace.view_model_file(
-        path,
-        &model::expand_paths(&options.schemas),
-        options.own,
-        raw,
-    )?;
+    let graph = workspace.view_model_file(path, &options.schemas, options.own, raw)?;
     Ok(ViewRender {
         output: format.render(&graph, !options.no_type),
         loaded: workspace.loaded_paths(),
@@ -448,18 +435,32 @@ mod tests {
         assert!(!diagnostics.is_empty());
     }
 
-    fn write_temp(filename: &str, contents: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(filename);
+    /// A fresh directory per test — a library's implicit entry is the file's
+    /// own directory, so tests must not share one.
+    fn scratch() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gulliver-lib-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_in(dir: &std::path::Path, filename: &str, contents: &str) -> std::path::PathBuf {
+        let path = dir.join(filename);
         std::fs::write(&path, contents).unwrap();
         path
     }
 
+    const WIDGET_SCHEMA: &str =
+        "id: t\nnamespace: \"https://example.org/t#\"\nclasses:\n  - name: Widget\n";
+
     #[test]
     fn convert_schema_command_needs_no_ingestion_to_produce_turtle() {
-        let path = write_temp(
-            "gulliver_lib_test_convert_schema.yaml",
-            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
-        );
+        let path = write_in(&scratch(), "t.schema.yaml", WIDGET_SCHEMA);
         let turtle = run_convert_schema_command(&path).expect("should convert");
         assert!(turtle.contains("@prefix t: <https://example.org/t#> ."));
         assert!(turtle.contains("t:Widget a rdfs:Class ."));
@@ -467,18 +468,15 @@ mod tests {
 
     #[test]
     fn convert_model_command_needs_no_schema_flag() {
-        // No --schema *flag* is needed — the model names its schema file
-        // directly via `schemas:`, and `run_convert_model_command` reads
-        // just that schema's header (id/namespace, and `default`'s own
-        // `prefix`) to derive its own prefixes, the same as
-        // checking a model does.
-        write_temp(
-            "gulliver_lib_test_convert_model_schema.yaml",
-            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
-        );
-        let path = write_temp(
-            "gulliver_lib_test_convert_model.yaml",
-            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:gulliver_lib_test_convert_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
+        // The model names its schema by id; the library (here, the model's
+        // own directory) says where it is, and conversion reads only its
+        // header — the namespace — never compiling or checking it.
+        let dir = scratch();
+        write_in(&dir, "t.schema.yaml", WIDGET_SCHEMA);
+        let path = write_in(
+            &dir,
+            "m.model.yaml",
+            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:@t]\nelements:\n  - id: w1\n    type: Widget\n",
         );
         let turtle = run_convert_model_command(&path).expect("should convert");
         assert!(turtle.contains("@prefix : <https://example.org/m#> ."));
@@ -487,28 +485,39 @@ mod tests {
     }
 
     #[test]
-    fn check_command_auto_detects_a_schema_file() {
-        let path = write_temp(
-            "gulliver_lib_test_check_schema.yaml",
-            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
+    fn a_namespace_left_out_is_derived_from_kind_and_id() {
+        let dir = scratch();
+        write_in(&dir, "t.schema.yaml", "id: t\nclasses:\n  - name: Widget\n");
+        let path = write_in(
+            &dir,
+            "m.model.yaml",
+            "id: m\nschemas: [default:@t]\nelements:\n  - id: w1\n    type: Widget\n",
         );
+        let turtle = run_convert_model_command(&path).expect("should convert");
+        assert!(turtle.contains("@prefix : <https://humphries.tech/model/m#> ."));
+        assert!(turtle.contains("@prefix t: <https://humphries.tech/schema/t#> ."));
+    }
+
+    #[test]
+    fn check_command_auto_detects_a_schema_file() {
+        let path = write_in(&scratch(), "t.schema.yaml", WIDGET_SCHEMA);
         let yaml =
-            run_check_command(&path, &[]).expect("a well-formed schema should check cleanly");
+            run_check_command(&path, &[], &[]).expect("a well-formed schema should check cleanly");
         assert!(yaml.contains("id: t"));
         assert!(yaml.contains("Widget"));
     }
 
     #[test]
     fn check_command_auto_detects_a_model_file() {
-        write_temp(
-            "gulliver_lib_test_check_model_schema.yaml",
-            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
+        let dir = scratch();
+        write_in(&dir, "t.schema.yaml", WIDGET_SCHEMA);
+        let path = write_in(
+            &dir,
+            "m.model.yaml",
+            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:@t]\nelements:\n  - id: w1\n    type: Widget\n",
         );
-        let path = write_temp(
-            "gulliver_lib_test_check_model.yaml",
-            "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:gulliver_lib_test_check_model_schema.yaml]\nelements:\n  - id: w1\n    type: Widget\n",
-        );
-        let yaml = run_check_command(&path, &[]).expect("a well-formed model should check cleanly");
+        let yaml =
+            run_check_command(&path, &[], &[]).expect("a well-formed model should check cleanly");
         assert!(yaml.contains("model_id: m"));
         assert!(yaml.contains("element_count: 1"));
     }
@@ -519,11 +528,12 @@ mod tests {
         // (here: an undeclared `extends` target) must be reported as
         // that schema's failure — not silently retried as a model, which
         // would fail to parse too and bury the real diagnostic.
-        let path = write_temp(
-            "gulliver_lib_test_check_bad_schema.yaml",
-            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n    extends: Missing\n",
+        let path = write_in(
+            &scratch(),
+            "t.schema.yaml",
+            "id: t\nnamespace: \"https://example.org/t#\"\nclasses:\n  - name: Widget\n    extends: Missing\n",
         );
-        let diagnostics = run_check_command(&path, &[]).unwrap_err();
+        let diagnostics = run_check_command(&path, &[], &[]).unwrap_err();
         assert!(
             diagnostics
                 .diagnostics
@@ -534,10 +544,7 @@ mod tests {
 
     #[test]
     fn describe_command_auto_detects_a_schema_file() {
-        let path = write_temp(
-            "gulliver_lib_test_describe_schema.yaml",
-            "id: t\nversion: \"0\"\nnamespace: \"https://example.org/t#\"\nprefix: t\nclasses:\n  - name: Widget\n",
-        );
+        let path = write_in(&scratch(), "t.schema.yaml", WIDGET_SCHEMA);
         let yaml = run_describe_command(&path).expect("should describe");
         assert!(yaml.contains("id: t"));
         assert!(yaml.contains("Widget"));
@@ -545,8 +552,9 @@ mod tests {
 
     #[test]
     fn describe_command_auto_detects_a_model_file() {
-        let path = write_temp(
-            "gulliver_lib_test_describe_model.yaml",
+        let path = write_in(
+            &scratch(),
+            "m.model.yaml",
             "id: m\nnamespace: \"https://example.org/m#\"\nelements:\n  - id: w1\n    type: Widget\n",
         );
         let yaml = run_describe_command(&path).expect("should describe");
@@ -556,7 +564,7 @@ mod tests {
 
     #[test]
     fn convert_rejects_a_turtle_input() {
-        let path = write_temp("gulliver_lib_test_convert.ttl", "");
+        let path = write_in(&scratch(), "t.schema.ttl", "");
         let diagnostics = run_convert_schema_command(&path).unwrap_err();
         assert!(
             diagnostics

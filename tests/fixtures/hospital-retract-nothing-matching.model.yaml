@@ -2,7 +2,6 @@
 # import closure — almost always a typo, so it must be reported rather
 # than silently accepted.
 id: hospital-retract-nothing-matching
-namespace: "https://example.org/hospital#"
-schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-baseline.model.yaml]
-retract: [does-not-exist]
+schemas: [default:@archlang-lite]
+imports: [base:@hospital-baseline]
+retract: [base:does-not-exist]

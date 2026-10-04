@@ -1,243 +1,174 @@
-//! A session's compiled state: one long-lived store holding every loaded
-//! schema's and model's graph, each compiled and ingested exactly once, with
-//! check results cached alongside them. Reads files only through
-//! `files::FileCache`, so nothing is parsed twice either.
+//! A command's compiled state: one store holding a graph per *file* (a
+//! *part* of an id), with an id presented as the union of its parts — the
+//! id-based loading of `dev_log/PHASE-9.md`.
 //!
-//! Loading and checking are separate on purpose. Loading (`load_schemas`,
-//! `load_model_tree`) parses, compiles and ingests — a bad file is reported
-//! the moment it's named. Checking (`check_schemas`, `check_model_file`,
-//! `check_change_set`) needs complete import closures, so it runs only when
-//! asked, and caches what it finds: a schema's result never changes once
-//! loaded; a model's result is reused until more schemas arrive (they're
-//! all part of its shapes view). The one thing recompiled on every check is
-//! the in-memory change set — its graph is cleared and re-ingested.
+//! Opening a workspace resolves the library path and reads every selected
+//! file's header (`library::Index`) — that is how ids are learned. Loading
+//! then walks only what a command needs: from a root id, the model ids it
+//! imports (transitively), the schema ids those name, and the schema ids
+//! those import — compiling and ingesting each part once. Resolving is by
+//! id; files are never keys.
+//!
+//! A model id's **resolved view** is its own parts plus the resolved views of
+//! the ids it imports, minus whatever it retracts — so a retraction changes
+//! the id that declares it, for everyone who imports that id. An id with
+//! nothing to retract needs no copy (its view is just a list of graphs); one
+//! that retracts gets a materialised graph.
 
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::model::checks::{self, GraphView, SchemaCheck};
-use crate::model::files::{self, FileCache, ModelFile, SchemaFile};
-use crate::model::model_source::ModelSource;
-use crate::model::schema_source::SchemaSource;
+use crate::model::entry::{Entry, parse_entry};
+use crate::model::files::{FileCache, Kind, ModelFile, SchemaFile};
+use crate::model::library::{Index, Library, LibraryRequest};
 use crate::model::{
     ArchitectureStore, Model, ModelError, Schema, change_set, model_compile, turtle, view,
 };
-use oxigraph::model::NamedNode;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use oxigraph::model::{NamedNode, NamedOrBlankNode, Quad, Term};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+
+/// The base every derived namespace hangs off — one constant, so it can
+/// later become a project setting. An absolute IRI ending in `#`, so label
+/// resolution stays pure concatenation.
+pub const DERIVED_NAMESPACE_BASE: &str = "https://humphries.tech";
+
+/// The reserved label of the `schemas:` entry a model's bare `type:` resolves against.
+const DEFAULT_LABEL: &str = "default";
 
 pub struct Workspace {
     store: ArchitectureStore,
     files: FileCache,
-    /// In load order — which is also the order `schema_ids` are reported.
-    schemas: Vec<LoadedSchema>,
-    models: Vec<LoadedModel>,
+    index: Index,
+    /// Loaded ids, in the order they were discovered.
+    schemas: Vec<LoadedId>,
+    models: Vec<LoadedId>,
+    /// Each model id's resolved view (see the module doc), once computed.
+    resolved: HashMap<String, Vec<NamedNode>>,
 }
 
-struct LoadedSchema {
+/// An id with its merged header and the graph each part was ingested into.
+struct LoadedId {
+    header: Header,
+    parts: Vec<LoadedPart>,
+}
+
+struct LoadedPart {
     path: PathBuf,
-    id: String,
-    version: String,
-    imports: Vec<String>,
     graph: NamedNode,
-    /// Set once the schema's import closure was complete enough to check.
-    check: Option<SchemaCheck>,
 }
 
-struct LoadedModel {
-    path: PathBuf,
-    header: ModelHeader,
-    graph: NamedNode,
-    /// `(schemas loaded when checked, result)` — reused while no further
-    /// schemas have been loaded.
-    check: Option<(usize, ModelResult)>,
-}
-
-type ModelResult = Result<(usize, usize), DiagnosticDocument>;
-
-/// What checking a model needs to know about it, beyond its graph.
-struct ModelHeader {
+/// What every part of an id says, merged: they *agree* on the namespace and
+/// *union* on the lists.
+#[derive(Clone)]
+struct Header {
+    kind: Kind,
     id: String,
+    /// Stated by some part, else derived from kind and id.
     namespace: String,
-    import_prefixes: BTreeMap<String, String>,
-    import_paths: Vec<PathBuf>,
-    log: Vec<String>,
+    /// A model's `schemas:`.
+    schemas: Vec<Entry>,
+    /// A model's `imports:` (of models), or a schema's (of schemas).
+    imports: Vec<Entry>,
     retract: Vec<String>,
+    log: Vec<String>,
 }
 
-/// A file compiled to Turtle but not yet ingested — so duplicate ids are
-/// caught before any graph is written.
-struct Compiled<H> {
-    path: PathBuf,
-    header: H,
-    graph: NamedNode,
-    turtle: String,
+/// How an id's own references resolve: the labels its files may write.
+struct Scope {
+    namespace: String,
+    /// `label -> namespace` for vocabulary (`type:` references).
+    prefixes: BTreeMap<String, String>,
+    default: String,
+    /// `label -> namespace` for imported models' objects.
+    import_prefixes: BTreeMap<String, String>,
 }
 
-struct SchemaHeader {
-    id: String,
-    version: String,
-    imports: Vec<String>,
+/// The namespace an id gets when no part states one:
+/// `https://humphries.tech/<kind>/<id>#`.
+pub fn derived_namespace(kind: Kind, id: &str) -> String {
+    format!("{DERIVED_NAMESPACE_BASE}/{}/{id}#", kind.word())
 }
 
 impl Workspace {
-    pub fn new() -> Result<Self, DiagnosticDocument> {
+    /// Resolves the library (from `flags`, the project file, or the
+    /// environment, plus the directory of `root`) and reads every selected
+    /// file's header. `root` is the file named on the command line, and what
+    /// the command says it is — it is a part of its id whatever it's called.
+    pub fn open(root: Option<(&Path, Kind)>, flags: &[String]) -> Result<Self, DiagnosticDocument> {
+        let cwd = std::env::current_dir()
+            .map_err(|e| single(format!("can't read the working directory: {e}")))?;
+        let library = Library::resolve(
+            &LibraryRequest {
+                flags: flags.to_vec(),
+                root_file: root.map(|(path, _)| path.to_path_buf()),
+            },
+            &cwd,
+        )?;
+        let mut files = FileCache::default();
+        let mut index = Index::build(&mut files, &library)?;
+        if let Some((path, kind)) = root {
+            index.include(&mut files, path, kind)?;
+        }
         Ok(Self {
             store: ArchitectureStore::new_in_memory()?,
-            files: FileCache::default(),
+            files,
+            index,
             schemas: Vec::new(),
             models: Vec::new(),
+            resolved: HashMap::new(),
         })
     }
 
-    /// Drops every cached file, graph and check result — the next load
-    /// reads from disk again.
-    pub fn reload(&mut self) -> Result<(), DiagnosticDocument> {
-        *self = Self::new()?;
-        Ok(())
+    /// The id the file at `path` declares, as `kind`.
+    pub fn id_of(&mut self, path: &Path, kind: Kind) -> Result<String, DiagnosticDocument> {
+        Ok(match kind {
+            Kind::Schema => match &*self.files.schema(path)? {
+                SchemaFile::Yaml(source) => source.id.clone(),
+                SchemaFile::Turtle { id, .. } => id.clone(),
+            },
+            Kind::Model => match &*self.files.model(path)? {
+                ModelFile::Yaml(source) => source.id.clone(),
+                ModelFile::Turtle { id, .. } => id.clone(),
+            },
+        })
     }
 
-    pub fn cached_schema(&self, path: &Path) -> Option<std::sync::Arc<SchemaFile>> {
-        self.files.cached_schema(path)
-    }
-
-    pub fn cached_model(&self, path: &Path) -> Option<std::sync::Arc<ModelFile>> {
-        self.files.cached_model(path)
-    }
-
-    /// Parses, compiles and ingests each schema in `paths` not already
-    /// loaded. Checking is left to `check_schemas`.
-    pub fn load_schemas(&mut self, paths: &[PathBuf]) -> Result<(), DiagnosticDocument> {
-        let mut compiled = Vec::new();
-        let mut seen = HashSet::new();
-        for path in paths {
-            let key = files::canonical(path);
-            if !seen.insert(key.clone()) || self.schemas.iter().any(|s| s.path == key) {
-                continue;
-            }
-            let file = self.files.schema(path)?;
-            compiled.push(compile_schema(key, &file)?);
-        }
-        reject_duplicate_ids(
-            self.schemas
-                .iter()
-                .map(|s| s.id.as_str())
-                .chain(compiled.iter().map(|c| c.header.id.as_str())),
-            "schema",
-        )?;
-        for c in compiled {
-            self.ingest(&c.graph, &c.turtle)?;
-            self.schemas.push(LoadedSchema {
-                path: c.path,
-                id: c.header.id,
-                version: c.header.version,
-                imports: c.header.imports,
-                graph: c.graph,
-                check: None,
-            });
-        }
-        Ok(())
-    }
-
-    /// Checks every loaded schema not yet checked, then returns all of them
-    /// (in load order) if every one is clean. A schema whose `imports:`
-    /// aren't all loaded yet is reported and left unchecked.
-    pub fn check_schemas(&mut self) -> Result<Vec<Schema>, DiagnosticDocument> {
-        let mut diagnostics = DiagnosticDocument::default();
-        for index in 0..self.schemas.len() {
-            if self.schemas[index].check.is_none() {
-                let closure = match import_closure(&self.schemas[index].id, &self.schemas) {
-                    Ok(closure) => closure,
-                    Err(missing) => {
-                        diagnostics.push(Diagnostic::new(format!(
-                            "schema {:?} imports {missing:?}, which was not supplied — pass it with --schema",
-                            self.schemas[index].id
-                        )));
-                        continue;
-                    }
-                };
-                let own = GraphView::single(self.schemas[index].graph.clone());
-                let vocab = GraphView::union(closure);
-                self.schemas[index].check =
-                    Some(checks::check_schema(&self.store.store, &own, &vocab));
-            }
-            if let Some(check) = &self.schemas[index].check {
-                diagnostics.extend(check.diagnostics.diagnostics.iter().cloned());
-            }
-        }
-        if !diagnostics.is_empty() {
-            return Err(diagnostics);
-        }
-        Ok(self
-            .schemas
+    /// `gulliver schema <path>`: loads the schema `path` is a part of and the
+    /// schemas it imports, checks them all, and reports on the one asked for.
+    pub fn check_schema_file(&mut self, path: &Path) -> Result<Schema, DiagnosticDocument> {
+        let root = self.id_of(path, Kind::Schema)?;
+        self.load_schemas_from(std::slice::from_ref(&root), "the command line")?;
+        let mut checked = self.check_schemas()?;
+        let position = checked
             .iter()
-            .filter_map(|schema| {
-                let check = schema.check.as_ref()?;
-                Some(Schema {
-                    id: schema.id.clone(),
-                    version: schema.version.clone(),
-                    element_types: check.element_types.clone(),
-                    relationship_types: check.relationship_types.clone(),
-                })
-            })
-            .collect())
+            .position(|schema| schema.id == root)
+            .expect("the root schema was loaded");
+        Ok(checked.swap_remove(position))
     }
 
-    /// Loads every model reachable from `roots` via `imports:` (roots first,
-    /// then breadth-first), plus every schema they name and `extra_schemas`.
-    /// Nothing is checked.
-    pub fn load_model_tree(
-        &mut self,
-        roots: &[PathBuf],
-        extra_schemas: &[PathBuf],
-    ) -> Result<(), DiagnosticDocument> {
-        let discovered = self.discover_models(roots)?;
-        let mut schema_paths = extra_schemas.to_vec();
-        for (path, file) in &discovered {
-            if let ModelFile::Yaml(source) = &**file {
-                schema_paths.extend(schema_paths_of(source, parent(path)));
-            }
-        }
-        self.load_schemas(&schema_paths)?;
-
-        let mut compiled = Vec::new();
-        for (path, file) in discovered {
-            compiled.push(self.compile_model(path, &file)?);
-        }
-        reject_duplicate_ids(
-            self.models
-                .iter()
-                .map(|m| m.header.id.as_str())
-                .chain(compiled.iter().map(|c| c.header.id.as_str())),
-            "model",
-        )?;
-        for c in compiled {
-            self.ingest(&c.graph, &c.turtle)?;
-            self.models.push(LoadedModel {
-                path: c.path,
-                header: c.header,
-                graph: c.graph,
-                check: None,
-            });
-        }
-        Ok(())
-    }
-
-    /// `gulliver model <path>`: loads `root` and everything it names, then
-    /// checks it and every model it transitively imports.
+    /// `gulliver model <path>`: loads the model `path` is a part of, the
+    /// models it imports (transitively) and every schema they name or import,
+    /// plus `extra_schemas` (ids), then checks the lot.
     pub fn check_model_file(
         &mut self,
-        root: &Path,
-        extra_schemas: &[PathBuf],
+        path: &Path,
+        extra_schemas: &[String],
     ) -> Result<(Model, Vec<Schema>), DiagnosticDocument> {
-        self.load_model_tree(&[root.to_path_buf()], extra_schemas)?;
-        require_a_schema(&self.schemas)?;
+        let root = self.id_of(path, Kind::Model)?;
+        self.load_models_from(&root, extra_schemas)?;
+        if self.schemas.is_empty() {
+            return Err(single(
+                "model check requires at least one schema — named in the model's own \
+                 `schemas:` list, or passed as `--schema <id>`",
+            ));
+        }
         let schemas = self.check_schemas()?;
 
-        let root = files::canonical(root);
         let mut diagnostics = DiagnosticDocument::default();
         let mut root_counts = None;
-        for path in self.closure_order(std::slice::from_ref(&root)) {
-            match self.check_loaded_model(&path) {
-                Ok(counts) if path == root => root_counts = Some(counts),
+        for id in self.model_closure(&root) {
+            match self.check_model(&id) {
+                Ok(counts) if id == root => root_counts = Some(counts),
                 Ok(_) => {}
                 Err(found) => diagnostics.extend(found.diagnostics),
             }
@@ -245,280 +176,462 @@ impl Workspace {
         if !diagnostics.is_empty() {
             return Err(diagnostics);
         }
-        let header = &self.model(&root).expect("root was just loaded").header;
-        let counts = root_counts.expect("root is first in its own closure");
-        Ok((model_handle(header, counts), schemas))
+        let header = &self.loaded(Kind::Model, &root).header;
+        let (element_count, relationship_count) =
+            root_counts.expect("the root is first in its own closure");
+        Ok((
+            Model {
+                id: header.id.clone(),
+                log: header.log.clone(),
+                retracted: header.retract.clone(),
+                element_count,
+                relationship_count,
+            },
+            schemas,
+        ))
     }
 
-    /// `gulliver view <path>`: loads `root` (and, transitively, its own
-    /// `imports:`/`schemas:` — nothing here needs a prior `check`), then
-    /// draws it. Default (`own: false`) scope is `root`'s own graph
-    /// unioned with every model it transitively imports (its resolved
-    /// `imports:` closure) — "show me what this actually contains" is
-    /// the useful default for a file you haven't built up a session
-    /// around; `own: true` narrows to `root`'s own graph alone. See
-    /// `dev_log/PHASE-8.md`'s scope table. Type/focus arguments are resolved
-    /// against `root`'s own derived prefixes/namespace before
-    /// extraction, the same resolution `check_model_file` implicitly
-    /// relies on for `type:` references.
+    /// `gulliver view <path>`: loads what `path` names — nothing here needs a
+    /// prior `check` — then draws it. By default the scope is the model's
+    /// resolved view (its parts, what it imports, minus what it retracts);
+    /// `own` narrows it to its own parts alone. Type/focus arguments resolve
+    /// against the model's own labels, the same resolution `check` relies on.
     pub fn view_model_file(
         &mut self,
-        root: &Path,
-        extra_schemas: &[PathBuf],
+        path: &Path,
+        extra_schemas: &[String],
         own: bool,
         raw: view::RawSelection,
     ) -> Result<view::ViewGraph, DiagnosticDocument> {
-        self.load_model_tree(&[root.to_path_buf()], extra_schemas)?;
-        let root = files::canonical(root);
-        let prepared = match &*self.files.model(&root)? {
-            ModelFile::Yaml(source) => prepare_model(&mut self.files, source, parent(&root))?,
-            ModelFile::Turtle { .. } => {
-                return Err(single(
-                    "a Turtle model has no `type:`/id prefixes to resolve `--type`/`--focus` \
-                     against — view it with no selection, or convert it to YAML first",
-                ));
-            }
+        let root = self.id_of(path, Kind::Model)?;
+        self.load_models_from(&root, extra_schemas)?;
+        let header = self.loaded(Kind::Model, &root).header.clone();
+        if self.loaded(Kind::Model, &root).parts.iter().all(|part| {
+            matches!(
+                self.files.cached_model(&part.path).as_deref(),
+                Some(ModelFile::Turtle { .. })
+            )
+        }) {
+            return Err(single(
+                "a Turtle model has no `type:`/id prefixes to resolve `--type`/`--focus` \
+                 against — view it with no selection, or convert it to YAML first",
+            ));
+        }
+        let scope = self.scope(&header);
+        let selection = resolve_selection(&scope, raw)?;
+        let graphs = if own {
+            self.part_graphs(Kind::Model, &root)
+        } else {
+            self.resolved_graphs(&root)?
         };
-        let selection = self.resolve_selection(&prepared, raw)?;
-
-        let mut graphs = vec![
-            self.model(&root)
-                .expect("root was just loaded")
-                .graph
-                .clone(),
-        ];
-        if !own {
-            for path in self.closure_order(std::slice::from_ref(&root)) {
-                if path != root
-                    && let Some(model) = self.model(&path)
-                {
-                    graphs.push(model.graph.clone());
-                }
-            }
-        }
-        let mut data = GraphView::union(graphs);
-        // Draw what `check` validates: this model's own `retract:` removes
-        // those ids from the composed view. (Only meaningful with the
-        // import closure in view — `--own` has nothing to retract from.)
-        if !own {
-            let header = &self.model(&root).expect("root was just loaded").header;
-            if !header.retract.is_empty() {
-                let retract_graph = model_retract_graph_iri(&header.id).map_err(to_doc)?;
-                self.store.clear_graph(&retract_graph).map_err(to_doc)?;
-                change_set::resolve_retractions(
-                    &self.store.store,
-                    &data,
-                    &retract_graph,
-                    &header.namespace,
-                    &header.import_prefixes,
-                    &header.retract,
-                )?;
-                data = data.with_retracted([retract_graph]);
-            }
-        }
-        Ok(self.extract_view(data, &selection))
+        Ok(self.extract_view(GraphView::union(graphs), &selection))
     }
 
-    /// Every schema and model file loaded so far — what `view --live`
-    /// watches, so editing an import or a schema regenerates the view
-    /// too, not just the file named on the command line.
+    /// Every file loaded so far — what `view --live` watches, so editing an
+    /// import or a schema regenerates the view too.
     pub fn loaded_paths(&self) -> Vec<PathBuf> {
         self.models
             .iter()
-            .map(|model| model.path.clone())
-            .chain(self.schemas.iter().map(|schema| schema.path.clone()))
+            .chain(&self.schemas)
+            .flat_map(|id| id.parts.iter().map(|part| part.path.clone()))
             .collect()
     }
 
-    /// Resolves raw `--type`/`--focus` text (bare, or `prefix:Name`/
-    /// `label:id`) against `prepared`'s own derived prefixes/namespace
-    /// into the full IRIs `model::view::extract` needs — the same
-    /// resolution `model_compile.rs` does for Turtle emission, just
-    /// producing plain IRI strings instead of prefixed Turtle text. An
-    /// argument that doesn't resolve (an unknown prefix/label) is
-    /// reported, not silently dropped — unlike a dangling relationship
-    /// endpoint, a `--type`/`--focus` typo has no later check to catch it.
-    fn resolve_selection(
-        &self,
-        prepared: &ModelSource,
-        raw: view::RawSelection,
-    ) -> Result<view::Selection, DiagnosticDocument> {
-        let type_iris = raw
-            .types
+    /// `gulliver convert schema`: the file's Turtle, without ingesting or
+    /// checking anything. Only the namespaces of what it names are needed.
+    pub fn convert_schema(&mut self, path: &Path) -> Result<String, DiagnosticDocument> {
+        let id = self.id_of(path, Kind::Schema)?;
+        let header = self.header(Kind::Schema, &id)?;
+        let scope = self.scope(&header);
+        self.compile_part(&header, &scope, path)
+    }
+
+    /// `gulliver convert model`: the file's Turtle, without ingesting or
+    /// checking anything.
+    pub fn convert_model(&mut self, path: &Path) -> Result<String, DiagnosticDocument> {
+        let id = self.id_of(path, Kind::Model)?;
+        let header = self.header(Kind::Model, &id)?;
+        let scope = self.scope(&header);
+        self.compile_part(&header, &scope, path)
+    }
+
+    // -----------------------------------------------------------------
+    // Headers and scopes
+    // -----------------------------------------------------------------
+
+    /// The namespace of an id: stated by a part, else derived.
+    fn namespace_of(&self, kind: Kind, id: &str) -> String {
+        self.index
+            .parts(kind, id)
             .iter()
-            .map(|type_name| {
-                resolve_type_iri(prepared, type_name).ok_or_else(|| {
-                    single(format!(
-                        "unknown type {type_name:?} — no such prefix/schema is loaded"
-                    ))
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let focus_iris = raw
-            .focus
+            .find_map(|part| part.namespace.clone())
+            .unwrap_or_else(|| derived_namespace(kind, id))
+    }
+
+    /// Merges the headers of every part of `id`.
+    fn header(&mut self, kind: Kind, id: &str) -> Result<Header, DiagnosticDocument> {
+        let paths: Vec<PathBuf> = self
+            .index
+            .parts(kind, id)
             .iter()
-            .map(|id| {
-                resolve_focus_iri(prepared, id)
-                    .ok_or_else(|| single(format!("unknown import label in {id:?}")))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(view::Selection {
-            type_iris,
-            focus_iris,
-            depth: raw.depth,
-            label_property: raw.label_property,
+            .map(|part| part.path.clone())
+            .collect();
+        let mut schemas: Vec<(PathBuf, Entry)> = Vec::new();
+        let mut imports: Vec<(PathBuf, Entry)> = Vec::new();
+        let mut retract = Vec::new();
+        let mut log = Vec::new();
+        for path in &paths {
+            let (schema_entries, import_entries): (Vec<String>, Vec<String>) = match kind {
+                Kind::Schema => match &*self.files.schema(path)? {
+                    SchemaFile::Yaml(source) => (Vec::new(), source.imports.clone()),
+                    SchemaFile::Turtle { .. } => (Vec::new(), Vec::new()),
+                },
+                Kind::Model => match &*self.files.model(path)? {
+                    ModelFile::Yaml(source) => {
+                        for entry in &source.retract {
+                            if !retract.contains(entry) {
+                                retract.push(entry.clone());
+                            }
+                        }
+                        log.extend(source.log.iter().cloned());
+                        (source.schemas.clone(), source.imports.clone())
+                    }
+                    ModelFile::Turtle { .. } => (Vec::new(), Vec::new()),
+                },
+            };
+            for (raw, into) in [
+                (&schema_entries, &mut schemas),
+                (&import_entries, &mut imports),
+            ] {
+                for text in raw {
+                    let entry = parse_entry(text).map_err(|e| {
+                        single(format!("{} {id:?} ({}): {e}", kind.word(), path.display()))
+                    })?;
+                    into.push((path.clone(), entry));
+                }
+            }
+        }
+        let schemas = merge_entries(kind, id, "schemas", schemas)?;
+        let imports = merge_entries(kind, id, "imports", imports)?;
+        check_labels(kind, id, &schemas, &imports)?;
+        Ok(Header {
+            kind,
+            id: id.to_string(),
+            namespace: self.namespace_of(kind, id),
+            schemas,
+            imports,
+            retract,
+            log,
         })
     }
 
-    /// Wraps `view::extract` with this workspace's store and every loaded
-    /// schema's graph as the vocabulary view (for stereotype expansion) —
-    /// the one thing `view_model_file`/`view_change_set` share once
-    /// they've each built their own `data` view.
-    fn extract_view(&self, data: GraphView, selection: &view::Selection) -> view::ViewGraph {
-        let vocab = GraphView::union(self.schemas.iter().map(|s| s.graph.clone()));
-        view::extract(&self.store.store, &data, &vocab, selection)
-    }
-
-    /// `gulliver convert schema`: the schema's Turtle, without ingesting or
-    /// checking anything.
-    pub fn convert_schema(&mut self, path: &Path) -> Result<String, DiagnosticDocument> {
-        match &*self.files.schema(path)? {
-            SchemaFile::Yaml(source) => schema_turtle(source),
-            SchemaFile::Turtle { text, .. } => Ok(text.clone()),
-        }
-    }
-
-    /// `gulliver convert model`: the model's Turtle, reading only the
-    /// headers of what it names — nothing is ingested or checked.
-    pub fn convert_model(&mut self, path: &Path) -> Result<String, DiagnosticDocument> {
-        match &*self.files.model(path)? {
-            ModelFile::Yaml(source) => {
-                let prepared = prepare_model(&mut self.files, source, parent(path))?;
-                model_compile::compile_to_turtle(&prepared).map_err(DiagnosticDocument::from_iter)
+    /// How `header`'s files resolve what they write. The schema a model
+    /// calls `default` is *also* reachable under its own id (when that label
+    /// is free), purely so compiled Turtle stays readable — `arch:Node`, not
+    /// `default:Node`.
+    fn scope(&self, header: &Header) -> Scope {
+        let mut prefixes = BTreeMap::new();
+        let mut import_prefixes = BTreeMap::new();
+        let default = match header.kind {
+            Kind::Schema => {
+                prefixes.insert(header.id.clone(), header.namespace.clone());
+                for entry in &header.imports {
+                    prefixes.insert(
+                        entry.label.clone(),
+                        self.namespace_of(Kind::Schema, &entry.id),
+                    );
+                }
+                header.id.clone()
             }
-            ModelFile::Turtle { text, .. } => Ok(text.clone()),
+            Kind::Model => {
+                for entry in &header.schemas {
+                    prefixes.insert(
+                        entry.label.clone(),
+                        self.namespace_of(Kind::Schema, &entry.id),
+                    );
+                }
+                for entry in &header.imports {
+                    import_prefixes.insert(
+                        entry.label.clone(),
+                        self.namespace_of(Kind::Model, &entry.id),
+                    );
+                }
+                match header
+                    .schemas
+                    .iter()
+                    .find(|entry| entry.label == DEFAULT_LABEL)
+                {
+                    Some(entry) => {
+                        let taken = header
+                            .schemas
+                            .iter()
+                            .chain(&header.imports)
+                            .any(|other| other.label == entry.id);
+                        let key = if taken {
+                            DEFAULT_LABEL
+                        } else {
+                            entry.id.as_str()
+                        };
+                        prefixes
+                            .insert(key.to_string(), self.namespace_of(Kind::Schema, &entry.id));
+                        key.to_string()
+                    }
+                    None => String::new(),
+                }
+            }
+        };
+        Scope {
+            namespace: header.namespace.clone(),
+            prefixes,
+            default,
+            import_prefixes,
         }
     }
 
-    /// Breadth-first over `imports:` from `roots`, parsing each model not
-    /// already loaded — an already-loaded model's own imports were loaded
-    /// with it.
-    fn discover_models(
+    // -----------------------------------------------------------------
+    // Loading
+    // -----------------------------------------------------------------
+
+    /// Loads `root` and every model it imports (breadth-first, cycle-safe),
+    /// then the schemas those name plus `extra_schemas`.
+    fn load_models_from(
         &mut self,
-        roots: &[PathBuf],
-    ) -> Result<Vec<(PathBuf, std::sync::Arc<ModelFile>)>, DiagnosticDocument> {
-        let mut discovered = Vec::new();
+        root: &str,
+        extra_schemas: &[String],
+    ) -> Result<(), DiagnosticDocument> {
+        let mut headers: Vec<Header> = Vec::new();
         let mut seen = HashSet::new();
-        let mut frontier: VecDeque<PathBuf> = roots.iter().cloned().collect();
-        while let Some(path) = frontier.pop_front() {
-            let key = files::canonical(&path);
-            if !seen.insert(key.clone()) || self.model(&key).is_some() {
+        let mut frontier: VecDeque<(String, String)> =
+            VecDeque::from([(root.to_string(), "the command line".to_string())]);
+        while let Some((id, from)) = frontier.pop_front() {
+            if !seen.insert(id.clone()) {
                 continue;
             }
-            let file = self.files.model(&path)?;
-            if let ModelFile::Yaml(source) = &*file {
-                let dir = parent(&key);
-                frontier.extend(
-                    source
-                        .imports
-                        .iter()
-                        .map(|entry| dir.join(entry_path(entry))),
-                );
+            self.require_known(Kind::Model, &id, &from)?;
+            let header = self.header(Kind::Model, &id)?;
+            for entry in &header.imports {
+                frontier.push_back((entry.id.clone(), format!("model {id:?}")));
             }
-            discovered.push((key, file));
+            headers.push(header);
         }
-        Ok(discovered)
+        let mut schema_roots: Vec<(String, String)> = Vec::new();
+        for header in &headers {
+            for entry in &header.schemas {
+                schema_roots.push((entry.id.clone(), format!("model {:?}", header.id)));
+            }
+        }
+        for id in extra_schemas {
+            schema_roots.push((id.clone(), "`--schema`".to_string()));
+        }
+        let schema_headers = self.discover_schemas(&schema_roots)?;
+        self.ingest_all(schema_headers, headers)
     }
 
-    fn compile_model(
+    /// Loads each of `roots` and the schemas they import.
+    fn load_schemas_from(
         &mut self,
-        path: PathBuf,
-        file: &ModelFile,
-    ) -> Result<Compiled<ModelHeader>, DiagnosticDocument> {
-        match file {
-            ModelFile::Yaml(source) => {
-                let dir = parent(&path).to_path_buf();
-                let prepared = prepare_model(&mut self.files, source, &dir)?;
-                let turtle = model_compile::compile_to_turtle(&prepared)
-                    .map_err(DiagnosticDocument::from_iter)?;
-                let graph = model_graph_iri(&prepared.id).map_err(to_doc)?;
-                Ok(Compiled {
-                    header: model_header(&prepared, &dir),
-                    path,
-                    graph,
-                    turtle,
-                })
-            }
-            ModelFile::Turtle { id, text } => Ok(Compiled {
-                graph: model_graph_iri(id).map_err(to_doc)?,
-                header: ModelHeader {
-                    id: id.clone(),
-                    namespace: String::new(),
-                    import_prefixes: BTreeMap::new(),
-                    import_paths: Vec::new(),
-                    log: Vec::new(),
-                    retract: Vec::new(),
-                },
-                path,
-                turtle: text.clone(),
-            }),
-        }
-    }
-
-    fn model(&self, path: &Path) -> Option<&LoadedModel> {
-        self.models.iter().find(|m| m.path == path)
-    }
-
-    /// A loaded model's check result, reused while no further schemas have
-    /// been loaded since it was computed.
-    fn check_loaded_model(&mut self, path: &Path) -> ModelResult {
-        let schema_count = self.schemas.len();
-        let index = self
-            .models
+        roots: &[String],
+        from: &str,
+    ) -> Result<(), DiagnosticDocument> {
+        let roots: Vec<(String, String)> = roots
             .iter()
-            .position(|m| m.path == path)
-            .expect("only loaded models are checked");
-        if let Some((checked_against, result)) = &self.models[index].check
-            && *checked_against == schema_count
-        {
-            return result.clone();
-        }
-        let model = &self.models[index];
-        let retract_graph = model_retract_graph_iri(&model.header.id).map_err(to_doc)?;
-        let result = self.run_model_check(&model.header, &model.graph, &retract_graph);
-        self.models[index].check = Some((schema_count, result.clone()));
-        result
+            .map(|id| (id.clone(), from.to_string()))
+            .collect();
+        let schema_headers = self.discover_schemas(&roots)?;
+        self.ingest_all(schema_headers, Vec::new())
     }
 
-    /// Checks one model's data view — its own graph plus everything it
-    /// transitively imports, minus its own retractions — against every
-    /// loaded schema's shapes.
-    fn run_model_check(
-        &self,
-        header: &ModelHeader,
-        graph: &NamedNode,
-        retract_graph: &NamedNode,
-    ) -> ModelResult {
-        let mut graphs = vec![graph.clone()];
-        for path in self.closure_order(&header.import_paths) {
-            if let Some(model) = self.model(&path) {
-                graphs.push(model.graph.clone());
+    fn discover_schemas(
+        &mut self,
+        roots: &[(String, String)],
+    ) -> Result<Vec<Header>, DiagnosticDocument> {
+        let mut headers = Vec::new();
+        let mut seen = HashSet::new();
+        let mut frontier: VecDeque<(String, String)> = roots.iter().cloned().collect();
+        while let Some((id, from)) = frontier.pop_front() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            self.require_known(Kind::Schema, &id, &from)?;
+            let header = self.header(Kind::Schema, &id)?;
+            for entry in &header.imports {
+                frontier.push_back((entry.id.clone(), format!("schema {id:?}")));
+            }
+            headers.push(header);
+        }
+        Ok(headers)
+    }
+
+    /// An id something refers to must be on the library path.
+    fn require_known(&self, kind: Kind, id: &str, from: &str) -> Result<(), DiagnosticDocument> {
+        if self.index.parts(kind, id).is_empty() {
+            return Err(single(format!(
+                "{from} names {} @{id}, which no file on the library path declares \
+                 (see `gulliver library list`)",
+                kind.word()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Compiles and ingests every part of every header, schemas first.
+    fn ingest_all(
+        &mut self,
+        schemas: Vec<Header>,
+        models: Vec<Header>,
+    ) -> Result<(), DiagnosticDocument> {
+        for header in schemas.into_iter().chain(models) {
+            let kind = header.kind;
+            let scope = self.scope(&header);
+            let paths: Vec<PathBuf> = self
+                .index
+                .parts(kind, &header.id)
+                .iter()
+                .map(|part| part.path.clone())
+                .collect();
+            let mut parts = Vec::new();
+            for (n, path) in paths.into_iter().enumerate() {
+                let turtle = self.compile_part(&header, &scope, &path)?;
+                let graph = part_graph_iri(kind, &header.id, n).map_err(to_doc)?;
+                self.store.ingest_turtle(&graph, &turtle).map_err(to_doc)?;
+                parts.push(LoadedPart { path, graph });
+            }
+            let loaded = LoadedId { header, parts };
+            match kind {
+                Kind::Schema => self.schemas.push(loaded),
+                Kind::Model => self.models.push(loaded),
             }
         }
-        let mut data = GraphView::union(graphs);
-        self.store.clear_graph(retract_graph).map_err(to_doc)?;
-        if !header.retract.is_empty() {
-            change_set::resolve_retractions(
-                &self.store.store,
-                &data,
-                retract_graph,
-                &header.namespace,
-                &header.import_prefixes,
-                &header.retract,
-            )?;
-            data = data.with_retracted([retract_graph.clone()]);
+        Ok(())
+    }
+
+    /// One part's Turtle: a YAML/JSON file compiled against its id's scope;
+    /// a Turtle file as it is.
+    fn compile_part(
+        &mut self,
+        header: &Header,
+        scope: &Scope,
+        path: &Path,
+    ) -> Result<String, DiagnosticDocument> {
+        match header.kind {
+            Kind::Schema => match &*self.files.schema(path)? {
+                SchemaFile::Yaml(source) => {
+                    let mut prepared = (**source).clone();
+                    prepared.namespace = scope.namespace.clone();
+                    prepared.prefixes = scope.prefixes.clone();
+                    prepared.default = scope.default.clone();
+                    turtle::compile_to_turtle(&prepared).map_err(DiagnosticDocument::from_iter)
+                }
+                SchemaFile::Turtle { text, .. } => Ok(text.clone()),
+            },
+            Kind::Model => match &*self.files.model(path)? {
+                ModelFile::Yaml(source) => {
+                    let mut prepared = (**source).clone();
+                    prepared.namespace = scope.namespace.clone();
+                    prepared.prefixes = scope.prefixes.clone();
+                    prepared.default = scope.default.clone();
+                    prepared.import_prefixes = scope.import_prefixes.clone();
+                    model_compile::compile_to_turtle(&prepared)
+                        .map_err(DiagnosticDocument::from_iter)
+                }
+                ModelFile::Turtle { text, .. } => Ok(text.clone()),
+            },
         }
-        let shapes = GraphView::union(self.schemas.iter().map(|s| s.graph.clone()));
+    }
+
+    // -----------------------------------------------------------------
+    // Views and checks
+    // -----------------------------------------------------------------
+
+    fn loaded(&self, kind: Kind, id: &str) -> &LoadedId {
+        let list = match kind {
+            Kind::Schema => &self.schemas,
+            Kind::Model => &self.models,
+        };
+        list.iter()
+            .find(|loaded| loaded.header.id == id)
+            .expect("only loaded ids are looked up")
+    }
+
+    fn part_graphs(&self, kind: Kind, id: &str) -> Vec<NamedNode> {
+        self.loaded(kind, id)
+            .parts
+            .iter()
+            .map(|part| part.graph.clone())
+            .collect()
+    }
+
+    /// Checks every loaded schema (each against its own import closure) and
+    /// returns them in discovery order if all are clean.
+    fn check_schemas(&mut self) -> Result<Vec<Schema>, DiagnosticDocument> {
+        let mut diagnostics = DiagnosticDocument::default();
+        let mut results: Vec<(String, SchemaCheck)> = Vec::new();
+        for loaded in &self.schemas {
+            let id = &loaded.header.id;
+            let own = GraphView::union(self.part_graphs(Kind::Schema, id));
+            let vocab = GraphView::union(
+                self.schema_closure(id)
+                    .iter()
+                    .flat_map(|member| self.part_graphs(Kind::Schema, member)),
+            );
+            let check = checks::check_schema(&self.store.store, &own, &vocab);
+            diagnostics.extend(check.diagnostics.diagnostics.iter().cloned());
+            results.push((id.clone(), check));
+        }
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        Ok(results
+            .into_iter()
+            .map(|(id, check)| Schema {
+                id,
+                element_types: check.element_types,
+                relationship_types: check.relationship_types,
+            })
+            .collect())
+    }
+
+    /// Schema ids reachable from `start` through `imports`, `start` included.
+    fn schema_closure(&self, start: &str) -> Vec<String> {
+        self.closure(Kind::Schema, start)
+    }
+
+    /// Model ids reachable from `start` through `imports`, `start` first.
+    fn model_closure(&self, start: &str) -> Vec<String> {
+        self.closure(Kind::Model, start)
+    }
+
+    /// Breadth-first, cycle-safe (`CLAUDE.md`: every traversal carries a
+    /// visited set).
+    fn closure(&self, kind: Kind, start: &str) -> Vec<String> {
+        let mut order = Vec::new();
+        let mut seen = HashSet::new();
+        let mut frontier = VecDeque::from([start.to_string()]);
+        while let Some(id) = frontier.pop_front() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            frontier.extend(
+                self.loaded(kind, &id)
+                    .header
+                    .imports
+                    .iter()
+                    .map(|entry| entry.id.clone()),
+            );
+            order.push(id);
+        }
+        order
+    }
+
+    /// One model's resolved view, checked against every loaded schema's
+    /// shapes.
+    fn check_model(&mut self, id: &str) -> Result<(usize, usize), DiagnosticDocument> {
+        let data = GraphView::union(self.resolved_graphs(id)?);
+        let shapes = GraphView::union(
+            self.schemas
+                .iter()
+                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone())),
+        );
         let result = checks::check_model(&self.store.store, &data, &shapes);
         if !result.diagnostics.is_empty() {
             return Err(result.diagnostics);
@@ -526,393 +639,264 @@ impl Workspace {
         Ok((result.element_count, result.relationship_count))
     }
 
-    /// Loaded models reachable from `roots` (inclusive) via `imports:`,
-    /// breadth-first — cycle-safe, as `CLAUDE.md` requires of every
-    /// traversal.
-    fn closure_order(&self, roots: &[PathBuf]) -> Vec<PathBuf> {
-        let mut order = Vec::new();
-        let mut seen = HashSet::new();
-        let mut frontier: VecDeque<PathBuf> = roots.iter().cloned().collect();
-        while let Some(path) = frontier.pop_front() {
-            if !seen.insert(path.clone()) {
-                continue;
-            }
-            let Some(model) = self.model(&path) else {
-                continue;
-            };
-            frontier.extend(model.header.import_paths.iter().cloned());
-            order.push(path);
+    /// The graphs whose union is `id`'s resolved view:
+    ///
+    /// ```text
+    /// view(i) = own(i) ∪ ⋃ view(j) over i's imports − retract(i)
+    /// ```
+    ///
+    /// Without a `retract:` that is just a list of graphs. With one, the
+    /// union is materialised into a graph of its own, because each id
+    /// subtracts different things: a model importing both this id and one it
+    /// retracted from must still see the retracted thing via the latter.
+    /// A cycle contributes its members' own parts (a mutual import is
+    /// coherent; this keeps it finite).
+    fn resolved_graphs(&mut self, id: &str) -> Result<Vec<NamedNode>, DiagnosticDocument> {
+        let mut visiting = HashSet::new();
+        self.resolve(id, &mut visiting)
+    }
+
+    fn resolve(
+        &mut self,
+        id: &str,
+        visiting: &mut HashSet<String>,
+    ) -> Result<Vec<NamedNode>, DiagnosticDocument> {
+        if let Some(done) = self.resolved.get(id) {
+            return Ok(done.clone());
         }
-        order
+        if !visiting.insert(id.to_string()) {
+            return Ok(self.part_graphs(Kind::Model, id));
+        }
+        let header = self.loaded(Kind::Model, id).header.clone();
+        let mut graphs = self.part_graphs(Kind::Model, id);
+        for entry in &header.imports {
+            for graph in self.resolve(&entry.id, visiting)? {
+                if !graphs.contains(&graph) {
+                    graphs.push(graph);
+                }
+            }
+        }
+        visiting.remove(id);
+        if !header.retract.is_empty() {
+            graphs = vec![self.materialise_retraction(&header, &graphs)?];
+        }
+        self.resolved.insert(id.to_string(), graphs.clone());
+        Ok(graphs)
     }
 
-    fn ingest(&self, graph: &NamedNode, turtle: &str) -> Result<(), DiagnosticDocument> {
-        self.store.ingest_turtle(graph, turtle).map_err(to_doc)
+    /// Copies `graphs` into one graph, leaving out everything `header`
+    /// retracts.
+    fn materialise_retraction(
+        &self,
+        header: &Header,
+        graphs: &[NamedNode],
+    ) -> Result<NamedNode, DiagnosticDocument> {
+        let negative = derived_graph_iri(&header.id, "retract").map_err(to_doc)?;
+        let resolved = derived_graph_iri(&header.id, "resolved").map_err(to_doc)?;
+        self.store.clear_graph(&negative).map_err(to_doc)?;
+        self.store.clear_graph(&resolved).map_err(to_doc)?;
+
+        let scope = self.scope(header);
+        change_set::resolve_retractions(
+            &self.store.store,
+            &GraphView::union(graphs.iter().cloned()),
+            &negative,
+            &scope.namespace,
+            &scope.import_prefixes,
+            &header.retract,
+        )?;
+        let removed: HashSet<(NamedOrBlankNode, NamedNode, Term)> = self
+            .store
+            .store
+            .quads_for_pattern(None, None, None, Some((&negative).into()))
+            .filter_map(Result::ok)
+            .map(|quad| (quad.subject, quad.predicate, quad.object))
+            .collect();
+        for graph in graphs {
+            for quad in self
+                .store
+                .store
+                .quads_for_pattern(None, None, None, Some(graph.into()))
+                .filter_map(Result::ok)
+            {
+                let key = (quad.subject, quad.predicate, quad.object);
+                if removed.contains(&key) {
+                    continue;
+                }
+                self.store
+                    .store
+                    .insert(&Quad::new(key.0, key.1, key.2, resolved.clone()))
+                    .map_err(|e| single(e.to_string()))?;
+            }
+        }
+        Ok(resolved)
     }
-}
 
-fn compile_schema(
-    path: PathBuf,
-    file: &SchemaFile,
-) -> Result<Compiled<SchemaHeader>, DiagnosticDocument> {
-    match file {
-        SchemaFile::Yaml(source) => Ok(Compiled {
-            turtle: schema_turtle(source)?,
-            graph: schema_graph_iri(&source.id, &source.version).map_err(to_doc)?,
-            header: SchemaHeader {
-                id: source.id.clone(),
-                version: source.version.clone(),
-                imports: source.imports.clone(),
-            },
-            path,
-        }),
-        SchemaFile::Turtle { id, text } => Ok(Compiled {
-            turtle: text.clone(),
-            graph: schema_graph_iri(id, "").map_err(to_doc)?,
-            header: SchemaHeader {
-                id: id.clone(),
-                version: String::new(),
-                imports: Vec::new(),
-            },
-            path,
-        }),
-    }
-}
-
-fn schema_turtle(source: &SchemaSource) -> Result<String, DiagnosticDocument> {
-    let mut source = source.clone();
-    source.derive_prefixes();
-    turtle::compile_to_turtle(&source).map_err(DiagnosticDocument::from_iter)
-}
-
-/// A copy of `source` with its derived fields (`prefixes`/`default`/
-/// `import_prefixes`) filled in from the headers of what it names — the one
-/// preparation step compiling, converting and change-set checking share.
-fn prepare_model(
-    files: &mut FileCache,
-    source: &ModelSource,
-    dir: &Path,
-) -> Result<ModelSource, DiagnosticDocument> {
-    let mut prepared = source.clone();
-    let (prefixes, default) = derive_prefixes_from_schemas(files, dir, &source.schemas)?;
-    prepared.prefixes = prefixes;
-    prepared.default = default;
-    prepared.import_prefixes =
-        derive_import_labels(files, dir, &source.imports, &source.namespace)?;
-    check_label_spaces_disjoint(&prepared.prefixes, &prepared.import_prefixes)?;
-    Ok(prepared)
-}
-
-fn model_header(prepared: &ModelSource, dir: &Path) -> ModelHeader {
-    ModelHeader {
-        id: prepared.id.clone(),
-        namespace: prepared.namespace.clone(),
-        import_prefixes: prepared.import_prefixes.clone(),
-        import_paths: prepared
-            .imports
-            .iter()
-            .map(|entry| files::canonical(&dir.join(entry_path(entry))))
-            .collect(),
-        log: prepared.log.clone(),
-        retract: prepared.retract.clone(),
-    }
-}
-
-fn model_handle(
-    header: &ModelHeader,
-    (element_count, relationship_count): (usize, usize),
-) -> Model {
-    Model {
-        id: header.id.clone(),
-        log: header.log.clone(),
-        retracted: header.retract.clone(),
-        element_count,
-        relationship_count,
+    /// Wraps `view::extract` with every loaded schema's graphs as the
+    /// vocabulary view (for stereotype expansion).
+    fn extract_view(&self, data: GraphView, selection: &view::Selection) -> view::ViewGraph {
+        let vocab = GraphView::union(
+            self.schemas
+                .iter()
+                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone())),
+        );
+        view::extract(&self.store.store, &data, &vocab, selection)
     }
 }
 
-fn schema_paths_of(source: &ModelSource, dir: &Path) -> Vec<PathBuf> {
-    source
-        .schemas
+/// Merges one list across the parts of an id: the same `(label, id)` twice is
+/// harmless, but one label for two ids is an error naming both files — a
+/// label stands for exactly one id.
+fn merge_entries(
+    kind: Kind,
+    id: &str,
+    field: &str,
+    entries: Vec<(PathBuf, Entry)>,
+) -> Result<Vec<Entry>, DiagnosticDocument> {
+    let mut merged: Vec<(PathBuf, Entry)> = Vec::new();
+    for (path, entry) in entries {
+        match merged.iter().find(|(_, seen)| seen.label == entry.label) {
+            Some((_, seen)) if seen.id == entry.id => {}
+            Some((first_path, seen)) => {
+                return Err(single(format!(
+                    "{} {id:?}: the label {:?} in `{field}:` stands for @{} in {} and for @{} in \
+                     {} — a label maps to exactly one id",
+                    kind.word(),
+                    entry.label,
+                    seen.id,
+                    first_path.display(),
+                    entry.id,
+                    path.display()
+                )));
+            }
+            None => merged.push((path, entry)),
+        }
+    }
+    Ok(merged.into_iter().map(|(_, entry)| entry).collect())
+}
+
+/// Label rules that need the whole merged header: `default` is the schema
+/// label, and a model needs exactly one when it names schemas at all; a label
+/// cannot be both a schema and a model import (they share one Turtle
+/// `@prefix` space).
+fn check_labels(
+    kind: Kind,
+    id: &str,
+    schemas: &[Entry],
+    imports: &[Entry],
+) -> Result<(), DiagnosticDocument> {
+    let word = kind.word();
+    if imports.iter().any(|entry| entry.label == DEFAULT_LABEL) {
+        return Err(single(format!(
+            "{word} {id:?}: `default` is reserved for the `schemas:` entry that bare `type:` \
+             references resolve against — an import needs another label"
+        )));
+    }
+    if let Some(entry) = schemas
         .iter()
-        .map(|entry| dir.join(entry_path(entry)))
-        .collect()
-}
-
-fn require_a_schema(schemas: &[LoadedSchema]) -> Result<(), DiagnosticDocument> {
-    if schemas.is_empty() {
-        return Err(single(
-            "model check requires at least one schema — declared in the model's own \
-             `schemas:` list, or passed via --schema",
-        ));
+        .find(|entry| imports.iter().any(|import| import.label == entry.label))
+    {
+        return Err(single(format!(
+            "{word} {id:?}: label {:?} is used by both a schema (`schemas:`) and an import \
+             (`imports:`) — these share one Turtle `@prefix` space, so one must be renamed",
+            entry.label
+        )));
+    }
+    if kind == Kind::Schema && imports.iter().any(|entry| entry.label == id) {
+        return Err(single(format!(
+            "{word} {id:?}: an import is labelled {id:?}, which is this schema's own name — \
+             pick another label"
+        )));
+    }
+    if kind == Kind::Model
+        && !schemas.is_empty()
+        && !schemas.iter().any(|entry| entry.label == DEFAULT_LABEL)
+    {
+        return Err(single(format!(
+            "{word} {id:?}: `schemas:` must have a `default:@<id>` entry — a model needs an \
+             implicit default for bare `type:` references"
+        )));
     }
     Ok(())
 }
 
-fn parent(path: &Path) -> &Path {
-    path.parent().unwrap_or(Path::new(""))
+/// Resolves raw `--type`/`--focus` text (bare, or `prefix:Name`/`label:id`)
+/// against `scope` into the full IRIs `view::extract` needs. An argument that
+/// doesn't resolve is reported, not silently dropped — unlike a dangling
+/// relationship endpoint, a `--type`/`--focus` typo has no later check.
+fn resolve_selection(
+    scope: &Scope,
+    raw: view::RawSelection,
+) -> Result<view::Selection, DiagnosticDocument> {
+    let type_iris = raw
+        .types
+        .iter()
+        .map(|type_name| {
+            resolve_type_iri(scope, type_name).ok_or_else(|| {
+                single(format!(
+                    "unknown type {type_name:?} — no such label is among this model's `schemas:`"
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let focus_iris = raw
+        .focus
+        .iter()
+        .map(|id| {
+            resolve_focus_iri(scope, id)
+                .ok_or_else(|| single(format!("unknown import label in {id:?}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(view::Selection {
+        type_iris,
+        focus_iris,
+        depth: raw.depth,
+        label_property: raw.label_property,
+    })
 }
 
-/// The path half of a `schemas:`/`imports:` entry — `"<label>:<path>"`
-/// splits on the first colon; a bare entry with no colon (legal only for
-/// `imports:` — see `ModelSource::imports`) is all path.
-fn entry_path(raw: &str) -> &str {
-    raw.split_once(':').map_or(raw, |(_label, path)| path)
-}
-
-/// Resolves a `type:` reference (bare, or `prefix:Name`) to a full IRI
-/// against `prepared`'s own derived `prefixes`/`default` — the plain-IRI
-/// counterpart to `model_compile.rs`'s `resolved_reference`, which
-/// produces prefixed Turtle text instead. `None` if the prefix (or the
-/// implied default) isn't one of `prepared`'s loaded schemas.
-fn resolve_type_iri(prepared: &ModelSource, type_name: &str) -> Option<String> {
+/// A `type:` reference (bare, or `prefix:Name`) as a full IRI — the plain-IRI
+/// counterpart to `model_compile.rs`'s `resolved_reference`.
+fn resolve_type_iri(scope: &Scope, type_name: &str) -> Option<String> {
     let (prefix, local) = match type_name.split_once(':') {
         Some((prefix, local)) => (prefix, local),
-        None => (prepared.default.as_str(), type_name),
+        None => (scope.default.as_str(), type_name),
     };
-    prepared
+    scope
         .prefixes
         .get(prefix)
         .map(|namespace| format!("{namespace}{local}"))
 }
 
-/// Resolves an element/relationship id reference (bare, or `label:id`) to
-/// a full IRI against `prepared`'s own `namespace`/`import_prefixes` —
-/// the plain-IRI counterpart to `model_compile.rs`'s `resolved_endpoint`.
-/// `None` if `label` isn't one of `prepared`'s labeled imports.
-fn resolve_focus_iri(prepared: &ModelSource, id: &str) -> Option<String> {
+/// An id reference (bare, or `label:id`) as a full IRI — the counterpart to
+/// `model_compile.rs`'s `resolved_endpoint`.
+fn resolve_focus_iri(scope: &Scope, id: &str) -> Option<String> {
     match id.split_once(':') {
-        Some((label, local)) => prepared
+        Some((label, local)) => scope
             .import_prefixes
             .get(label)
             .map(|namespace| format!("{namespace}{local}")),
-        None => Some(format!("{}{}", prepared.namespace, id)),
+        None => Some(format!("{}{}", scope.namespace, id)),
     }
 }
 
-/// One diagnostic per id claimed by more than one loaded file — caught
-/// before anything is ingested, since both would otherwise land in the same
-/// named graph and silently merge.
-fn reject_duplicate_ids<'a>(
-    ids: impl IntoIterator<Item = &'a str>,
-    kind: &str,
-) -> Result<(), DiagnosticDocument> {
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for id in ids {
-        *counts.entry(id).or_default() += 1;
-    }
-    let diagnostics: DiagnosticDocument = counts
-        .into_iter()
-        .filter(|(_, count)| *count > 1)
-        .map(|(id, count)| {
-            Diagnostic::new(format!(
-                "{kind} id {id:?} was loaded from {count} files — rename or remove the duplicate"
-            ))
-        })
-        .collect();
-    if diagnostics.is_empty() {
-        Ok(())
-    } else {
-        Err(diagnostics)
-    }
+/// Names the graph one part's triples live in, e.g.
+/// `gulliver:model/hospital/0`. One graph per file keeps provenance: every
+/// quad says which part asserted it.
+fn part_graph_iri(kind: Kind, id: &str, part: usize) -> Result<NamedNode, ModelError> {
+    graph_iri(format!("gulliver:{}/{id}/{part}", kind.word()), id)
 }
 
-/// The graphs of every schema id reachable from `start` by following
-/// `imports`, `start` included. `Err(id)` names the first import not
-/// loaded. The seen-set makes an import cycle terminate — a mutual import
-/// is coherent; only inheritance must stay acyclic (`CLAUDE.md`).
-fn import_closure(start: &str, loaded: &[LoadedSchema]) -> Result<Vec<NamedNode>, String> {
-    let mut closure = Vec::new();
-    let mut seen = HashSet::new();
-    let mut frontier = vec![start.to_string()];
-    while let Some(id) = frontier.pop() {
-        if !seen.insert(id.clone()) {
-            continue;
-        }
-        let Some(schema) = loaded.iter().find(|s| s.id == id) else {
-            return Err(id);
-        };
-        closure.push(schema.graph.clone());
-        frontier.extend(schema.imports.iter().cloned());
-    }
-    Ok(closure)
+/// A graph derived from a model id (`retract`, `resolved`) rather than read
+/// from a file.
+fn derived_graph_iri(id: &str, what: &str) -> Result<NamedNode, ModelError> {
+    graph_iri(format!("gulliver:model/{id}/{what}"), id)
 }
 
-/// Inserts `(label, namespace)` into `map`, rejecting the same label
-/// already mapped to a *different* namespace (the same pair twice is
-/// harmless). Shared by schema labels and import labels — both are "this
-/// file's own labels must be locally unique".
-fn insert_unique_label(
-    map: &mut BTreeMap<String, String>,
-    label: &str,
-    namespace: &str,
-) -> Result<(), String> {
-    match map.get(label) {
-        Some(existing) if existing != namespace => Err(format!(
-            "label {label:?} collides with another entry already using it for a different \
-             namespace — entries named together must use distinct labels"
-        )),
-        Some(_) => Ok(()),
-        None => {
-            map.insert(label.to_string(), namespace.to_string());
-            Ok(())
-        }
-    }
-}
-
-/// A model's `schemas:` labels and `imports:` labels are two separate label
-/// spaces, but both become `@prefix` lines in the same compiled Turtle —
-/// so the same label in both would silently redeclare one over the other.
-fn check_label_spaces_disjoint(
-    schema_prefixes: &BTreeMap<String, String>,
-    import_prefixes: &BTreeMap<String, String>,
-) -> Result<(), DiagnosticDocument> {
-    for label in import_prefixes.keys() {
-        if schema_prefixes.contains_key(label) {
-            return Err(single(format!(
-                "label {label:?} is used by both a schema (`schemas:`) and a model import \
-                 (`imports:`) — these are separate label spaces, but share one Turtle \
-                 `@prefix` namespace, so one must be renamed"
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Derives a model's `prefixes`/`default` from its `schemas:` list. Each
-/// entry is `"<default|label>:<path>"` — exactly one entry must say the
-/// literal keyword `default`; every other entry supplies its own label,
-/// chosen by this model rather than borrowed from the schema's own
-/// `prefix:` header. The `default` entry is the one exception: it reuses
-/// the schema's own `prefix:` internally, purely so `gulliver convert`
-/// keeps emitting a readable CURIE like `arch:Capability`. Reads only each
-/// schema's header, from the cache. Two entries choosing the same label for
-/// two different schemas is rejected; zero entries is legitimate (a change
-/// set that only composes an already-schema'd import needs no default).
-fn derive_prefixes_from_schemas(
-    files: &mut FileCache,
-    dir: &Path,
-    entries: &[String],
-) -> Result<(BTreeMap<String, String>, String), DiagnosticDocument> {
-    let mut prefixes = BTreeMap::new();
-    let mut default = String::new();
-
-    for entry in entries {
-        let (label, path) = entry.split_once(':').ok_or_else(|| {
-            single(format!(
-                "schema entry {entry:?} must be `default:<path>` or `<label>:<path>`"
-            ))
-        })?;
-        let file = files.schema(&dir.join(path))?;
-        let SchemaFile::Yaml(source) = &*file else {
-            return Err(single(format!(
-                "schema entry {entry:?} names a Turtle schema, which has no header to derive a \
-                 prefix from — supply it with --schema instead"
-            )));
-        };
-
-        let key = if label == "default" {
-            if !default.is_empty() {
-                return Err(single(
-                    "`schemas:` names more than one `default` entry — exactly one schema may \
-                     be the default",
-                ));
-            }
-            source.prefix.clone()
-        } else {
-            label.to_string()
-        };
-        insert_unique_label(&mut prefixes, &key, &source.namespace)
-            .map_err(|e| single(format!("schema {entry:?}: {e}")))?;
-        if label == "default" {
-            default = key;
-        }
-    }
-
-    if !entries.is_empty() && default.is_empty() {
-        return Err(single(
-            "`schemas:` must name exactly one `default` entry — a model needs an implicit \
-             default for bare `type:` references",
-        ));
-    }
-    Ok((prefixes, default))
-}
-
-/// Derives `label -> namespace` for every labeled `imports:` entry, and
-/// checks every *unlabeled* one shares `own_namespace` — a bare
-/// `source:`/`target:`/`retract:` id always resolves by concatenating this
-/// model's own namespace (never a search), so an unlabeled import in a
-/// different namespace would silently produce wrong IRIs. Two labeled
-/// entries choosing the same label for different imports is rejected.
-fn derive_import_labels(
-    files: &mut FileCache,
-    dir: &Path,
-    entries: &[String],
-    own_namespace: &str,
-) -> Result<BTreeMap<String, String>, DiagnosticDocument> {
-    let mut labels = BTreeMap::new();
-    for entry in entries {
-        let (label, path) = match entry.split_once(':') {
-            Some((label, path)) => (Some(label), path),
-            None => (None, entry.as_str()),
-        };
-        let file = files.model(&dir.join(path))?;
-        let ModelFile::Yaml(source) = &*file else {
-            return Err(single(format!(
-                "import {entry:?} is a Turtle model, which has no namespace header to resolve \
-                 ids against"
-            )));
-        };
-        match label {
-            Some(label) => insert_unique_label(&mut labels, label, &source.namespace)
-                .map_err(|e| single(format!("import entry {entry:?}: {e}")))?,
-            None if source.namespace != own_namespace => {
-                return Err(single(format!(
-                    "import {entry:?} has its own namespace {:?}, different from this model's \
-                     own namespace {own_namespace:?} — an unlabeled import must share this \
-                     model's namespace (a bare id always resolves against it directly); give \
-                     this import its own label instead: \"<label>:{entry}\"",
-                    source.namespace
-                )));
-            }
-            None => {}
-        }
-    }
-    Ok(labels)
-}
-
-/// Names the graph a schema's triples live in, e.g.
-/// `gulliver:schema/archlang-lite/0.1`.
-fn schema_graph_iri(id: &str, version: &str) -> Result<NamedNode, ModelError> {
-    NamedNode::new(format!("gulliver:schema/{id}/{version}")).map_err(|source| {
-        ModelError::InvalidGraphIri {
-            id: id.to_string(),
-            version: version.to_string(),
-            source,
-        }
-    })
-}
-
-/// Names the graph a model's triples live in, e.g.
-/// `gulliver:model/hospital-baseline`. Models have no `version`.
-fn model_graph_iri(id: &str) -> Result<NamedNode, ModelError> {
-    NamedNode::new(format!("gulliver:model/{id}")).map_err(|source| {
-        ModelError::InvalidModelGraphIri {
-            id: id.to_string(),
-            source,
-        }
-    })
-}
-
-/// The graph a model's *retraction* triples live in — kept separate from
-/// its own graph so they stay ordinary positive assertions, excludable as
-/// one unit via `GraphView::with_retracted` (see `change_set`).
-fn model_retract_graph_iri(id: &str) -> Result<NamedNode, ModelError> {
-    NamedNode::new(format!("gulliver:model/{id}/retract")).map_err(|source| {
-        ModelError::InvalidModelGraphIri {
-            id: id.to_string(),
-            source,
-        }
+fn graph_iri(iri: String, id: &str) -> Result<NamedNode, ModelError> {
+    NamedNode::new(iri).map_err(|source| ModelError::InvalidGraphIri {
+        id: id.to_string(),
+        source,
     })
 }
 

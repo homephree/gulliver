@@ -14,91 +14,43 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Top-level deserialization target for one schema YAML/JSON file.
+///
+/// A schema file is one *part* of the schema named by `id` (see
+/// `dev_log/PHASE-9.md`): every file declaring the same id is unioned.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SchemaSource {
     pub id: String,
-    pub version: String,
     /// This schema's own base IRI — every class/relationship/enum it
-    /// *declares* lives here. A schema has no separate "identity" the way
-    /// a model does (it has no instances of its own), so there is exactly
-    /// one namespace to declare, never a map: `namespace`/`prefix`
-    /// together replaced an earlier design (`prefixes: {label: IRI}` +
-    /// `default: label`) that let a schema declare several namespaces for
-    /// no reason a schema ever actually has — every schema needs exactly
-    /// one of its own.
+    /// *declares* lives here. Optional: when omitted it is derived from the
+    /// id (`https://humphries.tech/schema/<id>#`, see `derive_namespace`).
+    /// A published vocabulary should state it, since renaming the id would
+    /// otherwise change every derived IRI. Parts of one id must agree on a
+    /// stated namespace.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub namespace: String,
-    /// The short label this schema calls itself by — used for its own
-    /// bare declarations (`Capability` compiles under `prefix:Capability`
-    /// internally), and the label another file quotes to reference this
-    /// schema's vocabulary (`arch:ApplicationInterface`, if this schema's
-    /// `prefix` is `arch`). A model naming this schema in its own
-    /// `schemas:` reads this exact field to derive its own prefix for it
-    /// (see `model_source::ModelSource::schemas`).
-    pub prefix: String,
-    /// Extra prefix labels for *referencing* another schema's vocabulary
-    /// in a qualified `extends:`/`source:`/`target:`/property `range:` —
-    /// a profile writing `arch:ApplicationInterface` needs "arch" mapped
-    /// to archlang-epr's own namespace IRI somewhere, and until a
-    /// schema's `imports:` derives that automatically from the imported
-    /// schema's own `namespace`/`prefix` (deferred — see `dev_log/PHASE-5.md`),
-    /// it's declared here instead. Optional, defaults to `{}`: most
-    /// schemas reference nothing outside themselves and need this field
-    /// only when they do. Deliberately a separate, secondary field from
-    /// `namespace`/`prefix` above — those are this schema's own identity,
-    /// this is a name for *someone else's*, and hand-copying its IRI here
-    /// can go stale if the referenced schema's own namespace ever changes
-    /// (the reason this is meant to become derived, later, not hand-typed
-    /// forever).
+    /// Schemas whose vocabulary this one's declarations may reference
+    /// (`extends:`, `source:`/`target:`, property `range:`), each written
+    /// `"<label>:@<id>"` — or `"@<id>"`, in which case the label is the id.
+    /// The label is this file's own local name for that id: `extends:
+    /// arch:Node` reaches the entry labelled `arch`. Scope is explicit and
+    /// not transitive; the check still sees the whole closure.
     #[serde(default)]
-    pub references: BTreeMap<String, String>,
-    /// Derived from `namespace`/`prefix`/`references` immediately after
-    /// this file is loaded (see `derive_prefixes` below), never
-    /// read directly from YAML — `#[serde(skip)]` for the same reason
-    /// `model_source::ModelSource::prefixes`/`default` are: so
-    /// `turtle.rs`'s resolution logic (`reference_turtle`,
-    /// `split_qualified`, …) needs no change at all, indifferent to how
-    /// these two got populated.
+    pub imports: Vec<String>,
+    /// Derived by the workspace before compiling (never read from YAML):
+    /// `label -> namespace` for this schema's own declarations (the
+    /// reserved label `default`) and each import. `#[serde(skip)]` so
+    /// `turtle.rs`'s resolution logic needs no change, indifferent to how
+    /// these got populated.
     #[serde(skip)]
     pub prefixes: BTreeMap<String, String>,
     #[serde(skip)]
     pub default: String,
-    /// Schema `id`s this schema's own declarations may reference — a
-    /// profile importing `archlang-epr` may constrain `arch:`-qualified
-    /// classes, for example. Imports are transitive (the closure), resolved
-    /// by `id` against whatever schemas are loaded alongside this one; they
-    /// are never fetched, over the network or otherwise (see the
-    /// dereferencing note in "yaml-schema.md").
-    ///
-    /// Distinct from `references`: a reference-prefix says how to *write*
-    /// a name in this file, an import says whose vocabulary is *in scope*
-    /// when checking it (and controls what the qualified reference is
-    /// actually validated against). Both are usually needed together.
-    #[serde(default)]
-    pub imports: Vec<String>,
     #[serde(default)]
     pub classes: Vec<ClassSource>,
     #[serde(default)]
     pub relationships: Vec<RelationshipSource>,
     #[serde(default)]
     pub enums: Vec<EnumSource>,
-}
-
-impl SchemaSource {
-    /// Populates the derived `prefixes`/`default` from `namespace`/
-    /// `prefix`/`references` — call once, right after deserializing and
-    /// before `turtle::compile_to_turtle`. Every caller that loads a
-    /// `SchemaSource` from YAML needs this (`workspace.rs`'s
-    /// `schema_turtle`, behind checking and converting alike) — it's not done
-    /// automatically at deserialize time because `namespace`/`prefix`/
-    /// `references` are the only fields serde actually populates from the
-    /// file; `prefixes`/`default` stay whatever `#[serde(skip)]`'s
-    /// `Default` gives them (empty) until this runs.
-    pub fn derive_prefixes(&mut self) {
-        let mut prefixes = self.references.clone();
-        prefixes.insert(self.prefix.clone(), self.namespace.clone());
-        self.default = self.prefix.clone();
-        self.prefixes = prefixes;
-    }
 }
 
 /// One `classes:` entry — an element type as authored, pre-inheritance-

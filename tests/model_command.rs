@@ -2,24 +2,16 @@
 //! Tests the library dispatch function directly, per the test plan
 //! established in `schema_command.rs`, rather than spawning the binary.
 
-use std::path::{Path, PathBuf};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn fixture_str(name: &str) -> String {
-    fixture(name).to_str().unwrap().to_string()
-}
+mod common;
+use common::{fixture, fixture_str, scratch, write_in};
 
 #[test]
 fn conformant_model_checks_cleanly_against_its_schema() {
     // hospital-baseline.model.yaml names its own schema directly — no --schema
     // flag needed at all.
-    let summary = gulliver::run_model_check_command(&fixture("hospital-baseline.model.yaml"), &[])
-        .expect("a conformant model should check cleanly");
+    let summary =
+        gulliver::run_model_check_command(&fixture("hospital-baseline.model.yaml"), &[], &[])
+            .expect("a conformant model should check cleanly");
     assert_eq!(summary.model_id, "hospital-baseline");
     assert_eq!(summary.schema_ids, vec!["archlang-lite".to_string()]);
     assert_eq!(summary.element_count, 3);
@@ -28,14 +20,55 @@ fn conformant_model_checks_cleanly_against_its_schema() {
 
 #[test]
 fn a_turtle_model_needs_schema_supplied_via_flag() {
-    // A hand-authored .ttl model has no schemas: field to declare this in
-    // — --schema is the only mechanism it has (see "ttl-model.md").
+    // A hand-authored .ttl model has no schemas: field to declare this in —
+    // `--schema <id>` is the only mechanism it has (see "ttl-model.md"),
+    // and `--library` says where that id is found. The model is copied
+    // alone into a directory of its own: left beside its YAML twin on the
+    // library, the two would be parts of one id and the YAML part would
+    // supply the schema.
+    let dir = scratch();
+    let model = write_in(
+        &dir,
+        "hospital-baseline.model.ttl",
+        &std::fs::read_to_string(fixture("hospital-baseline.model.ttl")).unwrap(),
+    );
     let summary = gulliver::run_model_check_command(
-        &fixture("hospital-baseline.model.ttl"),
+        &model,
         &[fixture_str("archlang-lite.schema.yaml")],
+        &["archlang-lite".to_string()],
     )
-    .expect("a .ttl model should check cleanly once given a schema via --schema");
+    .expect("a .ttl model should check cleanly once given a schema id via --schema");
     assert_eq!(summary.model_id, "hospital-baseline");
+    assert_eq!(summary.element_count, 3);
+    assert_eq!(summary.relationship_count, 1);
+}
+
+#[test]
+fn a_turtle_model_with_no_schema_named_anywhere_is_reported() {
+    let dir = scratch();
+    let model = write_in(
+        &dir,
+        "hospital-baseline.model.ttl",
+        &std::fs::read_to_string(fixture("hospital-baseline.model.ttl")).unwrap(),
+    );
+    let diagnostics = gulliver::run_model_check_command(&model, &[], &[])
+        .expect_err("a Turtle model can't name its own schemas");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("at least one schema"))
+    );
+}
+
+#[test]
+fn the_yaml_and_turtle_encodings_of_one_id_are_parts_of_it() {
+    // hospital-baseline exists as YAML and as Turtle, with the same IRIs:
+    // both are on the implicit library, both are parts of the one id, and
+    // their union is exactly what either says alone.
+    let summary =
+        gulliver::run_model_check_command(&fixture("hospital-baseline.model.ttl"), &[], &[])
+            .expect("the YAML part supplies the schemas the Turtle part cannot name");
     assert_eq!(summary.element_count, 3);
     assert_eq!(summary.relationship_count, 1);
 }
@@ -51,11 +84,9 @@ fn a_turtle_model_needs_schema_supplied_via_flag() {
 
 #[test]
 fn non_conforming_model_is_reported_as_diagnostics() {
-    let diagnostics = gulliver::run_model_check_command(
-        &fixture("hospital-broken.model.yaml"),
-        &[fixture_str("archlang-lite.schema.yaml")],
-    )
-    .expect_err("a non-conforming model should fail");
+    let diagnostics =
+        gulliver::run_model_check_command(&fixture("hospital-broken.model.yaml"), &[], &[])
+            .expect_err("a non-conforming model should fail");
     assert!(!diagnostics.is_empty());
     assert!(
         diagnostics
@@ -71,17 +102,30 @@ fn non_conforming_model_is_reported_as_diagnostics() {
     );
 }
 
+/// A model in a directory of its own, whose schema id `archlang-lite` is found via
+/// the fixtures — `schemas: [default:@archlang-lite]` plus `body`.
+fn archlang_lite_model(id: &str, body: &str) -> std::path::PathBuf {
+    write_in(
+        &scratch(),
+        &format!("{id}.model.yaml"),
+        &format!("id: {id}\nschemas: [default:@archlang-lite]\n{body}"),
+    )
+}
+
+fn check(
+    path: &std::path::Path,
+) -> Result<gulliver::ModelCheckSummary, gulliver::diagnostic::DiagnosticDocument> {
+    gulliver::run_model_check_command(path, &[fixture_str("archlang-lite.schema.yaml")], &[])
+}
+
 #[test]
 fn an_endpoint_with_an_unknown_import_label_names_the_label() {
     // `nope:svc` where `nope` isn't one of this model's import labels used
     // to surface as "has type(s) [], expected one of [...]", as if a type
     // were wrong. The reference itself is what's wrong, so say that.
-    let path = std::env::temp_dir().join("gulliver_model_command_test_unknown_label.yaml");
-    let yaml = format!(
+    let path = archlang_lite_model(
+        "unknown-label-model",
         "\
-id: unknown-label-model
-namespace: \"https://example.org/unknown-label#\"
-schemas: [{:?}]
 elements:
   - id: actor
     type: BusinessActor
@@ -91,12 +135,8 @@ relationships:
     source: nope:svc
     target: actor
 ",
-        format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
     );
-    std::fs::write(&path, yaml).unwrap();
-
-    let diagnostics = gulliver::run_model_check_command(&path, &[])
-        .expect_err("an unknown import label should fail");
+    let diagnostics = check(&path).expect_err("an unknown import label should fail");
     assert!(diagnostics.diagnostics.iter().any(|d| {
         d.message.contains("`nope:svc`")
             && d.message.contains("not one of this model's import labels")
@@ -110,23 +150,8 @@ fn model_with_undeclared_type_reference_is_reported_by_check_model() {
     // downstream, the same mechanism that's the only thing catching this
     // mistake in a hand-authored Turtle model. See model_compile.rs's
     // module doc comment ("least work converting, let check_model test").
-    let temp_dir = std::env::temp_dir();
-    let path = temp_dir.join("gulliver_model_command_test_undeclared_type.yaml");
-    let yaml = format!(
-        "\
-id: bad-model
-namespace: \"https://example.org/bad#\"
-schemas: [{:?}]
-elements:
-  - id: x
-    type: Nonexistent
-",
-        format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
-    );
-    std::fs::write(&path, yaml).unwrap();
-
-    let diagnostics = gulliver::run_model_check_command(&path, &[])
-        .expect_err("an undeclared type reference should fail");
+    let path = archlang_lite_model("bad-model", "elements:\n  - id: x\n    type: Nonexistent\n");
+    let diagnostics = check(&path).expect_err("an undeclared type reference should fail");
     assert!(
         diagnostics
             .diagnostics
@@ -142,13 +167,9 @@ fn model_with_dangling_relationship_endpoint_is_reported_by_check_model() {
     // becomes an IRI with no rdf:type triple, and check_model's
     // endpoint-class check reports it as *undeclared* (not as a wrongly
     // typed thing: nothing declares it at all).
-    let temp_dir = std::env::temp_dir();
-    let path = temp_dir.join("gulliver_model_command_test_dangling_endpoint.yaml");
-    let yaml = format!(
+    let path = archlang_lite_model(
+        "dangling-model",
         "\
-id: dangling-model
-namespace: \"https://example.org/dangling#\"
-schemas: [{:?}]
 elements:
   - id: summary-service
     type: BusinessService
@@ -158,12 +179,8 @@ relationships:
     source: summary-service
     target: nonexistent-actor
 ",
-        format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
     );
-    std::fs::write(&path, yaml).unwrap();
-
-    let diagnostics = gulliver::run_model_check_command(&path, &[])
-        .expect_err("a dangling relationship endpoint should fail");
+    let diagnostics = check(&path).expect_err("a dangling relationship endpoint should fail");
     assert!(
         diagnostics
             .diagnostics
@@ -175,16 +192,10 @@ relationships:
 
 #[test]
 fn model_check_requires_at_least_one_schema() {
-    // Neither the model's own `schemas:` nor --schema names anything —
+    // The model's own `schemas:` names nothing, and `--schema` adds nothing —
     // there's genuinely nothing to check against, from either source.
-    let path = std::env::temp_dir().join("gulliver_model_command_test_no_schemas.yaml");
-    std::fs::write(
-        &path,
-        "id: schema-less\nnamespace: \"https://example.org/schema-less#\"\n",
-    )
-    .unwrap();
-
-    let diagnostics = gulliver::run_model_check_command(&path, &[])
+    let path = write_in(&scratch(), "schema-less.model.yaml", "id: schema-less\n");
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
         .expect_err("no schema from either source should be rejected up front");
     assert!(
         diagnostics
@@ -195,10 +206,44 @@ fn model_check_requires_at_least_one_schema() {
 }
 
 #[test]
+fn a_schema_id_nothing_on_the_library_declares_is_reported_with_who_asked() {
+    let path = write_in(
+        &scratch(),
+        "lost.model.yaml",
+        "id: lost\nschemas: [default:@no-such-schema]\n",
+    );
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+        .expect_err("an id that no file declares can't be resolved");
+    assert!(diagnostics.diagnostics.iter().any(|d| {
+        d.message.contains("no-such-schema")
+            && d.message.contains("model \"lost\"")
+            && d.message.contains("library path")
+    }));
+}
+
+#[test]
+fn a_path_in_schemas_is_not_an_entry() {
+    let path = write_in(
+        &scratch(),
+        "pathy.model.yaml",
+        "id: pathy\nschemas: [default:archlang-lite.schema.yaml]\n",
+    );
+    let diagnostics = gulliver::run_model_check_command(&path, &[], &[])
+        .expect_err("schemas: names ids, never files");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("an id, not a path"))
+    );
+}
+
+#[test]
 fn missing_model_file_is_reported_as_a_diagnostic_not_a_panic() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("does-not-exist.yaml"),
         &[fixture_str("archlang-lite.schema.yaml")],
+        &[],
     )
     .expect_err("missing file should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);

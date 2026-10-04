@@ -2,13 +2,8 @@
 //! Tests the library dispatch function directly, per the test plan, rather
 //! than spawning the binary.
 
-use std::path::Path;
-
-fn fixture(name: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
+mod common;
+use common::{fixture, isolated};
 
 #[test]
 fn yaml_fixture_loads_and_validates_cleanly() {
@@ -21,7 +16,7 @@ fn yaml_fixture_loads_and_validates_cleanly() {
 
 #[test]
 fn turtle_fixture_loads_and_validates_cleanly() {
-    let summary = gulliver::run_schema_command(&fixture("archlang-lite.schema.ttl"), &[])
+    let summary = gulliver::run_schema_command(&isolated("archlang-lite.schema.ttl"), &[])
         .expect("well-formed Turtle schema should load");
     assert_eq!(summary.element_types.len(), 4);
     assert_eq!(summary.relationship_types.len(), 2);
@@ -29,10 +24,13 @@ fn turtle_fixture_loads_and_validates_cleanly() {
 
 #[test]
 fn yaml_and_turtle_fixtures_agree_on_local_names() {
+    // Both encodings declare the one id `archlang-lite`, so side by side on
+    // a library they are two *parts* of it — each is checked alone here, by
+    // copying it somewhere of its own.
     let yaml_summary =
-        gulliver::run_schema_command(&fixture("archlang-lite.schema.yaml"), &[]).unwrap();
+        gulliver::run_schema_command(&isolated("archlang-lite.schema.yaml"), &[]).unwrap();
     let turtle_summary =
-        gulliver::run_schema_command(&fixture("archlang-lite.schema.ttl"), &[]).unwrap();
+        gulliver::run_schema_command(&isolated("archlang-lite.schema.ttl"), &[]).unwrap();
 
     let local_name = |iri: &str| iri.rsplit('#').next().unwrap().to_string();
     let mut yaml_elements: Vec<String> = yaml_summary
@@ -95,4 +93,15 @@ fn unsupported_extension_is_reported_as_a_diagnostic() {
     let diagnostics = gulliver::run_schema_command(&fixture("archlang-lite.yaml.bak"), &[])
         .expect_err("unsupported extension should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);
+}
+
+#[test]
+fn both_encodings_of_an_id_on_one_library_are_parts_that_union_cleanly() {
+    // The YAML and Turtle fixtures say the same thing under the same
+    // IRIs, so as two parts of one id they merge into exactly what either
+    // says alone — no double-counting, no conflict.
+    let summary = gulliver::run_schema_command(&fixture("archlang-lite.schema.yaml"), &[])
+        .expect("two compatible parts of one id should union");
+    assert_eq!(summary.element_types.len(), 4);
+    assert_eq!(summary.relationship_types.len(), 2);
 }

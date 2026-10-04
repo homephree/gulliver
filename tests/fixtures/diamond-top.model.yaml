@@ -3,9 +3,8 @@
 # top-serves-shared's target (shared-widget) lives only in the baseline,
 # proving the diamond resolves to data, not just that it doesn't crash.
 id: diamond-top
-namespace: "https://example.org/diamond#"
-schemas: [default:archlang-lite.schema.yaml]
-imports: [diamond-branch-b.model.yaml, diamond-branch-c.model.yaml]
+schemas: [default:@archlang-lite]
+imports: [b:@diamond-branch-b, c:@diamond-branch-c, shared:@diamond-shared-baseline]
 
 elements:
   - id: top-widget
@@ -15,4 +14,4 @@ relationships:
   - id: top-serves-shared
     type: serving
     source: top-widget
-    target: shared-widget
+    target: shared:shared-widget

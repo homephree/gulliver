@@ -1,8 +1,7 @@
-# archlang-lite's own self-declared prefix is "arch" — used internally
-# as the default entry's own label (see `derive_prefixes_from_schemas`'s
-# doc comment) — and this file's second entry explicitly reuses "arch"
-# for a genuinely different schema (fhir-lite). Two entries choosing the
-# same label for two different namespaces is rejected.
+# One label may stand for exactly one id. Here `x` is given to two
+# different schemas — resolving `x:Something` would have to pick one, and a
+# label is a name, not a search. (Two labels for ONE id is fine; that's the
+# reverse case.) To span several files under one prefix, make them parts of
+# a single id instead.
 id: schemas-duplicate-label
-namespace: "https://example.org/duplicate-label#"
-schemas: [default:archlang-lite.schema.yaml, arch:fhir-lite.schema.yaml]
+schemas: [default:@archlang-lite, x:@archlang-epr, x:@fhir-lite]

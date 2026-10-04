@@ -345,30 +345,67 @@ impl Index {
             let Some(kind) = kind_of(&path) else {
                 continue;
             };
-            let (id, namespace) = header(files, &path, kind)?;
-            index
-                .parts
-                .entry((kind, id))
-                .or_default()
-                .push(Part { path, namespace });
+            index.add(files, path, kind)?;
         }
-        for ((kind, id), parts) in &index.parts {
+        index.check_agreement()?;
+        Ok(index)
+    }
+
+    /// Adds `path` as a part of whatever id it declares, **as `kind`**, if it
+    /// isn't one already — how the file named on the command line gets in
+    /// whatever it's called (the command says what it is). Re-checks that the
+    /// parts of its id still agree.
+    pub fn include(
+        &mut self,
+        files: &mut FileCache,
+        path: &Path,
+        kind: Kind,
+    ) -> Result<(), DiagnosticDocument> {
+        let key = crate::model::files::canonical(path);
+        let known = self
+            .parts
+            .values()
+            .flatten()
+            .any(|part| crate::model::files::canonical(&part.path) == key);
+        if !known {
+            self.add(files, path.to_path_buf(), kind)?;
+            self.check_agreement()?;
+        }
+        Ok(())
+    }
+
+    fn add(
+        &mut self,
+        files: &mut FileCache,
+        path: PathBuf,
+        kind: Kind,
+    ) -> Result<(), DiagnosticDocument> {
+        let (id, namespace) = header(files, &path, kind)?;
+        self.parts
+            .entry((kind, id))
+            .or_default()
+            .push(Part { path, namespace });
+        Ok(())
+    }
+
+    fn check_agreement(&self) -> Result<(), DiagnosticDocument> {
+        for ((kind, id), parts) in &self.parts {
             let stated: Vec<&Part> = parts.iter().filter(|p| p.namespace.is_some()).collect();
-            if let Some(first) = stated.first() {
-                if let Some(other) = stated.iter().find(|p| p.namespace != first.namespace) {
-                    return Err(single(format!(
-                        "{} id {id:?} has parts that disagree on its namespace: {} says {:?}, \
-                         {} says {:?}",
-                        kind.word(),
-                        first.path.display(),
-                        first.namespace.as_deref().unwrap_or(""),
-                        other.path.display(),
-                        other.namespace.as_deref().unwrap_or(""),
-                    )));
-                }
+            if let Some(first) = stated.first()
+                && let Some(other) = stated.iter().find(|p| p.namespace != first.namespace)
+            {
+                return Err(single(format!(
+                    "{} id {id:?} has parts that disagree on its namespace: {} says {:?}, \
+                     {} says {:?}",
+                    kind.word(),
+                    first.path.display(),
+                    first.namespace.as_deref().unwrap_or(""),
+                    other.path.display(),
+                    other.namespace.as_deref().unwrap_or(""),
+                )));
             }
         }
-        Ok(index)
+        Ok(())
     }
 
     /// The parts of `id`, in path order.
@@ -385,6 +422,10 @@ impl Index {
     }
 }
 
+fn stated(namespace: &str) -> Option<String> {
+    (!namespace.is_empty()).then(|| namespace.to_string())
+}
+
 /// A file's `(id, stated namespace)`.
 fn header(
     files: &mut FileCache,
@@ -393,11 +434,11 @@ fn header(
 ) -> Result<(String, Option<String>), DiagnosticDocument> {
     Ok(match kind {
         Kind::Schema => match &*files.schema(path)? {
-            SchemaFile::Yaml(source) => (source.id.clone(), Some(source.namespace.clone())),
+            SchemaFile::Yaml(source) => (source.id.clone(), stated(&source.namespace)),
             SchemaFile::Turtle { id, .. } => (id.clone(), None),
         },
         Kind::Model => match &*files.model(path)? {
-            ModelFile::Yaml(source) => (source.id.clone(), Some(source.namespace.clone())),
+            ModelFile::Yaml(source) => (source.id.clone(), stated(&source.namespace)),
             ModelFile::Turtle { id, .. } => (id.clone(), None),
         },
     })

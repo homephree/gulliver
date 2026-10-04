@@ -28,7 +28,7 @@
 
 use crate::diagnostic::Diagnostic;
 use crate::model::model_source::ModelSource;
-use crate::model::turtle::{is_valid_local_name, turtle_string_literal};
+use crate::model::turtle::{is_valid_label, is_valid_local_name, turtle_string_literal};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
@@ -157,7 +157,7 @@ fn check_reference_is_safe(
     describe: impl FnOnce() -> String,
 ) {
     let (prefix, local) = split_qualified(reference, default);
-    if !is_valid_local_name(prefix) || !is_valid_local_name(local) {
+    if !is_valid_label(prefix) || !is_valid_local_name(local) {
         diagnostics.push(Diagnostic::new(format!(
             "{} is not a valid identifier",
             describe()
@@ -180,7 +180,7 @@ fn check_endpoint_is_safe(
     describe: impl FnOnce() -> String,
 ) {
     let safe = match reference.split_once(':') {
-        Some((label, id)) => is_valid_local_name(label) && is_valid_model_id(id),
+        Some((label, id)) => is_valid_label(label) && is_valid_model_id(id),
         None => is_valid_model_id(reference),
     };
     if !safe {

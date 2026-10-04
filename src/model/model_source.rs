@@ -33,81 +33,41 @@ use std::collections::BTreeMap;
 pub struct ModelSource {
     pub id: String,
     /// Base IRI this model's own element/relationship ids are appended to.
+    /// Optional: omitted, it is derived from the id
+    /// (`https://humphries.tech/model/<id>#`). Parts of one id must agree on
+    /// a stated namespace; a part that omits it takes the id's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub namespace: String,
-    /// Schema file paths this model is based on, resolved relative to
-    /// *this file's own directory* (portable regardless of `model check`'s
-    /// working directory). Each entry is a two-part string, `"<default|
-    /// label>:<path>"`, split on the first colon only: exactly one
-    /// entry must say the literal keyword `default` (a bare `type:`
-    /// resolves against it); every other entry supplies its own label,
-    /// **chosen by this model, not borrowed from the schema's own
-    /// `prefix:` header** — `type: fhir:Patient` reaches whichever entry
-    /// said `fhir`. This self-declared-label design mirrors how a
-    /// schema's own `references:` map already lets it invent a local label
-    /// for *another* schema's vocabulary (`schema_source.rs`) — it means
-    /// two independently-authored schemas that happen to declare the same
-    /// `prefix:` header can still be composed by one model, since the
-    /// model no longer inherits either one's self-declared label.
-    /// `workspace.rs`'s `derive_prefixes_from_schemas` parses this grammar and
-    /// populates `prefixes`/`default` below from it; this field itself is
-    /// never read by `model_compile.rs`. Two entries choosing the same
-    /// label for two *different* schemas is rejected (not silently
-    /// shadowed); the same label naming the same schema twice is harmless.
-    /// These schemas are also what `model check` validates this model
-    /// against, without needing `--schema` at all — see that flag's own
-    /// doc comment for how it adds to this list.
+    /// Schemas this model is based on, by id: each entry is
+    /// `"<default|label>:@<id>"`, split on the first `:@`. Exactly one entry
+    /// must say the literal keyword `default` (a bare `type:` resolves
+    /// against it); every other entry supplies its own label, **chosen by
+    /// this model** — `type: fhir:Patient` reaches whichever entry said
+    /// `fhir`. A label maps to exactly one id. These schemas are also what
+    /// the model is checked against. Resolved through the library path; see
+    /// `dev_log/PHASE-9.md`.
     #[serde(default)]
     pub schemas: Vec<String>,
-    /// Derived from `schemas` immediately after this file is loaded (see
-    /// `workspace.rs`'s `derive_prefixes_from_schemas`), never read directly from
-    /// YAML — `#[serde(skip)]` so a model file that still tried to declare
-    /// `prefixes`/`default` itself would simply have them ignored rather
-    /// than erroring, and so `model_compile.rs`'s own resolution logic
-    /// (`resolved_reference`, `split_qualified`) needs no change at all:
-    /// it only ever reads these two fields, indifferent to how they came
-    /// to be populated.
+    /// Derived from `schemas` by the workspace before compiling (never read
+    /// from YAML): `label -> schema namespace`, and the label standing for
+    /// `default`. `#[serde(skip)]`, so a described file shows only what was
+    /// authored.
     #[serde(skip)]
     pub prefixes: BTreeMap<String, String>,
     #[serde(skip)]
     pub default: String,
-    /// Other model *files* this model composes data from (Phase 5),
-    /// resolved relative to this file's own directory — the same
-    /// convention as `schemas` above, just naming models instead of
-    /// schemas: that model's elements and relationships, and everything it
-    /// in turn imports, join this model's own view before checking.
-    /// `Workspace::load_model_tree` discovers and ingests every path named
-    /// here automatically — there's no `--model` flag; this field is the
-    /// only way one model composes with another.
-    ///
-    /// Unlike `schemas` above, a bare entry (just a path) stays legal here
-    /// — there's no `default` keyword to require, since a model already
-    /// has an unambiguous default for bare ids (its own `namespace`,
-    /// unchanged) — but only if that import's own `namespace` actually
-    /// *is* this model's own: a bare id is always resolved by
-    /// concatenating this model's own namespace, never a search, so
-    /// `workspace.rs`'s `derive_import_labels` rejects a bare entry whose namespace
-    /// differs. An entry may *optionally* take the two-part form,
-    /// `"<label>:<path>"`, to make that import reachable by label from
-    /// `source:`/`target:`/`retract:` (`label:id`) even when this model's
-    /// own `namespace` differs from the imported one's — see those
-    /// fields' doc comments. A label only reaches a *direct* entry in
-    /// this list, not anything reached only transitively through it.
-    /// Duplicate labels within one model's own `imports:` are rejected the
-    /// same way duplicate `schemas:` labels are.
-    ///
-    /// A schema need is declared via `schemas` above instead — the two
-    /// lists are genuinely separate fields, resolved differently (schema
-    /// header vs. full model ingest). This is what makes a plain model and
-    /// a change set the same kind of file: a model whose only content is
-    /// `imports: [baseline.yaml]` is a change set with nothing added or
-    /// retracted yet.
+    /// Other models, by id, this model composes data from: each entry is
+    /// `"<label>:@<id>"` — or `"@<id>"`, in which case the label is the id.
+    /// That id's elements and relationships (everything its parts declare,
+    /// and what it in turn imports) join this model's view. The label is a
+    /// local name for that one id: `target: hosp:summary-service` reaches the
+    /// import labelled `hosp`. Scope is explicit and not transitive. A bare
+    /// reference means this model's own id (all its parts).
     #[serde(default)]
     pub imports: Vec<String>,
-    /// Derived from `imports` immediately after this file is loaded (see
-    /// `workspace.rs`'s `derive_import_labels`) — the model-import mirror of
-    /// `prefixes`: `label -> that import's own namespace`, for entries
-    /// that opted into the two-token form. `#[serde(skip)]` for the same
-    /// reason `prefixes`/`default` are.
+    /// Derived from `imports` by the workspace before compiling:
+    /// `label -> that id's namespace`. `#[serde(skip)]` for the same reason
+    /// `prefixes` is.
     #[serde(skip)]
     pub import_prefixes: BTreeMap<String, String>,
     /// Free-text provenance notes — a record of the commands or reasoning

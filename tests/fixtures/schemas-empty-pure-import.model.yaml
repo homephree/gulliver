@@ -3,10 +3,6 @@
 # against) its own default schema. Adds no elements/relationships of its
 # own, so it has no bare `type:` that would ever need a default to
 # resolve against. See `a_model_naming_no_schemas_of_its_own_is_not_rejected`
-# in `tests/schema_prefix_command.rs`. Shares baseline's own namespace,
-# not a fresh one of its own — required for its unlabeled `imports:`
-# entry (see `derive_import_labels`); it's a pure composition, so there's
-# nothing here that would want a distinct identity anyway.
+# in `tests/schema_prefix_command.rs`.
 id: schemas-empty-pure-import
-namespace: "https://example.org/hospital#"
-imports: [hospital-baseline.model.yaml]
+imports: [base:@hospital-baseline]

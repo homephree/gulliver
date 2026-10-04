@@ -5,17 +5,8 @@
 //! *not* attempt (a relationship crossing the archlang/FHIR boundary
 //! directly) and why.
 
-use std::path::{Path, PathBuf};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn fixture_str(name: &str) -> String {
-    fixture(name).to_str().unwrap().to_string()
-}
+mod common;
+use common::{fixture, fixture_str, scratch, write_in};
 
 #[test]
 fn archlang_epr_schema_loads_cleanly_on_its_own() {
@@ -43,10 +34,11 @@ fn fhir_lite_schema_loads_cleanly_on_its_own() {
 
 #[test]
 fn model_spanning_two_schemas_checks_cleanly_against_both() {
-    // epr-fhir-exchange.model.yaml names both schemas directly in its own
-    // schemas: — no --schema flag needed at all.
-    let summary = gulliver::run_model_check_command(&fixture("epr-fhir-exchange.model.yaml"), &[])
-        .expect("a model spanning two independently-loaded schemas should check cleanly");
+    // epr-fhir-exchange.model.yaml names both schemas by id in its own
+    // schemas:, and they sit beside it — no flags needed at all.
+    let summary =
+        gulliver::run_model_check_command(&fixture("epr-fhir-exchange.model.yaml"), &[], &[])
+            .expect("a model spanning two independently-loaded schemas should check cleanly");
     assert_eq!(summary.model_id, "epr-fhir-exchange");
     assert_eq!(
         summary.schema_ids,
@@ -68,25 +60,23 @@ fn using_a_prefix_from_a_schema_this_model_never_named_is_reported() {
     // a prefix here, it resolves to the ordinary unresolved-placeholder
     // path (see model_compile.rs), reported downstream the same way any
     // undeclared type is.
-    let temp_dir = std::env::temp_dir();
-    let path = temp_dir.join("gulliver_multi_schema_test_undeclared_prefix.yaml");
-    let yaml = format!(
+    let path = write_in(
+        &scratch(),
+        "undeclared-fhir-prefix.model.yaml",
         "\
 id: undeclared-fhir-prefix
-namespace: \"https://example.org/undeclared-fhir-prefix#\"
-schemas: [{:?}]
+schemas: [default:@archlang-epr]
 elements:
   - id: patient-jones
     type: fhir:Patient
     properties:
       name: [\"Jones\"]
 ",
-        format!("default:{}", fixture_str("archlang-epr.schema.yaml"))
     );
-    std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[])
-        .expect_err("a type qualified under a prefix this model never declared should fail");
+    let diagnostics =
+        gulliver::run_model_check_command(&path, &[fixture_str("archlang-epr.schema.yaml")], &[])
+            .expect_err("a type qualified under a prefix this model never declared should fail");
     assert!(
         diagnostics
             .diagnostics
@@ -105,13 +95,12 @@ fn endpoint_typed_under_the_wrong_schema_is_reported() {
     // Note this is a wrong *use*, not a missing capability: a relationship
     // genuinely may cross schemas when a profile imports both and declares
     // it so — see `tests/profile_command.rs`.
-    let temp_dir = std::env::temp_dir();
-    let path = temp_dir.join("gulliver_multi_schema_test_cross_boundary.yaml");
-    let yaml = format!(
+    let path = write_in(
+        &scratch(),
+        "cross-boundary.model.yaml",
         "\
 id: cross-boundary
-namespace: \"https://example.org/cross-boundary#\"
-schemas: [{:?}, {:?}]
+schemas: [default:@archlang-epr, fhir:@fhir-lite]
 elements:
   - id: epr-system
     type: ApplicationComponent
@@ -127,13 +116,17 @@ relationships:
     source: epr-system
     target: patient-jones
 ",
-        format!("default:{}", fixture_str("archlang-epr.schema.yaml")),
-        format!("fhir:{}", fixture_str("fhir-lite.schema.yaml"))
     );
-    std::fs::write(&path, yaml).unwrap();
 
-    let diagnostics = gulliver::run_model_check_command(&path, &[])
-        .expect_err("a relationship endpoint typed under the wrong schema should fail");
+    let diagnostics = gulliver::run_model_check_command(
+        &path,
+        &[
+            fixture_str("archlang-epr.schema.yaml"),
+            fixture_str("fhir-lite.schema.yaml"),
+        ],
+        &[],
+    )
+    .expect_err("a relationship endpoint typed under the wrong schema should fail");
     assert!(
         diagnostics
             .diagnostics

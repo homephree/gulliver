@@ -27,7 +27,7 @@
 
 id: hospital-epr
 namespace: "https://example.org/hospital-epr#"
-schemas: [default:archlang-epr.schema.yaml, fhir:fhir-lite.schema.yaml, prof:interface-profile.schema.yaml]
+schemas: [default:@archlang-epr, fhir:@fhir-lite, prof:@interface-profile]
 
 elements:
   # --- Application layer (archlang) ---

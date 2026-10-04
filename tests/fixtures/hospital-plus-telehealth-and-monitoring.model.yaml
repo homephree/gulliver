@@ -7,9 +7,8 @@
 # `--model hospital-plus-telehealth.model.yaml --model hospital-baseline.model.yaml`
 # supplied.
 id: hospital-plus-telehealth-and-monitoring
-namespace: "https://example.org/hospital#"
-schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-plus-telehealth.model.yaml]
+schemas: [default:@archlang-lite]
+imports: [tele:@hospital-plus-telehealth, base:@hospital-baseline]
 log:
   - "imported hospital-plus-telehealth"
   - "added remote-monitoring, realising summary-service"
@@ -24,4 +23,4 @@ relationships:
   - id: monitoring-realises-service
     type: realization
     source: remote-monitoring
-    target: summary-service
+    target: base:summary-service

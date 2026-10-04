@@ -6,6 +6,6 @@
 # catch a bad label here.
 id: hospital-retract-unknown-label
 namespace: "https://example.org/retract-unknown-label#"
-schemas: [default:archlang-lite.schema.yaml]
-imports: [baseline:hospital-baseline.model.yaml]
+schemas: [default:@archlang-lite]
+imports: [baseline:@hospital-baseline]
 retract: [ghost:something]

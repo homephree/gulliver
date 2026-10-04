@@ -69,12 +69,11 @@ struct SchemaArgs {
     /// it's given — there's nothing else `schema` can do yet.
     #[arg(long)]
     check: bool,
-    /// Schemas this one declares in `imports:` (repeatable) — a file, or a
-    /// directory of `.yaml`/`.yml`/`.ttl`/`.turtle` files (not recursive).
-    /// Loaded so its references resolve; only the schema at `path` is
-    /// reported on.
-    #[arg(long = "schema")]
-    imports: Vec<String>,
+    /// Where to find the schemas this one imports by id — a file, a
+    /// directory (its `*.schema.*`/`*.model.*` files) or a glob (`*`, `?`,
+    /// `**`); repeatable. The directory of `path` is always searched too.
+    #[arg(long)]
+    library: Vec<String>,
 }
 
 #[derive(Args)]
@@ -90,12 +89,14 @@ struct ModelArgs {
     /// file's path.
     #[arg(long)]
     test: Option<String>,
-    /// Schemas to check against — a file, or a directory of
-    /// `.yaml`/`.yml`/`.ttl`/`.turtle` files (not recursive). Only matters
-    /// for a hand-authored `.ttl`/`.turtle` model, which has no `schemas:`
-    /// field of its own to declare this in; a YAML model already supplies
-    /// everything it needs directly and normally needs this flag for
-    /// nothing.
+    /// Where to find the schemas and models this one names by id — a file,
+    /// a directory (its `*.schema.*`/`*.model.*` files) or a glob (`*`, `?`,
+    /// `**`); repeatable. The directory of `path` is always searched too.
+    #[arg(long)]
+    library: Vec<String>,
+    /// A schema id to check against, in addition to those the model names
+    /// (repeatable). Only matters for a hand-authored `.ttl`/`.turtle`
+    /// model, which has no `schemas:` field of its own to declare this in.
     #[arg(long = "schema")]
     schemas: Vec<String>,
 }
@@ -111,7 +112,11 @@ struct ViewArgs {
     /// haven't built a session around.
     #[arg(short, long)]
     own: bool,
-    /// Schemas to check against — same meaning as `model`'s own
+    /// Where to find what the model names by id — same meaning as `model`'s
+    /// own `--library`.
+    #[arg(long)]
+    library: Vec<String>,
+    /// A schema id to check against — same meaning as `model`'s own
     /// `--schema`; only matters for a hand-authored `.ttl` model.
     #[arg(long = "schema")]
     schemas: Vec<String>,
@@ -191,8 +196,8 @@ enum ConvertTarget {
         path: String,
     },
     /// Compile a model straight to Turtle text. Needs no `--schema` —
-    /// conversion resolves `type:` references against the model's own
-    /// `prefixes`, not a loaded schema.
+    /// conversion resolves `type:` references against the namespaces of the
+    /// schemas the model names, not a loaded schema.
     Model {
         /// Path to a model file (.yaml/.yml/.json).
         path: String,
@@ -202,7 +207,7 @@ enum ConvertTarget {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Schema(args) => run_schema_check(&args.path, &args.imports),
+        Command::Schema(args) => run_schema_check(&args.path, &args.library),
         Command::Model(args) => {
             if let Some(fixture) = &args.test {
                 println!(
@@ -213,7 +218,7 @@ fn main() -> ExitCode {
             // `--check` is the default action — it only needs to be
             // skipped when `--test` was given on its own (test-only).
             if args.check || args.test.is_none() {
-                run_model_check(&args.path, &args.schemas)
+                run_model_check(&args.path, &args.library, &args.schemas)
             } else {
                 ExitCode::SUCCESS
             }
@@ -254,8 +259,8 @@ fn main() -> ExitCode {
 /// pipeline, then prints whichever of the two outcomes came back as YAML,
 /// mapping it to a process exit code. This is the only place a
 /// `Schema`/diagnostic pair gets rendered to text.
-fn run_schema_check(path: &str, imports: &[String]) -> ExitCode {
-    match gulliver::run_schema_command(Path::new(path), imports) {
+fn run_schema_check(path: &str, library: &[String]) -> ExitCode {
+    match gulliver::run_schema_command(Path::new(path), library) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
             ExitCode::SUCCESS
@@ -269,11 +274,11 @@ fn run_schema_check(path: &str, imports: &[String]) -> ExitCode {
 
 /// CLI entry point for `gulliver model <path> --check`: same pattern as
 /// `run_schema_check` — run the library pipeline, print whichever outcome
-/// came back as YAML, map it to an exit code. `--model` is gone entirely
-/// (a model's own `imports:` replaces it); `--schema` survives narrowly,
-/// for `.ttl`/`.turtle` models with no `schemas:` field of their own.
-fn run_model_check(path: &str, schemas: &[String]) -> ExitCode {
-    match gulliver::run_model_check_command(Path::new(path), schemas) {
+/// came back as YAML, map it to an exit code. `--library` says where ids are
+/// found; `--schema <id>` is for `.ttl`/`.turtle` models with no `schemas:`
+/// field of their own.
+fn run_model_check(path: &str, library: &[String], schemas: &[String]) -> ExitCode {
+    match gulliver::run_model_check_command(Path::new(path), library, schemas) {
         Ok(summary) => {
             print!("{}", render_yaml(&summary));
             ExitCode::SUCCESS
@@ -311,6 +316,7 @@ fn run_view(args: &ViewArgs) -> ExitCode {
     run_convert(gulliver::run_view_command(
         Path::new(&args.path),
         &gulliver::ViewOptions {
+            library: args.library.clone(),
             schemas: args.schemas.clone(),
             own: args.own,
             types: args.types.clone(),
