@@ -1,4 +1,4 @@
-# Hand-authored Turtle equivalent of hospital-baseline.yaml — proves a
+# Hand-authored Turtle equivalent of hospital-baseline.model.yaml — proves a
 # .ttl model (no schemas: field to declare anything in) can still be
 # checked via `gulliver model <path> --schema <schema>`, the one
 # remaining reason that flag exists (see "ttl-model.md").

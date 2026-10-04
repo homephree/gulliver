@@ -4,5 +4,5 @@
 id: hospital-retract-nothing-matching
 namespace: "https://example.org/hospital#"
 schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-baseline.yaml]
+imports: [hospital-baseline.model.yaml]
 retract: [does-not-exist]

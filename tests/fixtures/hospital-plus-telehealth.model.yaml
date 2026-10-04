@@ -1,17 +1,17 @@
-# A change set on top of `hospital-baseline.yaml` (Phase 5): imports it by
+# A change set on top of `hospital-baseline.model.yaml` (Phase 5): imports it by
 # id — not by re-declaring any of its elements — and adds one new
 # `ApplicationComponent`, `telehealth-portal`, whose `realization`
 # relationship targets `cap-integrated-record`. That target element is
-# declared only in `hospital-baseline.yaml`'s own graph: it exists here
+# declared only in `hospital-baseline.model.yaml`'s own graph: it exists here
 # purely because `imports:` composes the baseline's *data* into this
 # model's view before checking, not merely its presence (contrast a
 # model's `imports:` of a *schema*, which is presence-only — see
 # `docs/yaml-model.md` and `dev_log/PHASE-5.md`). Checked with
-# `--model hospital-baseline.yaml` supplied alongside this file.
+# `--model hospital-baseline.model.yaml` supplied alongside this file.
 id: hospital-plus-telehealth
 namespace: "https://example.org/hospital#"
 schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-baseline.yaml]
+imports: [hospital-baseline.model.yaml]
 log:
   - "imported hospital-baseline"
   - "added telehealth-portal, realising cap-integrated-record"

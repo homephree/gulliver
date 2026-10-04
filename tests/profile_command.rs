@@ -5,7 +5,7 @@
 //! The fixtures under test layer as: `archlang-epr.schema.yaml` and
 //! `fhir-lite.schema.yaml` are self-contained base vocabularies;
 //! `interface-profile.schema.yaml` imports both and declares only rules;
-//! `hospital-epr.yaml` imports the profile and holds the bindings.
+//! `hospital-epr.model.yaml` imports the profile and holds the bindings.
 
 use std::path::{Path, PathBuf};
 
@@ -83,9 +83,9 @@ fn cross_schema_relationship_endpoints_resolve_through_imports() {
 
 #[test]
 fn implementation_model_checks_cleanly_against_the_profile() {
-    // hospital-epr.yaml names all three schemas directly in its own
+    // hospital-epr.model.yaml names all three schemas directly in its own
     // schemas: — no --schema flag needed at all.
-    let summary = gulliver::run_model_check_command(&fixture("hospital-epr.yaml"), &[])
+    let summary = gulliver::run_model_check_command(&fixture("hospital-epr.model.yaml"), &[])
         .expect("the EPR model should conform to the profile and both base schemas");
     assert_eq!(summary.model_id, "hospital-epr");
     assert_eq!(summary.element_count, 8);
@@ -94,7 +94,7 @@ fn implementation_model_checks_cleanly_against_the_profile() {
 
 #[test]
 fn model_reports_a_transitively_required_schema_that_was_not_supplied() {
-    // hospital-epr.yaml now names every schema it needs directly (Phase 5),
+    // hospital-epr.model.yaml now names every schema it needs directly (Phase 5),
     // so it no longer demonstrates a *missing* transitive import — this
     // instead uses a minimal model naming only interface-profile.schema.yaml
     // (needing no arch:/fhir: prefix itself, so no elements at all): the

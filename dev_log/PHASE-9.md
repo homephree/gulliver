@@ -9,7 +9,7 @@ silently.
 
 Today a model reaches a schema or another model **by path**
 (`schemas: [default:../archlang/archlang-lite.schema.yaml]`,
-`imports: [baseline:hospital-baseline.yaml]`). That is fine for a handful of
+`imports: [baseline:hospital-baseline.model.yaml]`). That is fine for a handful of
 fixtures and wrong for real resources:
 
 - A large standard (FHIR R4, ArchiMate) is many files, and a path-spelled

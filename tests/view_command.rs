@@ -29,7 +29,10 @@ fn count_edges(path: &str, options: ViewOptions) -> usize {
 
 #[test]
 fn a_view_includes_everything_the_model_imports_by_default() {
-    let ids = node_ids("hospital-plus-telehealth.yaml", ViewOptions::default());
+    let ids = node_ids(
+        "hospital-plus-telehealth.model.yaml",
+        ViewOptions::default(),
+    );
     assert!(ids.contains(&"telehealth-portal".to_string()), "its own");
     assert!(
         ids.contains(&"summary-service".to_string()),
@@ -40,7 +43,7 @@ fn a_view_includes_everything_the_model_imports_by_default() {
 #[test]
 fn own_draws_only_the_file_itself() {
     let ids = node_ids(
-        "hospital-plus-telehealth.yaml",
+        "hospital-plus-telehealth.model.yaml",
         ViewOptions {
             own: true,
             ..ViewOptions::default()
@@ -52,10 +55,13 @@ fn own_draws_only_the_file_itself() {
 
 #[test]
 fn a_models_retractions_are_not_drawn() {
-    // hospital-minus-clinician.yaml retracts `ambulance-clinician` and the
+    // hospital-minus-clinician.model.yaml retracts `ambulance-clinician` and the
     // `serving-1` relationship that ends at it — `check` validates the
     // view without them, so `view` must draw it without them too.
-    let ids = node_ids("hospital-minus-clinician.yaml", ViewOptions::default());
+    let ids = node_ids(
+        "hospital-minus-clinician.model.yaml",
+        ViewOptions::default(),
+    );
     assert!(!ids.contains(&"ambulance-clinician".to_string()), "{ids:?}");
     assert!(
         ids.contains(&"paramedic-clinician".to_string()),
@@ -75,7 +81,10 @@ fn a_type_filter_keeps_matching_elements_and_only_edges_between_them() {
     };
     // `ApplicationComponent` extends `Capability` in archlang-lite, so
     // naming the base type also keeps the stereotype's instances.
-    let ids = node_ids("hospital-plus-telehealth.yaml", options(&["Capability"]));
+    let ids = node_ids(
+        "hospital-plus-telehealth.model.yaml",
+        options(&["Capability"]),
+    );
     assert!(ids.contains(&"cap-integrated-record".to_string()));
     assert!(
         ids.contains(&"telehealth-portal".to_string()),
@@ -86,12 +95,12 @@ fn a_type_filter_keeps_matching_elements_and_only_edges_between_them() {
     // serving: BusinessService -> BusinessActor. Keep only the actor and
     // the relationship has lost an end, so it goes too.
     assert_eq!(
-        count_edges("hospital-baseline.yaml", options(&["BusinessActor"])),
+        count_edges("hospital-baseline.model.yaml", options(&["BusinessActor"])),
         0
     );
     assert_eq!(
         count_edges(
-            "hospital-baseline.yaml",
+            "hospital-baseline.model.yaml",
             options(&["BusinessActor", "BusinessService"])
         ),
         1
@@ -102,7 +111,7 @@ fn a_type_filter_keeps_matching_elements_and_only_edges_between_them() {
 fn no_type_drops_the_type_line_from_diagrams_but_not_from_text() {
     let render = |format, no_type| {
         run_view_command(
-            &fixture("hospital-baseline.yaml"),
+            &fixture("hospital-baseline.model.yaml"),
             &ViewOptions {
                 format,
                 no_type,

@@ -1,5 +1,5 @@
 # Names no `schemas:` of its own at all — a pure composition on top of
-# `hospital-baseline.yaml`, which already supplies (and is checked
+# `hospital-baseline.model.yaml`, which already supplies (and is checked
 # against) its own default schema. Adds no elements/relationships of its
 # own, so it has no bare `type:` that would ever need a default to
 # resolve against. See `a_model_naming_no_schemas_of_its_own_is_not_rejected`
@@ -9,4 +9,4 @@
 # nothing here that would want a distinct identity anyway.
 id: schemas-empty-pure-import
 namespace: "https://example.org/hospital#"
-imports: [hospital-baseline.yaml]
+imports: [hospital-baseline.model.yaml]

@@ -1,6 +1,6 @@
 //! Integration tests proving a model can use two independently-authored
 //! schemas at once, each named directly in its own `schemas:` — the
-//! EPR/FHIR exchange fixture in `tests/fixtures/epr-fhir-exchange.yaml`.
+//! EPR/FHIR exchange fixture in `tests/fixtures/epr-fhir-exchange.model.yaml`.
 //! See that fixture's own header comment for what it deliberately does
 //! *not* attempt (a relationship crossing the archlang/FHIR boundary
 //! directly) and why.
@@ -43,9 +43,9 @@ fn fhir_lite_schema_loads_cleanly_on_its_own() {
 
 #[test]
 fn model_spanning_two_schemas_checks_cleanly_against_both() {
-    // epr-fhir-exchange.yaml names both schemas directly in its own
+    // epr-fhir-exchange.model.yaml names both schemas directly in its own
     // schemas: — no --schema flag needed at all.
-    let summary = gulliver::run_model_check_command(&fixture("epr-fhir-exchange.yaml"), &[])
+    let summary = gulliver::run_model_check_command(&fixture("epr-fhir-exchange.model.yaml"), &[])
         .expect("a model spanning two independently-loaded schemas should check cleanly");
     assert_eq!(summary.model_id, "epr-fhir-exchange");
     assert_eq!(

@@ -22,7 +22,7 @@ to remove.
 **A model is a change set with nothing retracted.** Not analogous to one —
 literally one, once `imports:` composes data and an optional `retract:`
 exists. There is no separate `ChangeSet` type, no second file format, no
-second resolver. `tests/fixtures/hospital-baseline.yaml` — a single graph,
+second resolver. `tests/fixtures/hospital-baseline.model.yaml` — a single graph,
 no imports, no retractions — is simply the degenerate case of the same
 struct this phase produces, and needs no change to keep validating exactly
 as it does today.
@@ -151,7 +151,7 @@ command line already. `--model` is gone entirely (a model's own
 `imports:` couldn't). `--schema` survives, narrowly: a hand-authored
 `.ttl`/`.turtle` model has no `schemas:` field of its own to declare
 anything in, so it's the only mechanism such a model has —
-`tests/fixtures/hospital-baseline.ttl` is the fixture proving it still
+`tests/fixtures/hospital-baseline.model.ttl` is the fixture proving it still
 works. `gulliver model convert` stays a separate subcommand (its output,
 raw Turtle, is a different shape entirely, not a check outcome).
 `run_model_check_command`/`ArchitectureStore::load_models` shed the
@@ -187,7 +187,7 @@ in one pass:
   `model::derive_import_labels` and `model_compile::resolved_endpoint`.
   A label only reaches a *direct* `imports:` entry (one hop) — see
   "yaml-model.md"'s `imports:` section for the worked example
-  (`tests/fixtures/hospital-qualified-change-set.yaml`).
+  (`tests/fixtures/hospital-qualified-change-set.model.yaml`).
 
 Every existing fixture's `schemas:` list was migrated to the new grammar
 (mechanical — add `default`/keep each entry's existing label); no
@@ -260,7 +260,7 @@ the header of what it's given, it does not walk a named schema's own
 profile can still rely on the profile's own schema-level closure for
 *checking* purposes, but gets no prefix from anything the profile merely
 imports; the moment the model itself writes a type under that prefix, it
-has to name that schema too. `tests/fixtures/hospital-epr.yaml` is the
+has to name that schema too. `tests/fixtures/hospital-epr.model.yaml` is the
 worked example — see `docs/yaml-model.md`'s "What `schemas:` does,
 precisely".
 
@@ -295,8 +295,8 @@ change set introduces itself. This isn't a bug to fix — it's the same
 "resolution is pure string concatenation, never a search" principle
 `CLAUDE.md` already states for `type:` references, just now visible for
 `source`/`target` too. Documented in `docs/yaml-model.md`, and demonstrated
-in `tests/fixtures/hospital-plus-telehealth.yaml`, which deliberately
-shares `hospital-baseline.yaml`'s namespace.
+in `tests/fixtures/hospital-plus-telehealth.model.yaml`, which deliberately
+shares `hospital-baseline.model.yaml`'s namespace.
 
 **Follow-up, later this same session:** the resolution rule above is
 still exactly right and unchanged — what was missing was catching the
@@ -309,7 +309,7 @@ to discover "you forgot to label this import." `derive_import_labels`
 now reads every unlabeled entry's own `namespace` too and rejects a
 mismatch eagerly, at load time, mirroring `schemas:`'s own `default`
 requirement — see `docs/yaml-model.md`'s `imports:` section and
-`tests/fixtures/hospital-mismatched-namespace.yaml`.
+`tests/fixtures/hospital-mismatched-namespace.model.yaml`.
 
 **Second follow-up, same session:** the `"<label> <path>"`/`"<default|
 label> <path>"` grammar above (space-separated) turned out to have a

@@ -16,9 +16,9 @@ fn fixture_str(name: &str) -> String {
 
 #[test]
 fn conformant_model_checks_cleanly_against_its_schema() {
-    // hospital-baseline.yaml names its own schema directly — no --schema
+    // hospital-baseline.model.yaml names its own schema directly — no --schema
     // flag needed at all.
-    let summary = gulliver::run_model_check_command(&fixture("hospital-baseline.yaml"), &[])
+    let summary = gulliver::run_model_check_command(&fixture("hospital-baseline.model.yaml"), &[])
         .expect("a conformant model should check cleanly");
     assert_eq!(summary.model_id, "hospital-baseline");
     assert_eq!(summary.schema_ids, vec!["archlang-lite".to_string()]);
@@ -31,7 +31,7 @@ fn a_turtle_model_needs_schema_supplied_via_flag() {
     // A hand-authored .ttl model has no schemas: field to declare this in
     // — --schema is the only mechanism it has (see "ttl-model.md").
     let summary = gulliver::run_model_check_command(
-        &fixture("hospital-baseline.ttl"),
+        &fixture("hospital-baseline.model.ttl"),
         &[fixture_str("archlang-lite.schema.yaml")],
     )
     .expect("a .ttl model should check cleanly once given a schema via --schema");
@@ -52,7 +52,7 @@ fn a_turtle_model_needs_schema_supplied_via_flag() {
 #[test]
 fn non_conforming_model_is_reported_as_diagnostics() {
     let diagnostics = gulliver::run_model_check_command(
-        &fixture("hospital-broken.yaml"),
+        &fixture("hospital-broken.model.yaml"),
         &[fixture_str("archlang-lite.schema.yaml")],
     )
     .expect_err("a non-conforming model should fail");

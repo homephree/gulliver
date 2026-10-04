@@ -5,7 +5,7 @@
 id: diamond-top
 namespace: "https://example.org/diamond#"
 schemas: [default:archlang-lite.schema.yaml]
-imports: [diamond-branch-b.yaml, diamond-branch-c.yaml]
+imports: [diamond-branch-b.model.yaml, diamond-branch-c.model.yaml]
 
 elements:
   - id: top-widget

@@ -9,7 +9,7 @@ skip the YAML step entirely.
 ## `id` — a gap worth knowing about
 
 Like a Turtle schema, a Turtle model carries no `id` field of its own —
-Gulliver takes it from the filename (`hospital-baseline.ttl` → id
+Gulliver takes it from the filename (`hospital-baseline.model.ttl` → id
 `hospital-baseline`).
 
 ## Elements

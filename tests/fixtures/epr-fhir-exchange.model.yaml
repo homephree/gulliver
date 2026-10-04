@@ -7,13 +7,13 @@
 # chose for it (`fhir`), not one borrowed from fhir-lite's own header. Needs
 # no `--schema` flag at all:
 #
-#   gulliver model check epr-fhir-exchange.yaml
+#   gulliver model check epr-fhir-exchange.model.yaml
 #
 # This is the *minimal* two-schema case: two vocabularies coexisting in one
 # model, with no schema importing the other, so no relationship crosses
 # between them. For the case where an edge genuinely does cross — a profile
 # importing both and declaring rules about how they connect — see
-# `interface-profile.schema.yaml` and `hospital-epr.yaml`, added when `imports:`
+# `interface-profile.schema.yaml` and `hospital-epr.model.yaml`, added when `imports:`
 # landed.
 
 id: epr-fhir-exchange

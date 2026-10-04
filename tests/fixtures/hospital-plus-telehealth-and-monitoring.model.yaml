@@ -1,15 +1,15 @@
-# A second change set stacked on top of `hospital-plus-telehealth.yaml`,
-# which itself imports `hospital-baseline.yaml` — proving `imports:`
+# A second change set stacked on top of `hospital-plus-telehealth.model.yaml`,
+# which itself imports `hospital-baseline.model.yaml` — proving `imports:`
 # composition is transitive at the *model* level, the same way it already
 # was for schemas: `remote-monitoring`'s relationship targets
-# `summary-service`, an element declared only in `hospital-baseline.yaml`,
+# `summary-service`, an element declared only in `hospital-baseline.model.yaml`,
 # two import-hops away from this file. Checked with both
-# `--model hospital-plus-telehealth.yaml --model hospital-baseline.yaml`
+# `--model hospital-plus-telehealth.model.yaml --model hospital-baseline.model.yaml`
 # supplied.
 id: hospital-plus-telehealth-and-monitoring
 namespace: "https://example.org/hospital#"
 schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-plus-telehealth.yaml]
+imports: [hospital-plus-telehealth.model.yaml]
 log:
   - "imported hospital-plus-telehealth"
   - "added remote-monitoring, realising summary-service"

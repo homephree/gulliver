@@ -149,18 +149,15 @@ pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocume
     Workspace::new()?.convert_model(path)
 }
 
-/// The REPL/MCP `check <path>` command: auto-detects whether `path` is a
-/// schema or a model file and runs the matching one-shot check — the
-/// unified counterpart to the CLI's separate `gulliver schema`/`gulliver
-/// model`. Detection is by successful parse as a `SchemaSource` (it
-/// requires fields, `version`/`prefix`, a model file doesn't have, so
-/// this is a reliable discriminator for YAML/JSON), not by whether the
-/// *check* passes — so a schema that fails its own check is reported as
-/// that schema's own failure, never silently retried as a model. A
-/// `.ttl`/`.turtle` file has no such structural signal (both kinds parse
-/// as raw text) and defaults to being treated as a model — the
-/// predominant real use for a hand-authored Turtle file in this project
-/// (see `CLAUDE.md`'s dependency table note on `--schema`).
+/// The REPL/MCP `check <path>` command: works out whether `path` is a schema
+/// or a model and runs the matching one-shot check — the unified
+/// counterpart to the CLI's separate `gulliver schema`/`gulliver model`.
+/// The kind comes from the filename (`*.schema.*` / `*.model.*`, which works
+/// for Turtle too). A file with neither infix falls back to whether its
+/// YAML/JSON parses as a schema — decided by that parse, not by whether the
+/// *check* passes, so a schema that fails its own check is reported as that
+/// schema's own failure, never silently retried as a model. A `.ttl` with
+/// neither infix is treated as a model.
 pub fn run_check_command(
     path: &Path,
     schema_paths: &[String],
@@ -190,11 +187,19 @@ pub fn run_describe_command(path: &Path) -> Result<String, DiagnosticDocument> {
     }
 }
 
+/// Schema or model? The filename says (`*.schema.*` / `*.model.*`); only a
+/// file named on the command line that carries neither infix falls back to
+/// whether its YAML/JSON parses as a schema (see `model::files::kind_of`).
 fn looks_like_schema(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|ext| ext.to_str()),
-        Some("yaml" | "yml" | "json")
-    ) && model::files::parse_schema_file(path).is_ok()
+    match model::files::kind_of(path) {
+        Some(kind) => kind == model::files::Kind::Schema,
+        None => {
+            matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("yaml" | "yml" | "json")
+            ) && model::files::parse_schema_file(path).is_ok()
+        }
+    }
 }
 
 /// Everything `view` takes besides the path — one value, shared by the
@@ -548,7 +553,7 @@ mod tests {
     #[test]
     fn view_command_saves_html_to_a_file_instead_of_returning_it() {
         let schema = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/hospital-baseline.yaml");
+            .join("tests/fixtures/hospital-baseline.model.yaml");
         let target = std::env::temp_dir().join("gulliver_lib_test_view.html");
         let _ = std::fs::remove_file(&target);
         let note = run_view_command(
@@ -583,7 +588,7 @@ mod tests {
     #[test]
     fn rendering_is_one_pass_per_format() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/hospital-baseline.yaml");
+            .join("tests/fixtures/hospital-baseline.model.yaml");
         let render = |format| {
             run_view_command(
                 &path,

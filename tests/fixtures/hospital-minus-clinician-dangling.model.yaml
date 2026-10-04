@@ -5,5 +5,5 @@
 id: hospital-minus-clinician-dangling
 namespace: "https://example.org/hospital#"
 schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-baseline.yaml]
+imports: [hospital-baseline.model.yaml]
 retract: [ambulance-clinician]

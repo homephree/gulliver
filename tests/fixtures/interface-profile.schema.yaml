@@ -9,7 +9,7 @@
 #     ApplicationInterface, and may carry a FHIR Bundle. That's UML's
 #     "stereotype «Protocol» extends metaclass Interface": it constrains
 #     what an implementation is allowed to say.
-#   - Not here (the implementation model, e.g. hospital-epr.yaml): the
+#   - Not here (the implementation model, e.g. hospital-epr.model.yaml): the
 #     *binding* — that this particular interface uses that particular
 #     protocol. One profile is reused across many implementation models,
 #     so a binding in the profile would be exactly backwards.

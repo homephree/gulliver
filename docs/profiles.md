@@ -89,7 +89,7 @@ This is the distinction that matters most, and it's easy to get backwards:
   binding in the profile would be exactly backwards.
 
 `tests/fixtures/interface-profile.schema.yaml` and
-`tests/fixtures/hospital-epr.yaml` are a worked pair: the profile says a
+`tests/fixtures/hospital-epr.model.yaml` are a worked pair: the profile says a
 protocol may attach to an interface and carry an IPS Bundle; the EPR model
 says which interface, which protocol, which document.
 
@@ -113,7 +113,7 @@ archlang-epr.schema.yaml        fhir-lite.schema.yaml       base vocabularies, s
                \                      /
               interface-profile.schema.yaml       imports both; declares rules only
                           |
-                  hospital-epr.yaml                names all three; holds bindings
+                  hospital-epr.model.yaml                names all three; holds bindings
 ```
 
 `interface-profile.schema.yaml` imports both base vocabularies at the *schema*
@@ -128,10 +128,10 @@ files it's based on directly, in `schemas:`. Naming a schema there does two
 things at once: it derives this model's own prefix from that schema's
 header, *and* folds that schema into the set `model check` validates
 against — so `--schema` is no longer needed at all for
-`gulliver model hospital-epr.yaml` to run.
+`gulliver model hospital-epr.model.yaml` to run.
 
 The one thing `schemas:` does **not** do is walk a named schema's own
-`imports:` for you. `hospital-epr.yaml` writes `arch:`, `fhir:`, and
+`imports:` for you. `hospital-epr.model.yaml` writes `arch:`, `fhir:`, and
 `prof:`-qualified types directly, so it names all three schemas in its own
 `schemas:` — even though `interface-profile.schema.yaml` already imports two of
 them at the schema level. A model that used *only* the profile's own
@@ -143,7 +143,7 @@ contributing any prefix the model itself needs.
 `imports:` (a genuinely different field) is unrelated to any of this: it's
 what composes *data* from another *model* (Phase 5's change-set
 composition) — a file path, resolved relative to the importing model's
-own directory (there is no `--model` flag at all). So `hospital-epr.yaml`
+own directory (there is no `--model` flag at all). So `hospital-epr.model.yaml`
 could itself become an import target for a change set that adds or
 retracts some of its bindings, just by naming its path in `imports:` —
 that's `imports:`'s job, and only how it resolves has changed.

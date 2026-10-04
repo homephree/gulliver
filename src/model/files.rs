@@ -26,6 +26,58 @@ pub enum ModelFile {
     Turtle { id: String, text: String },
 }
 
+/// Whether a file is a schema or a model. Said by the filename, so it works
+/// the same for Turtle, where nothing in the content could tell:
+/// **`*.schema.yaml`** is a schema and **`*.model.yaml`** a model (likewise
+/// `.yml`, `.json`, `.ttl`, `.turtle`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    Schema,
+    Model,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Schema => "schema",
+            Kind::Model => "model",
+        }
+    }
+}
+
+/// The extensions a schema/model file may have.
+pub const FILE_EXTENSIONS: [&str; 5] = ["yaml", "yml", "json", "ttl", "turtle"];
+
+/// The kind `path`'s name declares, if it declares one: `None` for a file
+/// with neither infix (or an extension we don't read).
+pub fn kind_of(path: &Path) -> Option<Kind> {
+    if !extension(path).is_some_and(|ext| FILE_EXTENSIONS.contains(&ext)) {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    if stem.ends_with(".schema") {
+        Some(Kind::Schema)
+    } else if stem.ends_with(".model") {
+        Some(Kind::Model)
+    } else {
+        None
+    }
+}
+
+/// A file's name without its extension or its kind infix — `hospital.model.ttl`
+/// is `hospital`. A Turtle file has no header to carry an id, so this *is*
+/// its id; a YAML/JSON file states its own.
+pub fn id_stem(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("unnamed");
+    stem.strip_suffix(".schema")
+        .or_else(|| stem.strip_suffix(".model"))
+        .unwrap_or(stem)
+        .to_string()
+}
+
 /// Parses a schema file without caching it — for one-off reads of a file
 /// that isn't part of the session (e.g. `describe schema` on a path never
 /// loaded).
@@ -33,7 +85,7 @@ pub fn parse_schema_file(path: &Path) -> Result<SchemaFile, DiagnosticDocument> 
     match extension(path) {
         Some("yaml" | "yml" | "json") => Ok(SchemaFile::Yaml(Box::new(load(path)?))),
         Some("ttl" | "turtle") => Ok(SchemaFile::Turtle {
-            id: file_stem(path, "schema"),
+            id: id_stem(path),
             text: read_text(path)?,
         }),
         // Read first, as `loader` does, so a missing file says so.
@@ -54,7 +106,7 @@ pub fn parse_model_file(path: &Path) -> Result<ModelFile, DiagnosticDocument> {
     match extension(path) {
         Some("yaml" | "yml" | "json") => Ok(ModelFile::Yaml(Box::new(load(path)?))),
         Some("ttl" | "turtle") => Ok(ModelFile::Turtle {
-            id: file_stem(path, "model"),
+            id: id_stem(path),
             text: read_text(path)?,
         }),
         // Read first, as `loader` does, so a missing file says so.
@@ -120,13 +172,6 @@ fn extension(path: &Path) -> Option<&str> {
     path.extension().and_then(|ext| ext.to_str())
 }
 
-fn file_stem(path: &Path, fallback: &str) -> String {
-    path.file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(fallback)
-        .to_string()
-}
-
 fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, DiagnosticDocument> {
     loader::load_document(path).map_err(|e| single(e.to_string()))
 }
@@ -138,4 +183,36 @@ fn read_text(path: &Path) -> Result<String, DiagnosticDocument> {
 
 fn single(message: impl Into<String>) -> DiagnosticDocument {
     DiagnosticDocument::from_iter([Diagnostic::new(message)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_comes_from_the_infix_and_works_for_turtle_too() {
+        let kind = |name: &str| kind_of(Path::new(name));
+        assert_eq!(kind("archlang.schema.yaml"), Some(Kind::Schema));
+        assert_eq!(kind("hospital.model.yml"), Some(Kind::Model));
+        assert_eq!(kind("a/b/fhir-r4.schema.ttl"), Some(Kind::Schema));
+        assert_eq!(kind("hospital.model.turtle"), Some(Kind::Model));
+        assert_eq!(kind("x.model.json"), Some(Kind::Model));
+        assert_eq!(kind("hospital.yaml"), None, "neither infix");
+        assert_eq!(kind("notes.model.md"), None, "not a file we read");
+        assert_eq!(
+            kind("model.yaml"),
+            None,
+            "`model` alone is a name, not an infix"
+        );
+    }
+
+    #[test]
+    fn a_turtle_files_id_is_its_name_without_infix_or_extension() {
+        assert_eq!(
+            id_stem(Path::new("archlang-lite.schema.ttl")),
+            "archlang-lite"
+        );
+        assert_eq!(id_stem(Path::new("dir/hospital.model.ttl")), "hospital");
+        assert_eq!(id_stem(Path::new("plain.ttl")), "plain");
+    }
 }

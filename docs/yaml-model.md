@@ -19,10 +19,10 @@ schemas: [default:archlang-epr.schema.yaml, fhir:fhir-lite.schema.yaml]
 ```
 
 ```
-gulliver model epr-fhir-exchange.yaml
+gulliver model epr-fhir-exchange.model.yaml
 ```
 
-No flags needed at all — `tests/fixtures/epr-fhir-exchange.yaml` is a
+No flags needed at all — `tests/fixtures/epr-fhir-exchange.model.yaml` is a
 worked example, an EPR's archlang application layer alongside the FHIR
 clinical data behind it, checking cleanly with nothing but its own path on
 the command line. Its own header comment notes the one thing this
@@ -125,7 +125,7 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
 
   ```yaml
   namespace: "https://example.org/my-change-set#"   # doesn't match the baseline's
-  imports: [baseline:hospital-baseline.yaml]
+  imports: [baseline:hospital-baseline.model.yaml]
   retract: [baseline:ambulance-clinician]
 
   relationships:
@@ -138,10 +138,10 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
   A label only reaches a *direct* `imports:` entry, not anything only
   reached transitively through it; two entries in one model choosing the
   same label is rejected the same way a duplicate `schemas:` label is. See
-  `tests/fixtures/hospital-baseline.yaml` and
-  `tests/fixtures/hospital-plus-telehealth.yaml` for a worked pair sharing
+  `tests/fixtures/hospital-baseline.model.yaml` and
+  `tests/fixtures/hospital-plus-telehealth.model.yaml` for a worked pair sharing
   one namespace (the bare-id case), and
-  `tests/fixtures/hospital-qualified-change-set.yaml` for the labeled case
+  `tests/fixtures/hospital-qualified-change-set.model.yaml` for the labeled case
   with two distinct namespaces.
 
   **An unlabeled `imports:` entry whose namespace doesn't match is
@@ -151,7 +151,7 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — Phase 5/6
   a wrong IRI the moment anything referenced it. `derive_import_labels`
   catches this eagerly, at load time (mirroring `schemas:`'s own
   `default`-requirement check): give the import its own label instead —
-  see `tests/fixtures/hospital-mismatched-namespace.yaml` for the
+  see `tests/fixtures/hospital-mismatched-namespace.model.yaml` for the
   rejection and its message.
 
 - **`retract`** — optional, defaults to `[]`. A list of element or
@@ -191,7 +191,7 @@ level — but the moment the model itself writes `type: fhir:Bundle`, it
 must name `fhir-lite.schema.yaml` directly (with its own chosen label,
 here `fhir`), because that label has to come from *somewhere*, and only a
 schema named in *this* model's own `schemas:` is ever consulted for one.
-`tests/fixtures/hospital-epr.yaml` is a worked example naming all three of
+`tests/fixtures/hospital-epr.model.yaml` is a worked example naming all three of
 the schemas it actually writes types under (`archlang-epr.schema.yaml`
 as `default`, `fhir-lite.schema.yaml` as `fhir`,
 `interface-profile.schema.yaml` as `prof`), even though the profile itself
@@ -347,14 +347,14 @@ relationships:
     target: ambulance-clinician
 ```
 
-(This is `tests/fixtures/hospital-baseline.yaml`, checked against
+(This is `tests/fixtures/hospital-baseline.model.yaml`, checked against
 `tests/fixtures/archlang-lite.schema.yaml` from `yaml-schema.md`'s worked example
 — named directly in `schemas:` above, needing no `--schema` at all.)
 
 ## Seeing the result
 
 ```
-gulliver model hospital-baseline.yaml
+gulliver model hospital-baseline.model.yaml
 ```
 
 prints a summary (model id, the schema ids it was checked against, element
@@ -366,7 +366,7 @@ required overall, from `schemas:` (or, for a `.ttl`/`.turtle` model only,
 would be nothing to check conformance against.
 
 To see the actual compiled Turtle instead — e.g. to check how `schemas:`
-resolved into prefixes — use `gulliver convert model hospital-baseline.yaml`,
+resolved into prefixes — use `gulliver convert model hospital-baseline.model.yaml`,
 a separate subcommand (not a flag, since its output is Turtle text, not a
 YAML summary). It needs no `--schema` **flag** either: it does still read
 (never compile or check) each schema `schemas:` names, since that's where

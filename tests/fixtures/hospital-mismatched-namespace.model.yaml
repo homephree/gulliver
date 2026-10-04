@@ -3,10 +3,10 @@
 # bare `source:`/`target:`/`retract:` id always resolves against *this*
 # model's own namespace (pure string concatenation, never a search), so
 # a mismatch here would silently produce a wrong IRI the moment anything
-# actually referenced hospital-baseline.yaml's elements. Fix: give this
-# import its own label instead, as `hospital-qualified-change-set.yaml`
+# actually referenced hospital-baseline.model.yaml's elements. Fix: give this
+# import its own label instead, as `hospital-qualified-change-set.model.yaml`
 # does.
 id: hospital-mismatched-namespace
 namespace: "https://example.org/mismatched-namespace#"
 schemas: [default:archlang-lite.schema.yaml]
-imports: [hospital-baseline.yaml]
+imports: [hospital-baseline.model.yaml]

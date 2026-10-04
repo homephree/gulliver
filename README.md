@@ -21,8 +21,8 @@ change rather than copied from it.
 cargo build --release          # add --features mcp for the MCP server
 
 gulliver schema tests/fixtures/archlang-lite.schema.yaml    # load and check a schema
-gulliver model  tests/fixtures/hospital-baseline.yaml        # check a model against its schemas
-gulliver view   tests/fixtures/hospital-baseline.yaml --serve   # draw it, live, in your browser
+gulliver model  tests/fixtures/hospital-baseline.model.yaml        # check a model against its schemas
+gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it, live, in your browser
 ```
 
 | command | |
