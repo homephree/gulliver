@@ -1,0 +1,655 @@
+//! The library path: *which files* a model's imports may be found in
+//! (`dev_log/PHASE-9.md`).
+//!
+//! An import names an **id**; the library path says where to look. It is an
+//! ordered list of entries — a file, a directory, or a glob (`*`, `?`, `**`)
+//! — and every file it selects is *read* (its header) to learn which id it
+//! declares. Several files may declare one id: they are *parts* of it, and
+//! the id is their union.
+//!
+//! Where the entries come from, first present wins (they replace one
+//! another; they do not add): `--library` flags, else a `gulliver.yaml`
+//! project file found at the nearest ancestor of the working directory
+//! (its `library:` list, relative to itself), else `GULLIVER_LIBRARY` (a
+//! path-list). The directory of the file named on the command line is then
+//! always added as an implicit last entry, so a file with siblings works
+//! with no configuration.
+//!
+//! Because parts union, entries never shadow one another and their order
+//! carries no meaning for results — only for reports.
+
+use crate::diagnostic::{Diagnostic, DiagnosticDocument};
+use crate::loader;
+use crate::model::files::{FileCache, Kind, ModelFile, SchemaFile, kind_of};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Name of the optional project file holding `library:`.
+pub const PROJECT_FILE: &str = "gulliver.yaml";
+/// The environment variable consulted when neither flags nor a project file
+/// supply entries.
+pub const ENV_VAR: &str = "GULLIVER_LIBRARY";
+
+#[derive(Debug, Deserialize)]
+struct ProjectFile {
+    #[serde(default)]
+    library: Vec<String>,
+}
+
+/// Where a library entry came from — for reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Flag,
+    ProjectFile,
+    Environment,
+    /// The directory of the file named on the command line.
+    Implicit,
+}
+
+/// What the caller asks for: the `--library` flags it was given, and the file
+/// named on the command line (whose directory is added, and which is itself
+/// always included, whatever its name).
+#[derive(Debug, Clone, Default)]
+pub struct LibraryRequest {
+    pub flags: Vec<String>,
+    pub root_file: Option<PathBuf>,
+}
+
+/// One resolved entry: the expression as written, where it came from, and
+/// the files it selected (sorted).
+#[derive(Debug, Clone, Serialize)]
+pub struct LibraryEntry {
+    pub expression: String,
+    pub origin: Origin,
+    pub files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Library {
+    pub entries: Vec<LibraryEntry>,
+}
+
+impl Library {
+    /// Resolves the request against the filesystem, relative to `cwd`.
+    pub fn resolve(request: &LibraryRequest, cwd: &Path) -> Result<Library, DiagnosticDocument> {
+        let mut raw: Vec<(String, PathBuf, Origin)> = Vec::new();
+        if !request.flags.is_empty() {
+            for flag in &request.flags {
+                raw.push((flag.clone(), cwd.to_path_buf(), Origin::Flag));
+            }
+        } else if let Some((project, entries)) = find_project_file(cwd)? {
+            let base = project.parent().unwrap_or(Path::new("")).to_path_buf();
+            for entry in entries {
+                raw.push((entry, base.clone(), Origin::ProjectFile));
+            }
+        } else if let Some(value) = std::env::var_os(ENV_VAR) {
+            for path in std::env::split_paths(&value) {
+                if let Some(text) = path.to_str().filter(|text| !text.is_empty()) {
+                    raw.push((text.to_string(), cwd.to_path_buf(), Origin::Environment));
+                }
+            }
+        }
+        let mut entries = Vec::new();
+        for (expression, base, origin) in raw {
+            let files = expand(&expression, &base)?;
+            entries.push(LibraryEntry {
+                expression,
+                origin,
+                files,
+            });
+        }
+        if let Some(root) = &request.root_file {
+            let dir = root
+                .parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut files = directory_files(dir);
+            let root = absolute(root, cwd);
+            if !files.contains(&root) {
+                files.push(root);
+            }
+            files.sort();
+            entries.push(LibraryEntry {
+                expression: dir.display().to_string(),
+                origin: Origin::Implicit,
+                files,
+            });
+        }
+        Ok(Library { entries })
+    }
+
+    /// Every selected file once, in entry order then path order.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for entry in &self.entries {
+            for file in &entry.files {
+                if seen.insert(crate::model::files::canonical(file)) {
+                    out.push(file.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
+fn absolute(path: &Path, cwd: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    }
+}
+
+fn find_project_file(cwd: &Path) -> Result<Option<(PathBuf, Vec<String>)>, DiagnosticDocument> {
+    for dir in cwd.ancestors() {
+        let candidate = dir.join(PROJECT_FILE);
+        if candidate.is_file() {
+            let project: ProjectFile = loader::load_document(&candidate)
+                .map_err(|e| single(format!("{}: {e}", candidate.display())))?;
+            if project.library.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some((candidate, project.library)));
+        }
+    }
+    Ok(None)
+}
+
+/// Expands one entry. A directory selects the kind-infixed files directly in
+/// it; a glob selects what it matches; a file is itself. Anything an entry
+/// *explicitly* selects must carry a kind infix — you asked for it by name,
+/// so a file we can't classify is an error naming it — and an entry that
+/// selects nothing is an error too.
+fn expand(expression: &str, base: &Path) -> Result<Vec<PathBuf>, DiagnosticDocument> {
+    let path = absolute(Path::new(expression), base);
+    let has_glob = expression.contains(['*', '?']);
+    let mut files = if has_glob {
+        glob(&path)
+    } else if path.is_dir() {
+        directory_files(&path)
+    } else if path.is_file() {
+        vec![path.clone()]
+    } else {
+        return Err(single(format!(
+            "library entry {expression:?} does not exist"
+        )));
+    };
+    if files.is_empty() {
+        return Err(single(format!(
+            "library entry {expression:?} selects no schema or model files (a file must be \
+             named `*.schema.<ext>` or `*.model.<ext>`)"
+        )));
+    }
+    if has_glob || path.is_file() {
+        for file in &files {
+            if kind_of(file).is_none() {
+                return Err(single(format!(
+                    "library entry {expression:?} selects {}, which isn't named \
+                     `*.schema.<ext>` or `*.model.<ext>` — say which it is by its name",
+                    file.display()
+                )));
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// The kind-infixed files directly inside `dir` (not recursive).
+fn directory_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && kind_of(path).is_some())
+        .collect();
+    files.sort();
+    files
+}
+
+// ---------------------------------------------------------------------------
+// Globbing — `*` (any run of characters within one path segment), `?` (one
+// character), `**` (any number of directories, including none). A small
+// matcher of our own rather than a crate: this is the whole feature.
+// ---------------------------------------------------------------------------
+
+/// Files matching `pattern` (an absolute path whose segments may contain
+/// wildcards).
+fn glob(pattern: &Path) -> Vec<PathBuf> {
+    let mut root = PathBuf::new();
+    let mut segments: Vec<String> = Vec::new();
+    for component in pattern.components() {
+        let text = component.as_os_str().to_string_lossy().into_owned();
+        if segments.is_empty() && !text.contains(['*', '?']) {
+            root.push(component);
+        } else {
+            segments.push(text);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&root, &segments, &mut out);
+    out
+}
+
+fn walk(dir: &Path, segments: &[String], out: &mut Vec<PathBuf>) {
+    let Some((segment, rest)) = segments.split_first() else {
+        return;
+    };
+    if segment == "**" {
+        // Zero directories…
+        walk(dir, rest, out);
+        // …or descend into each subdirectory and keep going.
+        for sub in children(dir).into_iter().filter(|p| p.is_dir()) {
+            if !is_hidden(&sub) {
+                walk(&sub, segments, out);
+            }
+        }
+        return;
+    }
+    for child in children(dir) {
+        let name = child.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !segment_matches(segment, name) {
+            continue;
+        }
+        if rest.is_empty() {
+            if child.is_file() {
+                out.push(child);
+            }
+        } else if child.is_dir() {
+            walk(&child, rest, out);
+        }
+    }
+}
+
+fn children(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        // `file_type` doesn't follow symlinks, so a link back up the tree
+        // can't make `**` loop.
+        .filter(|entry| entry.file_type().is_ok_and(|ty| !ty.is_symlink()))
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with('.'))
+}
+
+/// Does `name` match one segment `pattern`? Like a shell, a wildcard does
+/// not match a leading `.` unless the pattern itself starts with one.
+fn segment_matches(pattern: &str, name: &str) -> bool {
+    if name.starts_with('.') && !pattern.starts_with('.') {
+        return false;
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    let (mut pi, mut ni) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) && p[pi] != '*' {
+            pi += 1;
+            ni += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ni;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ni = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+// ---------------------------------------------------------------------------
+// The index
+// ---------------------------------------------------------------------------
+
+/// One file's header, as the index sees it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Part {
+    pub path: PathBuf,
+    /// The namespace this file states, if it states one (a Turtle file has no
+    /// header, so never does).
+    pub namespace: Option<String>,
+}
+
+/// Every selected file, grouped by what it declares: `(kind, id)` → parts.
+#[derive(Debug, Clone, Default)]
+pub struct Index {
+    parts: BTreeMap<(Kind, String), Vec<Part>>,
+}
+
+impl Index {
+    /// Reads every file the library selects and groups them by id. A file
+    /// that won't parse is an error naming it — you chose it. Parts of one
+    /// id that state different namespaces are an error naming both.
+    pub fn build(files: &mut FileCache, library: &Library) -> Result<Index, DiagnosticDocument> {
+        let mut index = Index::default();
+        for path in library.files() {
+            let Some(kind) = kind_of(&path) else {
+                continue;
+            };
+            let (id, namespace) = header(files, &path, kind)?;
+            index
+                .parts
+                .entry((kind, id))
+                .or_default()
+                .push(Part { path, namespace });
+        }
+        for ((kind, id), parts) in &index.parts {
+            let stated: Vec<&Part> = parts.iter().filter(|p| p.namespace.is_some()).collect();
+            if let Some(first) = stated.first() {
+                if let Some(other) = stated.iter().find(|p| p.namespace != first.namespace) {
+                    return Err(single(format!(
+                        "{} id {id:?} has parts that disagree on its namespace: {} says {:?}, \
+                         {} says {:?}",
+                        kind.word(),
+                        first.path.display(),
+                        first.namespace.as_deref().unwrap_or(""),
+                        other.path.display(),
+                        other.namespace.as_deref().unwrap_or(""),
+                    )));
+                }
+            }
+        }
+        Ok(index)
+    }
+
+    /// The parts of `id`, in path order.
+    pub fn parts(&self, kind: Kind, id: &str) -> &[Part] {
+        self.parts
+            .get(&(kind, id.to_string()))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = (Kind, &str, &[Part])> {
+        self.parts
+            .iter()
+            .map(|((kind, id), parts)| (*kind, id.as_str(), parts.as_slice()))
+    }
+}
+
+/// A file's `(id, stated namespace)`.
+fn header(
+    files: &mut FileCache,
+    path: &Path,
+    kind: Kind,
+) -> Result<(String, Option<String>), DiagnosticDocument> {
+    Ok(match kind {
+        Kind::Schema => match &*files.schema(path)? {
+            SchemaFile::Yaml(source) => (source.id.clone(), Some(source.namespace.clone())),
+            SchemaFile::Turtle { id, .. } => (id.clone(), None),
+        },
+        Kind::Model => match &*files.model(path)? {
+            ModelFile::Yaml(source) => (source.id.clone(), Some(source.namespace.clone())),
+            ModelFile::Turtle { id, .. } => (id.clone(), None),
+        },
+    })
+}
+
+// ---------------------------------------------------------------------------
+// `gulliver library list`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+pub struct LibraryListing {
+    pub entries: Vec<ListedEntry>,
+    pub ids: Vec<ListedId>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListedEntry {
+    pub expression: String,
+    pub origin: Origin,
+    pub files: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListedId {
+    pub kind: &'static str,
+    pub id: String,
+    pub namespace: Option<String>,
+    pub files: Vec<PathBuf>,
+}
+
+/// What `gulliver library list` prints: the entries and what each selected,
+/// then every id found and the files that make it up.
+pub fn list(request: &LibraryRequest, cwd: &Path) -> Result<LibraryListing, DiagnosticDocument> {
+    let library = Library::resolve(request, cwd)?;
+    let mut files = FileCache::default();
+    let index = Index::build(&mut files, &library)?;
+    Ok(LibraryListing {
+        entries: library
+            .entries
+            .iter()
+            .map(|entry| ListedEntry {
+                expression: entry.expression.clone(),
+                origin: entry.origin.clone(),
+                files: entry.files.len(),
+            })
+            .collect(),
+        ids: index
+            .ids()
+            .map(|(kind, id, parts)| ListedId {
+                kind: kind.word(),
+                id: id.to_string(),
+                namespace: parts.iter().find_map(|p| p.namespace.clone()),
+                files: parts.iter().map(|p| p.path.clone()).collect(),
+            })
+            .collect(),
+    })
+}
+
+fn single(message: impl Into<String>) -> DiagnosticDocument {
+    DiagnosticDocument::from_iter([Diagnostic::new(message)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn temp_dir() -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gulliver-library-test-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(dir: &Path, name: &str, contents: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    const MODEL: &str = "id: {ID}\nnamespace: \"https://example.org/{NS}#\"\n";
+
+    fn model(id: &str, namespace: &str) -> String {
+        MODEL.replace("{ID}", id).replace("{NS}", namespace)
+    }
+
+    #[test]
+    fn segments_match_like_a_shell() {
+        assert!(segment_matches("*.model.yaml", "hospital.model.yaml"));
+        assert!(segment_matches("h?spital*", "hospital-baseline.model.yaml"));
+        assert!(segment_matches("*", "anything"));
+        assert!(!segment_matches("*.model.yaml", "hospital.schema.yaml"));
+        assert!(!segment_matches("a?c", "ac"));
+        assert!(
+            !segment_matches("*", ".hidden"),
+            "a wildcard skips dotfiles"
+        );
+        assert!(segment_matches(".*", ".hidden"));
+        assert!(segment_matches("a*b*c", "aXXbYYc"));
+        assert!(!segment_matches("a*b*c", "aXXbYY"));
+    }
+
+    #[test]
+    fn a_directory_entry_selects_only_kind_infixed_files_and_is_not_recursive() {
+        let dir = temp_dir();
+        write(&dir, "a.model.yaml", &model("a", "a"));
+        write(&dir, "b.schema.yaml", &model("b", "b"));
+        write(&dir, "notes.yaml", "id: ignored\n");
+        write(&dir, "sub/c.model.yaml", &model("c", "c"));
+        let files = expand(dir.to_str().unwrap(), Path::new("")).unwrap();
+        let names: Vec<_> = files
+            .iter()
+            .map(|f| f.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, ["a.model.yaml", "b.schema.yaml"]);
+    }
+
+    #[test]
+    fn globs_cherry_pick_and_double_star_recurses() {
+        let dir = temp_dir();
+        write(&dir, "x/one.model.yaml", &model("one", "one"));
+        write(&dir, "x/deep/two.model.yaml", &model("two", "two"));
+        write(&dir, "y/three.model.yaml", &model("three", "three"));
+        let names = |pattern: &str| -> Vec<String> {
+            expand(pattern, &dir)
+                .unwrap()
+                .iter()
+                .map(|f| f.file_name().unwrap().to_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(names("x/*.model.yaml"), ["one.model.yaml"]);
+        assert_eq!(names("**/*.model.yaml").len(), 3);
+        assert_eq!(names("x/**/*.model.yaml").len(), 2);
+        assert_eq!(names("*/three.model.yaml"), ["three.model.yaml"]);
+    }
+
+    #[test]
+    fn an_entry_that_selects_nothing_or_an_unclassifiable_file_is_an_error() {
+        let dir = temp_dir();
+        write(&dir, "plain.yaml", "id: p\n");
+        let missing = expand("nope", &dir).unwrap_err();
+        assert!(missing.diagnostics[0].message.contains("does not exist"));
+        let unclassified = expand("plain.yaml", &dir).unwrap_err();
+        assert!(unclassified.diagnostics[0].message.contains("plain.yaml"));
+        let empty = expand("*.model.yaml", &dir).unwrap_err();
+        assert!(empty.diagnostics[0].message.contains("selects no"));
+    }
+
+    #[test]
+    fn parts_of_one_id_are_grouped_and_the_root_files_directory_is_implicit() {
+        let dir = temp_dir();
+        let a = write(
+            &dir,
+            "hospital-a.model.yaml",
+            &model("hospital", "hospital"),
+        );
+        write(
+            &dir,
+            "hospital-b.model.yaml",
+            &model("hospital", "hospital"),
+        );
+        write(&dir, "other.model.yaml", &model("other", "other"));
+        let library = Library::resolve(
+            &LibraryRequest {
+                flags: vec![],
+                root_file: Some(a),
+            },
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(library.entries.len(), 1);
+        assert_eq!(library.entries[0].origin, Origin::Implicit);
+        let mut cache = FileCache::default();
+        let index = Index::build(&mut cache, &library).unwrap();
+        assert_eq!(index.parts(Kind::Model, "hospital").len(), 2);
+        assert_eq!(index.parts(Kind::Model, "other").len(), 1);
+        assert_eq!(
+            index.parts(Kind::Schema, "hospital").len(),
+            0,
+            "kinds are separate"
+        );
+    }
+
+    #[test]
+    fn parts_that_disagree_on_namespace_are_an_error_naming_both() {
+        let dir = temp_dir();
+        write(&dir, "a.model.yaml", &model("hospital", "one"));
+        write(&dir, "b.model.yaml", &model("hospital", "two"));
+        let library = Library::resolve(
+            &LibraryRequest {
+                flags: vec![dir.to_str().unwrap().to_string()],
+                root_file: None,
+            },
+            &dir,
+        )
+        .unwrap();
+        let error = Index::build(&mut FileCache::default(), &library).unwrap_err();
+        let message = &error.diagnostics[0].message;
+        assert!(message.contains("a.model.yaml") && message.contains("b.model.yaml"));
+        assert!(message.contains("disagree on its namespace"));
+    }
+
+    #[test]
+    fn a_selected_file_that_does_not_parse_is_an_error_naming_it() {
+        let dir = temp_dir();
+        write(&dir, "broken.model.yaml", "::: not yaml :::");
+        let library = Library::resolve(
+            &LibraryRequest {
+                flags: vec![dir.to_str().unwrap().to_string()],
+                root_file: None,
+            },
+            &dir,
+        )
+        .unwrap();
+        let error = Index::build(&mut FileCache::default(), &library).unwrap_err();
+        assert!(error.diagnostics[0].message.contains("broken.model.yaml"));
+    }
+
+    #[test]
+    fn flags_replace_the_project_file_which_replaces_the_environment() {
+        let dir = temp_dir();
+        write(&dir, "proj/gulliver.yaml", "library: [lib]\n");
+        write(&dir, "proj/lib/p.model.yaml", &model("p", "p"));
+        write(&dir, "flagged/f.model.yaml", &model("f", "f"));
+        let proj = dir.join("proj");
+
+        // Project file: found from the working directory, entries relative to it.
+        let from_project = Library::resolve(&LibraryRequest::default(), &proj).unwrap();
+        assert_eq!(from_project.entries[0].origin, Origin::ProjectFile);
+        assert_eq!(from_project.files().len(), 1);
+
+        // …and also from a subdirectory (nearest ancestor).
+        std::fs::create_dir_all(proj.join("deeper")).unwrap();
+        let nested = Library::resolve(&LibraryRequest::default(), &proj.join("deeper")).unwrap();
+        assert_eq!(nested.entries[0].origin, Origin::ProjectFile);
+
+        // A flag replaces it.
+        let flagged = Library::resolve(
+            &LibraryRequest {
+                flags: vec![dir.join("flagged").to_str().unwrap().to_string()],
+                root_file: None,
+            },
+            &proj,
+        )
+        .unwrap();
+        assert_eq!(flagged.entries.len(), 1);
+        assert_eq!(flagged.entries[0].origin, Origin::Flag);
+        assert!(flagged.files()[0].ends_with("f.model.yaml"));
+    }
+}

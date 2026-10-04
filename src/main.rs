@@ -36,6 +36,12 @@ enum Command {
         target: ConvertTarget,
     },
 
+    /// Inspect the library path — the files imports are found in.
+    Library {
+        #[command(subcommand)]
+        action: LibraryAction,
+    },
+
     /// Enter an interactive prompt for `check`/`describe`/`view` — the
     /// same read-only commands as `mcp`, typed one at a time (Roadmap
     /// item 7).
@@ -161,6 +167,20 @@ struct ViewArgs {
 }
 
 #[derive(Subcommand)]
+enum LibraryAction {
+    /// List the library path's entries, and every id found with the files
+    /// that make it up. With no `--library`, uses `gulliver.yaml`'s
+    /// `library:` (nearest ancestor of the working directory), else
+    /// `GULLIVER_LIBRARY`.
+    List {
+        /// A file, a directory (its `*.schema.*`/`*.model.*` files), or a glob
+        /// (`*`, `?`, `**`) — repeatable.
+        #[arg(long)]
+        library: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum ConvertTarget {
     /// Compile a schema straight to Turtle text. Prints the Turtle
     /// itself, not a YAML summary — pipe or redirect it to save as a
@@ -199,6 +219,9 @@ fn main() -> ExitCode {
             }
         }
         Command::View(args) => run_view(&args),
+        Command::Library { action } => match action {
+            LibraryAction::List { library } => run_convert(gulliver::run_library_list(&library)),
+        },
         Command::Convert { target } => match target {
             ConvertTarget::Schema { path } => {
                 run_convert(gulliver::run_convert_schema_command(Path::new(&path)))

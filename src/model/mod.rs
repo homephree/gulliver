@@ -16,6 +16,7 @@
 pub mod change_set;
 pub mod checks;
 pub mod files;
+pub mod library;
 pub mod model_compile;
 pub mod model_source;
 pub mod schema_source;

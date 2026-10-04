@@ -202,6 +202,22 @@ fn looks_like_schema(path: &Path) -> bool {
     }
 }
 
+/// `gulliver library list`: the library path's entries (and where each came
+/// from), then every id found and the files that make it up — which is how
+/// a stale file anywhere on the path becomes visible.
+pub fn run_library_list(flags: &[String]) -> Result<String, DiagnosticDocument> {
+    let cwd = std::env::current_dir()
+        .map_err(|e| single(format!("can't read the working directory: {e}")))?;
+    let listing = model::library::list(
+        &model::library::LibraryRequest {
+            flags: flags.to_vec(),
+            root_file: None,
+        },
+        &cwd,
+    )?;
+    Ok(render_yaml(&listing))
+}
+
 /// Everything `view` takes besides the path — one value, shared by the
 /// CLI, the REPL and MCP.
 #[derive(Debug, Clone, Default)]
