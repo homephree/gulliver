@@ -30,6 +30,7 @@ design/history document is in `dev_log/` — see "Documentation layout" below.)
 - `dev_log/PHASE-5.md` — model composition: `imports:`, `retract:`, labels (done)
 - `dev_log/PHASE-8.md` — views: scope, selection, formats, `--live`/`--serve`
   (done; its 8b was superseded by dropping the session)
+- `dev_log/PHASE-9.md` — library path and id-based imports (designed, not built)
 - `dev_log/graph_wrapper_design.md`, `dev_log/RDF_and_ARROW.md` — earlier
   design notes on the graph wrapper and a possible Arrow/simulation path
 
@@ -308,7 +309,7 @@ command *for checking a schema against a model file list* — that's what
 `model check` used to mean before the "tidy up" pass below collapsed it
 into the bare `model <path>` shape; loading and checking a model happens
 in one step either way, mirroring `gulliver schema`'s own load-and-check
-shape. `model test` (Roadmap item 9, fitness tests) is still a stub,
+shape. `model test` (Roadmap item 10, fitness tests) is still a stub,
 folded into `--test <fixture>` on the same command.
 
 **Since Phase 5:** a model names its own schema needs via `schemas:`, and
@@ -410,13 +411,20 @@ identity is set locally to `homephree <github@homephree.org>`.
    that builds a change set (which is just a model file, authored
    directly — see the "Since Roadmap item 7" note above)
 8. Views — done (`gulliver view`, Phase 8; see `dev_log/PHASE-8.md`)
-9. Fitness tests — a stub (`--test`)
-10. `merge` — not designed; likely just a model that imports two others
-11. `remove` — done, as `retract:`
-12. Begin the simulation phase
+9. Library and id-based imports — **designed, not built**; see
+   `dev_log/PHASE-9.md`. Models and schemas will import an *id* under a local
+   name (`[label:@id]`) instead of a path; a library path (with wildcards)
+   selects the candidate files; an id is the union of its parts; scenarios are
+   a different library path, not a different id. Until it lands, everything
+   above describes the code as it is: imports are still path-spelled.
+10. Fitness tests — a stub (`--test`)
+11. `merge` — not designed; likely just a model that imports two others
+12. `remove` — done, as `retract:`
+13. Begin the simulation phase
 
-**Next:** real resources — the full ArchiMate and FHIR schemas, the profiles
-mapping them, and example hospital models (design pending).
+**Next:** Phase 9, then real resources — the full ArchiMate-like and FHIR
+schemas, the profiles mapping them, and example hospital models — in a separate
+repository (licensing; see `dev_log/PHASE-9.md`).
 
 Build the schema-driven model compiler and checker first. Leave scenarios and
 simulation until the semantic core is trustworthy.

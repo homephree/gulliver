@@ -4,7 +4,8 @@ Design records and history for Gulliver — decisions and the reasoning behind
 them, kept out of the way of the code. Nothing here is shipped or compiled.
 
 - `Roadmap.md` — the ordered delivery phases.
-- `PHASE-N.md` — a decision/retro record per phase (1, 2, 5, 8 so far).
+- `PHASE-N.md` — a decision/retro record per phase (1, 2, 5, 8 so far; 9 is
+  a design record for work not yet built).
 - `RDF wrapping design.md`, `graph_wrapper_design.md`, `RDF_and_ARROW.md`,
   `Coding hints and stages.md`, `Example of design.md` — design notes.
 
