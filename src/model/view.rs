@@ -303,22 +303,37 @@ fn short_name(iri: &str) -> &str {
 pub fn to_dot(graph: &ViewGraph) -> String {
     let mut out = String::from("digraph gulliver {\n");
     for node in &graph.nodes {
+        // `\n` below is DOT's own line-break escape, so it goes in *after*
+        // the parts are escaped — quoting the finished label would turn it
+        // into a literal backslash-n.
+        let label = format!(
+            "{}\\n«{}»",
+            dot_escape(&node.label),
+            dot_escape(short_name(&node.type_iri))
+        );
         out.push_str(&format!(
-            "  {:?} [label={:?}];\n",
-            node.id,
-            format!("{}\\n«{}»", node.label, short_name(&node.type_iri))
+            "  \"{}\" [label=\"{label}\"];\n",
+            dot_escape(&node.id)
         ));
     }
     for edge in &graph.edges {
         out.push_str(&format!(
-            "  {:?} -> {:?} [label={:?}];\n",
-            edge.source,
-            edge.target,
-            short_name(&edge.type_iri)
+            "  \"{}\" -> \"{}\" [label=\"{}\"];\n",
+            dot_escape(&edge.source),
+            dot_escape(&edge.target),
+            dot_escape(short_name(&edge.type_iri))
         ));
     }
     out.push_str("}\n");
     out
+}
+
+/// Escapes text for the inside of a double-quoted DOT string: backslash and
+/// quote are backslash-escaped, and a real newline becomes DOT's `\n`.
+fn dot_escape(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
 }
 
 /// `flowchart TD` — Mermaid's own small text DSL, renders directly in a
@@ -645,5 +660,23 @@ mod tests {
     #[test]
     fn html_escaping_protects_markup_and_entities() {
         assert_eq!(escape_html("a<b>&quot;"), "a&lt;b&gt;&amp;quot;");
+    }
+
+    #[test]
+    fn dot_uses_real_line_breaks_and_escapes_quotes() {
+        let graph = ViewGraph {
+            nodes: vec![ViewNode {
+                id: "https://x#a".to_string(),
+                type_iri: "https://s#Thing".to_string(),
+                label: "say \"hi\"".to_string(),
+            }],
+            edges: vec![],
+        };
+        let dot = to_dot(&graph);
+        assert!(
+            dot.contains(r#"[label="say \"hi\"\n«Thing»"];"#),
+            "one backslash-n (DOT's line break), quotes escaped: {dot}"
+        );
+        assert!(!dot.contains(r"\\n"), "no doubled backslash");
     }
 }
