@@ -23,7 +23,6 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::path::Path;
 
-#[cfg(feature = "mcp")]
 use rmcp::schemars;
 
 pub enum Command {
@@ -32,8 +31,7 @@ pub enum Command {
     View(ViewArgs),
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct CheckArgs {
     pub path: String,
     /// Where to find the schemas and models `path` names by id — files,
@@ -53,14 +51,12 @@ pub struct CheckArgs {
     pub explain: bool,
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct DescribeArgs {
     pub path: String,
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct ViewArgs {
     pub path: String,
     /// Same meaning as `check`'s own `library`.
@@ -101,25 +97,25 @@ pub struct ViewArgs {
     /// REPL only: write the rendering here instead of printing it. Not
     /// offered over MCP (nothing there writes files on a caller's behalf).
     #[serde(default)]
-    #[cfg_attr(feature = "mcp", schemars(skip))]
+    #[schemars(skip)]
     pub save_to: Option<String>,
     /// REPL only: keep running, redoing the view whenever `path` or
     /// anything it loads changes. Not offered over MCP (it runs until interrupted).
     #[serde(default)]
-    #[cfg_attr(feature = "mcp", schemars(skip))]
+    #[schemars(skip)]
     pub live: bool,
     /// REPL only: implies `live`, and serves a self-refreshing page on
     /// localhost. Not offered over MCP.
     #[serde(default)]
-    #[cfg_attr(feature = "mcp", schemars(skip))]
+    #[schemars(skip)]
     pub serve: bool,
     /// REPL only: port for `serve` (default: any free port).
     #[serde(default)]
-    #[cfg_attr(feature = "mcp", schemars(skip))]
+    #[schemars(skip)]
     pub port: Option<u16>,
     /// REPL only: with `serve`, don't open the browser.
     #[serde(default)]
-    #[cfg_attr(feature = "mcp", schemars(skip))]
+    #[schemars(skip)]
     pub no_open: bool,
 }
 
@@ -165,7 +161,6 @@ pub struct CommandSpec {
     /// Parses a tool call's JSON arguments.
     pub from_json: fn(Value) -> Result<Command, String>,
     /// The JSON Schema of the tool's arguments.
-    #[cfg(feature = "mcp")]
     pub schema: fn() -> std::sync::Arc<rmcp::model::JsonObject>,
 }
 
@@ -188,7 +183,6 @@ macro_rules! spec {
             flags: $flags,
             from_words: $from_words,
             from_json: $from_json,
-            #[cfg(feature = "mcp")]
             schema: rmcp::handler::server::tool::cached_schema_for_type::<$args>,
         }
     };

@@ -46,8 +46,8 @@ which stops the live view and returns you to the prompt.
 ## `gulliver mcp`
 
 An [MCP](https://modelcontextprotocol.io) server over stdio, exposing the
-same three commands as tools (`check`, `describe`, `view`). It needs the
-`mcp` Cargo feature: `cargo build --features mcp`. Register it with a client
+same three commands as tools (`check`, `describe`, `view`). It is part of
+every build. Register it with a client
 by telling it how to start the process, e.g. for Claude Desktop:
 
 ```json

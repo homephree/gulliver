@@ -20,7 +20,7 @@ one id may be spread over many files — see `gulliver doc library`.
 ## Try it
 
 ```
-cargo build --release          # add --features mcp for the MCP server
+cargo build --release
 
 gulliver schema tests/fixtures/archlang-lite.schema.yaml    # load and check a schema
 gulliver model  tests/fixtures/hospital-baseline.model.yaml        # check a model against its schemas
@@ -35,7 +35,7 @@ gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it,
 | `gulliver library list` | the library path's entries and every id found, with the files behind each |
 | `gulliver convert schema\|model <path>` | print the compiled Turtle |
 | `gulliver repl` | an interactive prompt for `check`, `describe` and `view` |
-| `gulliver mcp` | the same three as an MCP server (`--features mcp`) |
+| `gulliver mcp` | the same three as an MCP server |
 | `gulliver doc [topic]` | built-in documentation |
 
 `gulliver doc` is the user manual: how to write a schema or a model in
@@ -53,5 +53,4 @@ how profiles/stereotypes work
 - [`dev_log/`](dev_log/) — design records and history (`PHASE-N.md`, the
   roadmap, the RDF design notes).
 
-Before finishing any change: `cargo fmt`, `cargo clippy`, `cargo test`, and
-the same with `--features mcp`.
+Before finishing any change: `cargo fmt`, `cargo clippy`, `cargo test`.

@@ -5,7 +5,6 @@ pub mod diagnostic;
 pub mod docs;
 pub mod live;
 pub mod loader;
-#[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod model;
 pub mod repl;
@@ -329,9 +328,10 @@ pub(crate) fn write_atomically(target: &Path, text: &str) -> Result<(), Diagnost
 /// How `view` renders a graph. Parsed once, at the edge (clap, the REPL's
 /// `--format`, or MCP's JSON), so nothing past that has to handle a format
 /// that doesn't exist.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
-#[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
-#[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, rmcp::schemars::JsonSchema,
+)]
+#[schemars(crate = "rmcp::schemars")]
 #[serde(rename_all = "lowercase")]
 pub enum ViewFormat {
     /// The nodes and edges as YAML, like every other read command.

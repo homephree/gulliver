@@ -140,7 +140,7 @@ Minimal dependency set — do **not** add more without reason:
 | `thiserror`    | structured internal errors       |
 | `oxigraph`     | RDF store + SPARQL (`default-features = false` — in-memory only, no rocksdb) |
 | `rustyline`    | REPL (`repl.rs`) line editing — history, tab completion; see below |
-| `rmcp`, `tokio` | MCP server (`mcp.rs`) — `optional = true`, only pulled in by the `mcp` Cargo feature; see below |
+| `rmcp`, `tokio` | MCP server (`mcp.rs`); see below |
 
 Gulliver wraps an RDF toolset rather than defining a native metamodel format
 — see "dev_log/RDF wrapping design.md". `oxigraph` has no built-in SHACL, and model
@@ -163,11 +163,10 @@ library, external schema validator, or codegen at this stage.
 **Two deliberate exceptions to "minimal dependency set":** the MCP server
 (`mcp.rs`, Roadmap item 7) needs `rmcp` (the official Rust MCP SDK) and,
 transitively, `tokio` — real, accepted dependency weight in exchange for
-spec compliance we'd otherwise own by hand. Both are `optional = true` in
-`Cargo.toml`, enabled only by the `mcp` feature (`cargo build --features
-mcp`) — the default `cargo build`/`cargo test` (used for everything else in
-this repo) stay exactly as fast and dependency-light as before; `mcp.rs`
-and its `pub mod mcp;` line in `lib.rs` are `#[cfg(feature = "mcp")]`.
+spec compliance we'd otherwise own by hand. They were once an opt-in `mcp`
+Cargo feature; that split is gone — they are ordinary dependencies and
+`gulliver mcp` is part of every build. `tokio` is confined to `mcp.rs`;
+nothing else is async.
 
 The REPL (`repl.rs`) needs `rustyline` for the same kind of reason: raw
 terminal-mode line editing, history navigation, and completion rendering
@@ -202,7 +201,7 @@ src/
   command.rs              # Command + COMMANDS: check/describe/view described once, and executed
   repl.rs                 # text front end: line → Command (help/completion from COMMANDS); rustyline
   live.rs                 # view --live/--serve: file watching + the localhost SSE server (std only)
-  mcp.rs                  # MCP front end: tool list/calls from COMMANDS, #[cfg(feature = "mcp")]
+  mcp.rs                  # MCP front end: tool list/calls from COMMANDS
   model/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
     files.rs               # FileCache (each file parsed once, by canonical path), Kind, kind-by-filename
@@ -267,7 +266,7 @@ gulliver view health-care.yaml --own --type ApplicationComponent --format mermai
 gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)
 gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
 gulliver repl                                   # interactive prompt for check/describe/view — see `gulliver doc interactive`
-gulliver mcp                                    # MCP stdio server (needs --features mcp)
+gulliver mcp                                    # MCP stdio server
 gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, profiles, view, interactive
 ```
 
@@ -357,7 +356,7 @@ of 18 commands) in service of a workflow nobody actually used.
   `signal(2)` so Ctrl-C can stop a live view without killing the REPL); keep
   it that way, and keep the dependency set as it is (the `--serve` HTTP
   server is `std::net`, not a crate).
-- Before finishing any change, run: `cargo fmt`, `cargo clippy`, `cargo test` — and the same two with `--features mcp`.
+- Before finishing any change, run: `cargo fmt`, `cargo clippy`, `cargo test`.
 - Commit style: short imperative subject (e.g. `Phase 1: hello world CLI`).
 
 ## Git

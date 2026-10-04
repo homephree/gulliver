@@ -49,9 +49,7 @@ enum Command {
 
     /// Starts the MCP stdio server (Roadmap item 7) — the same
     /// operations as `repl`, exposed as MCP tool calls instead of typed
-    /// commands. Requires the crate to have been built with `--features
-    /// mcp`; this is the only place `rmcp`/`tokio` are used at all.
-    #[cfg(feature = "mcp")]
+    /// commands. Speaks MCP over stdin/stdout.
     Mcp,
 
     /// Show built-in documentation. Omit the topic to list what's available.
@@ -249,7 +247,6 @@ fn main() -> ExitCode {
             gulliver::repl::run();
             ExitCode::SUCCESS
         }
-        #[cfg(feature = "mcp")]
         Command::Mcp => {
             let runtime =
                 tokio::runtime::Runtime::new().expect("failed to start the async runtime");

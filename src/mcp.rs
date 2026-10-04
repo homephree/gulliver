@@ -1,6 +1,5 @@
-//! The MCP front end over `command::COMMANDS` (Roadmap item 7), gated
-//! behind the `mcp` Cargo feature — the one place `rmcp`/`tokio` are used,
-//! keeping the default build synchronous.
+//! The MCP front end over `command::COMMANDS` (Roadmap item 7) — the
+//! one place `rmcp`/`tokio` are used.
 //!
 //! There is no per-tool code here: the tool list and every call are driven
 //! by `command::COMMANDS`, the same table the REPL uses — each row's tool
