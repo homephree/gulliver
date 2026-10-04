@@ -211,6 +211,9 @@ pub struct ViewOptions {
     pub focus: Vec<String>,
     pub depth: Option<usize>,
     pub label_property: Option<String>,
+    /// Omit the `«Type»` line above each node's name in the diagram
+    /// formats (the YAML `text` format always lists types).
+    pub no_type: bool,
     /// Ignored with `serve`, which always draws the Mermaid diagram in a
     /// page it builds itself.
     pub format: ViewFormat,
@@ -280,7 +283,7 @@ pub(crate) fn render_view_once(
         raw,
     )?;
     Ok(ViewRender {
-        output: format.render(&graph),
+        output: format.render(&graph, !options.no_type),
         loaded: workspace.loaded_paths(),
     })
 }
@@ -324,12 +327,12 @@ impl ViewFormat {
     pub const NAMES: &'static [&'static str] = &["text", "dot", "mermaid", "html"];
 
     /// Renders `graph` — one pass, one format.
-    pub fn render(self, graph: &model::view::ViewGraph) -> String {
+    pub fn render(self, graph: &model::view::ViewGraph, show_type: bool) -> String {
         match self {
             ViewFormat::Text => render_yaml(graph),
-            ViewFormat::Dot => model::view::to_dot(graph),
-            ViewFormat::Mermaid => model::view::to_mermaid(graph),
-            ViewFormat::Html => model::view::to_html(graph),
+            ViewFormat::Dot => model::view::to_dot(graph, show_type),
+            ViewFormat::Mermaid => model::view::to_mermaid(graph, show_type),
+            ViewFormat::Html => model::view::to_html(graph, show_type),
         }
     }
 }

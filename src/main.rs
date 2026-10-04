@@ -133,6 +133,10 @@ struct ViewArgs {
         value_parser = clap::builder::PossibleValuesParser::new(gulliver::ViewFormat::NAMES)
     )]
     format: String,
+    /// Omit the `«Type»` line above each node's name in the diagram
+    /// formats (`text` always lists types).
+    #[arg(long = "no-type")]
+    no_type: bool,
     /// Write the rendering to this file (atomically) instead of stdout. A
     /// static file — it never refreshes itself.
     #[arg(long = "save-to")]
@@ -299,6 +303,7 @@ fn run_view(args: &ViewArgs) -> ExitCode {
             serve: args.serve,
             port: args.port,
             open: !args.no_open,
+            no_type: args.no_type,
         },
     ))
 }

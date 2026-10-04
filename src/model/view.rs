@@ -300,16 +300,17 @@ fn short_name(iri: &str) -> &str {
 /// relationship, labeled with the relationship's short type name. Needs
 /// Graphviz (`dot -Tsvg`) to become an image; the raw text is the point
 /// of this format (pipeable, diffable).
-pub fn to_dot(graph: &ViewGraph) -> String {
+pub fn to_dot(graph: &ViewGraph, show_type: bool) -> String {
     let mut out = String::from("digraph gulliver {\n");
     for node in &graph.nodes {
         // `\n` below is DOT's own line-break escape, so it goes in *after*
         // the parts are escaped — quoting the finished label would turn it
         // into a literal backslash-n.
-        let label = format!(
-            "{}\\n«{}»",
-            dot_escape(&node.label),
-            dot_escape(short_name(&node.type_iri))
+        let label = node_label(
+            &dot_escape(&node.label),
+            &dot_escape(short_name(&node.type_iri)),
+            show_type,
+            "\\n",
         );
         out.push_str(&format!(
             "  \"{}\" [label=\"{label}\"];\n",
@@ -328,6 +329,18 @@ pub fn to_dot(graph: &ViewGraph) -> String {
     out
 }
 
+/// A node's label: `«Type»` on the line above the name (the UML/ArchiMate
+/// stereotype convention), or just the name when `show_type` is off.
+/// `line_break` is the target syntax's own escape (`\n` in DOT and Mermaid
+/// quoted labels); both parts arrive already escaped for it.
+fn node_label(name: &str, type_name: &str, show_type: bool, line_break: &str) -> String {
+    if show_type {
+        format!("«{type_name}»{line_break}{name}")
+    } else {
+        name.to_string()
+    }
+}
+
 /// Escapes text for the inside of a double-quoted DOT string: backslash and
 /// quote are backslash-escaped, and a real newline becomes DOT's `\n`.
 fn dot_escape(text: &str) -> String {
@@ -340,14 +353,19 @@ fn dot_escape(text: &str) -> String {
 /// browser or Markdown viewer (mermaid.js), no Graphviz install needed.
 /// Neither this nor `to_dot` is privileged over the other; both are thin
 /// leaf renderers off the same `ViewGraph`.
-pub fn to_mermaid(graph: &ViewGraph) -> String {
+pub fn to_mermaid(graph: &ViewGraph, show_type: bool) -> String {
     let mut out = String::from("flowchart TD\n");
     for node in &graph.nodes {
         out.push_str(&format!(
-            "    {}[\"{}\\n«{}»\"]\n",
+            "    {}[\"{}\"]
+",
             mermaid_id(&node.id),
-            escape_mermaid(&node.label),
-            short_name(&node.type_iri)
+            node_label(
+                &escape_mermaid(&node.label),
+                &escape_mermaid(short_name(&node.type_iri)),
+                show_type,
+                "\\n"
+            )
         ));
     }
     for edge in &graph.edges {
@@ -365,8 +383,8 @@ pub fn to_mermaid(graph: &ViewGraph) -> String {
 /// by mermaid.js (loaded from a CDN — the page needs network access the
 /// first time, nothing else). A static artefact: it never refreshes itself.
 /// For a self-updating page, `view --serve` builds on `html_page`.
-pub fn to_html(graph: &ViewGraph) -> String {
-    html_page(&to_mermaid(graph), None)
+pub fn to_html(graph: &ViewGraph, show_type: bool) -> String {
+    html_page(&to_mermaid(graph, show_type), None)
 }
 
 /// What `view --serve` bakes into a page: the version it was rendered at
@@ -612,10 +630,10 @@ mod tests {
         let (store, data) = store_with_view(HOSPITAL);
         let vocab = GraphView::default();
         let graph = extract(&store, &data, &vocab, &Selection::default());
-        let dot = to_dot(&graph);
+        let dot = to_dot(&graph, true);
         assert!(dot.starts_with("digraph gulliver {"));
         assert!(dot.contains("->"));
-        let mermaid = to_mermaid(&graph);
+        let mermaid = to_mermaid(&graph, true);
         assert!(mermaid.starts_with("flowchart TD"));
         assert!(mermaid.contains("-->|"));
     }
@@ -624,7 +642,7 @@ mod tests {
     fn html_embeds_escaped_mermaid_and_never_refreshes_by_itself() {
         let (store, data) = store_with_view(HOSPITAL);
         let graph = extract(&store, &data, &GraphView::default(), &Selection::default());
-        let page = to_html(&graph);
+        let page = to_html(&graph, true);
         assert!(page.contains("class=\"mermaid\""));
         assert!(page.contains("flowchart TD"));
         assert!(
@@ -672,11 +690,27 @@ mod tests {
             }],
             edges: vec![],
         };
-        let dot = to_dot(&graph);
+        let dot = to_dot(&graph, true);
         assert!(
-            dot.contains(r#"[label="say \"hi\"\n«Thing»"];"#),
+            dot.contains(r#"[label="«Thing»\nsay \"hi\""];"#),
             "one backslash-n (DOT's line break), quotes escaped: {dot}"
         );
         assert!(!dot.contains(r"\\n"), "no doubled backslash");
+    }
+
+    #[test]
+    fn type_sits_above_the_name_and_can_be_omitted() {
+        let (store, data) = store_with_view(HOSPITAL);
+        let graph = extract(&store, &data, &GraphView::default(), &Selection::default());
+        let with = to_mermaid(&graph, true);
+        assert!(
+            with.contains("«BusinessService»\\nsummary-service"),
+            "{with}"
+        );
+        let without = to_mermaid(&graph, false);
+        assert!(!without.contains('«'), "no type annotation: {without}");
+        assert!(without.contains("[\"summary-service\"]"));
+        assert!(!to_dot(&graph, false).contains('«'));
+        assert!(!to_html(&graph, false).contains('«'));
     }
 }

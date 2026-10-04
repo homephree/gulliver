@@ -84,6 +84,9 @@ pub struct ViewArgs {
     /// plain page embedding the Mermaid diagram).
     #[serde(default)]
     pub format: crate::ViewFormat,
+    /// Omit the `«Type»` line above each node's name (diagram formats).
+    #[serde(default)]
+    pub no_type: bool,
     /// REPL only: write the rendering here instead of printing it. Not
     /// offered over MCP (nothing there writes files on a caller's behalf).
     #[serde(default)]
@@ -229,6 +232,12 @@ const VIEW_FLAGS: &[FlagSpec] = &[
         value: FlagValue::Enum(crate::ViewFormat::NAMES),
     },
     FlagSpec {
+        name: "--no-type",
+        description: "Omit the `«Type»` line above each node's name in the diagram formats \
+                      (the `text` format always lists types).",
+        value: FlagValue::None,
+    },
+    FlagSpec {
         name: "--save-to",
         description: "Write the rendering to this file (atomically) instead of printing it.",
         value: FlagValue::Path,
@@ -298,7 +307,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         words: ["view"],
         usage: "view <path> [--own] [--schema <path>]... [--type <type>]... [--focus <id>]... \
                 [--depth <n>] [--label-property <name>] [--format text|dot|mermaid|html] \
-                [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
+                [--no-type] [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
         description: "Draws a model file — by default unioned with its whole resolved import \
                       closure, since \"what does this actually contain\" is the useful default \
@@ -378,6 +387,7 @@ impl Command {
                 serve,
                 port,
                 no_open,
+                no_type,
             }) => crate::run_view_command(
                 Path::new(&path),
                 &crate::ViewOptions {
@@ -393,6 +403,7 @@ impl Command {
                     serve,
                     port,
                     open: !no_open,
+                    no_type,
                 },
             )
             .map(Output)
@@ -447,6 +458,7 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
         serve: false,
         port: None,
         no_open: false,
+        no_type: false,
     };
     let mut i = 0;
     while i < flags.len() {
@@ -477,6 +489,10 @@ fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
             }
             "--serve" => {
                 args.serve = true;
+                i += 1;
+            }
+            "--no-type" => {
+                args.no_type = true;
                 i += 1;
             }
             "--no-open" => {
