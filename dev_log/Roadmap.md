@@ -21,8 +21,7 @@ Status as of Phase 8. `CLAUDE.md` carries the same list in brief.
    superseded by dropping the session)
 9. Library and id-based imports — done (`PHASE-9.md`): a library path (with
    wildcards), imports that name an *id* under a local name, an id as the
-   union of its parts; the `--explain` retraction/collision reports are
-   still owed
+   union of its parts, with `--explain` retraction/collision reports
 10. Fitness tests — `--test` flag exists, a stub
 11. `merge` — not designed; likely just a model that imports two others
 12. `remove` — done, as `retract:` (item 5/6)
