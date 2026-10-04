@@ -185,6 +185,21 @@ impl Shared {
         self.changed.notify_all();
     }
 
+    /// Blocks until the first render has been published (or the server is
+    /// stopped, or `limit` passes). The server starts accepting before that
+    /// render exists, so without this a request in the gap — a stale tab on
+    /// the same port, say — would be answered with an empty diagram at
+    /// version 0.
+    fn wait_until_ready(&self, limit: Duration) {
+        let state = self.state.lock().expect("state lock poisoned");
+        let _ = self
+            .changed
+            .wait_timeout_while(state, limit, |state| {
+                state.version == 0 && !self.is_stopped()
+            })
+            .expect("state lock poisoned");
+    }
+
     fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
     }
@@ -293,6 +308,9 @@ fn handle(mut stream: TcpStream, shared: &Shared) {
         return;
     }
     let route = request.path.split('?').next().unwrap_or("");
+    if matches!(route, "/" | "/events") {
+        shared.wait_until_ready(Duration::from_secs(60));
+    }
     let _ = match route {
         "/" => respond(
             &mut stream,
@@ -454,6 +472,23 @@ mod tests {
 
         assert!(get(address, "/", "evil.example").starts_with("HTTP/1.1 403"));
         assert!(get(address, "/nope", "localhost").starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn a_request_made_before_the_first_render_waits_for_it() {
+        let (shared, address) = Server::start(0).unwrap();
+        let publisher = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            publisher.update(Some("flowchart TD\n  first\n".to_string()), None);
+        });
+        // Asked for immediately, while nothing has been rendered yet.
+        let page = get(address, "/", "127.0.0.1");
+        assert!(
+            page.contains("first"),
+            "answered with the real diagram: {page}"
+        );
+        assert!(page.contains("const mine = 1;"), "never version 0");
     }
 
     #[test]
