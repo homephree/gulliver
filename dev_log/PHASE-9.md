@@ -149,29 +149,30 @@ a part that omits it takes the id's (the stated one, else the derived one),
 so a part file need not repeat it. Disagreement is an error **naming both
 files**. That also makes a label unambiguous: label → id → one namespace.
 
-**Namespace may default.** When omitted it is derived from kind and id:
+**Namespace may default.** When omitted it is derived from kind and id
+(decided; the user's shape, replacing an earlier `urn:` proposal):
 
 ```
-urn:gulliver:<kind>:<id>#        e.g.  urn:gulliver:model:hospital#   (element IRI: …#svc)
-                                       urn:gulliver:schema:archlang#  (class IRI:   …#Node)
+https://humphries.tech/<kind>/<id>#
+    https://humphries.tech/model/hospital#svc      (an element)
+    https://humphries.tech/schema/archlang#Node    (a class)
 ```
 
-Why this shape: it is an absolute IRI ending in `#`, so label resolution stays
-pure concatenation; it contains no path, host or library root, so it is
-identical for every part of an id and on every machine; `<kind>` keeps a
-schema and a model that share an id from minting colliding IRIs (a schema
-class `Capability` and a model element `Capability`); it claims no domain and
-cannot be dereferenced (unlike an `https://` form on a domain we don't own;
-the `https://gulliver.invalid/…` form would also work but is 12 characters
-longer in every id a user sees); and ids are restricted to a prefix-safe
-charset, so nothing needs escaping. Checked against the real tools: `check`,
-`view` (text, Mermaid, DOT) and the compiled Turtle all handle it. It
-replaces the `https://gulliver.invalid/unset-namespace#` placeholder an empty
-namespace gets today. Two caveats: `urn:gulliver:` is an unregistered
-namespace (fine for a private identifier, wrong for a published vocabulary),
-and renaming an id changes every derived IRI. **A published vocabulary — FHIR,
-archlang — should state its `namespace:` explicitly**, so its IRIs survive a
-rename and mean the same to everyone. *(Proposed; not yet confirmed.)*
+Every concept should resolve to a web entity where it can: the domain is one
+we will own, so an IRI can be dereferenced to describe the thing it names
+(and a person tapping on `…/model/hospital#abcd` lands somewhere useful).
+The base is a **single constant** — `humphries.tech` for now (the prose said
+`.io`, the URLs written out said `.tech`; to be confirmed) — and can later
+become a project-file setting. It stays an absolute IRI ending in `#`, so
+label resolution is still pure concatenation; contains no path, host of ours
+or library root, so it is identical for every part of an id on every
+machine; and `<kind>` keeps a schema and a model that share an id from
+minting colliding IRIs (a schema class `Capability` and a model element
+`Capability`). Ids are restricted to a prefix-safe charset, so nothing needs
+escaping. It replaces the `https://gulliver.invalid/unset-namespace#`
+placeholder an empty namespace gets today. Renaming an id changes every
+derived IRI, so **a published vocabulary — FHIR, archlang — should state its
+`namespace:` explicitly.**
 
 ## Storage: a graph per file, an id as a view
 
@@ -430,10 +431,10 @@ measured.
 
 ## Open
 
-1. The derived-namespace shape (`urn:gulliver:<kind>:<id>#`) — proposed, to
-   be confirmed.
-2. The archlang rename's place in the order — it touches 54 files and is
-   independent of the rest; before step 1 is least disruptive.
+1. The base domain: `humphries.tech` (as written in the URLs) or
+   `humphries.io` (as written in the prose).
 
-Settled in discussion: scope of retraction; no `version:` field; `archlang`;
-`--explain` as the report flag; `laputa` created private.
+Settled in discussion: scope of retraction; no `version:` field; `archlang`
+(done); `--explain` as the report flag; `laputa` created private; the
+derived-namespace shape. A header-less Turtle model names the schemas to check
+against with `--schema <id>` (ids, resolved through the library — not paths).
