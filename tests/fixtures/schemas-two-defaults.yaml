@@ -2,4 +2,4 @@
 # the default.
 id: schemas-two-defaults
 namespace: "https://example.org/two-defaults#"
-schemas: [default:archimate-lite.schema.yaml, default:fhir-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml, default:fhir-lite.schema.yaml]

@@ -882,7 +882,7 @@ fn derive_import_labels(
 }
 
 /// Names the graph a schema's triples live in, e.g.
-/// `gulliver:schema/archimate-lite/0.1`.
+/// `gulliver:schema/archlang-lite/0.1`.
 fn schema_graph_iri(id: &str, version: &str) -> Result<NamedNode, ModelError> {
     NamedNode::new(format!("gulliver:schema/{id}/{version}")).map_err(|source| {
         ModelError::InvalidGraphIri {

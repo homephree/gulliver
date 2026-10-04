@@ -4,7 +4,7 @@
 # proving the diamond resolves to data, not just that it doesn't crash.
 id: diamond-top
 namespace: "https://example.org/diamond#"
-schemas: [default:archimate-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml]
 imports: [diamond-branch-b.yaml, diamond-branch-c.yaml]
 
 elements:

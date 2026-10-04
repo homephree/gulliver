@@ -6,7 +6,7 @@
 # "yaml-model.md"'s qualified-reference section.
 id: hospital-qualified-change-set
 namespace: "https://example.org/qualified-change-set#"
-schemas: [default:archimate-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml]
 imports: [baseline:hospital-baseline.yaml]
 log:
   - "retracted ambulance-clinician and its serving relationship, qualified"

@@ -2,7 +2,7 @@
 //! schemas at once, each named directly in its own `schemas:` — the
 //! EPR/FHIR exchange fixture in `tests/fixtures/epr-fhir-exchange.yaml`.
 //! See that fixture's own header comment for what it deliberately does
-//! *not* attempt (a relationship crossing the ArchiMate/FHIR boundary
+//! *not* attempt (a relationship crossing the archlang/FHIR boundary
 //! directly) and why.
 
 use std::path::{Path, PathBuf};
@@ -18,9 +18,9 @@ fn fixture_str(name: &str) -> String {
 }
 
 #[test]
-fn archimate_epr_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("archimate-epr.schema.yaml"), &[])
-        .expect("archimate-epr.schema.yaml should be a valid schema");
+fn archlang_epr_schema_loads_cleanly_on_its_own() {
+    let summary = gulliver::run_schema_command(&fixture("archlang-epr.schema.yaml"), &[])
+        .expect("archlang-epr.schema.yaml should be a valid schema");
     assert_eq!(summary.element_types.len(), 5);
     assert_eq!(summary.relationship_types.len(), 3);
     assert!(
@@ -50,7 +50,7 @@ fn model_spanning_two_schemas_checks_cleanly_against_both() {
     assert_eq!(summary.model_id, "epr-fhir-exchange");
     assert_eq!(
         summary.schema_ids,
-        vec!["archimate-epr".to_string(), "fhir-lite".to_string()]
+        vec!["archlang-epr".to_string(), "fhir-lite".to_string()]
     );
     assert_eq!(summary.element_count, 6);
     assert_eq!(summary.relationship_count, 4);
@@ -59,11 +59,11 @@ fn model_spanning_two_schemas_checks_cleanly_against_both() {
 #[test]
 fn using_a_prefix_from_a_schema_this_model_never_named_is_reported() {
     // Phase 5 changed what "forgot a schema" looks like: epr-fhir-exchange
-    // itself now names both archimate-epr and fhir-lite in its own
+    // itself now names both archlang-epr and fhir-lite in its own
     // `schemas:`, so there's no longer a way to *use* the "fhir" prefix
     // without fhir-lite also being loaded and checked — supplying the
     // prefix and supplying the schema are the same act now. The remaining
-    // failure mode is a model that names only archimate-epr and still
+    // failure mode is a model that names only archlang-epr and still
     // writes a `fhir:`-qualified type: since "fhir" was never declared as
     // a prefix here, it resolves to the ordinary unresolved-placeholder
     // path (see model_compile.rs), reported downstream the same way any
@@ -81,7 +81,7 @@ elements:
     properties:
       name: [\"Jones\"]
 ",
-        format!("default:{}", fixture_str("archimate-epr.schema.yaml"))
+        format!("default:{}", fixture_str("archlang-epr.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
@@ -99,7 +99,7 @@ elements:
 fn endpoint_typed_under_the_wrong_schema_is_reported() {
     // A relationship whose type is declared in one schema, given an
     // endpoint typed under the *other* — `fhir:subject` pointing at an
-    // ArchiMate ApplicationComponent. Reported as an ordinary
+    // archlang ApplicationComponent. Reported as an ordinary
     // endpoint-type mismatch, no special cross-schema handling.
     //
     // Note this is a wrong *use*, not a missing capability: a relationship
@@ -127,7 +127,7 @@ relationships:
     source: epr-system
     target: patient-jones
 ",
-        format!("default:{}", fixture_str("archimate-epr.schema.yaml")),
+        format!("default:{}", fixture_str("archlang-epr.schema.yaml")),
         format!("fhir:{}", fixture_str("fhir-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();

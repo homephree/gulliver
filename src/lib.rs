@@ -41,7 +41,7 @@ pub struct SchemaSummary {
 /// single `DiagnosticDocument` so the CLI has one thing to print.
 ///
 /// `import_paths` supplies any schemas this one declares in `imports:` (a
-/// profile importing ArchiMate and FHIR, say) — each entry may be a single
+/// profile importing two other schemas, say) — each entry may be a single
 /// schema file or a directory of them (`.yaml`/`.yml`/`.ttl`/`.turtle`,
 /// non-recursive; see `model::expand_paths`). They're loaded alongside so
 /// the schema's references resolve, but only the schema at `path` is

@@ -8,13 +8,13 @@ silently.
 ## Why
 
 Today a model reaches a schema or another model **by path**
-(`schemas: [default:../archimate/archimate-lite.schema.yaml]`,
+(`schemas: [default:../archlang/archlang-lite.schema.yaml]`,
 `imports: [baseline:hospital-baseline.yaml]`). That is fine for a handful of
 fixtures and wrong for real resources:
 
 - A large standard (FHIR R4, ArchiMate) is many files, and a path-spelled
   dependency breaks when a template is copied elsewhere.
-- Schema `imports: [archimate-epr, fhir-lite]` are **ids** with nothing to
+- Schema `imports: [archlang-epr, fhir-lite]` are **ids** with nothing to
   resolve them: `schema "std-group" imports "std-part-b", which was not
   supplied — pass it with --schema`. Today the caller does the lookup by hand.
 - Scenarios — several architects fiddling with different change paths over
@@ -328,7 +328,7 @@ declaration (see "Considered and not adopted").
 - **Kind by filename means renaming the 23 model fixtures** to `*.model.yaml`
   (or `.model.ttl`); the 6 schemas already carry `.schema.`. Mechanical, but
   it touches every path in the tests.
-- **Id collisions: two, both benign** — `archimate-lite` and
+- **Id collisions: two, both benign** — `archlang-lite` and
   `hospital-baseline` each exist as a YAML *and* a Turtle encoding of the
   same thing. Under union-by-id they merge idempotently. Tests comparing the
   two encodings (`yaml_and_turtle_fixtures_agree_…`) need a library entry that
@@ -408,8 +408,9 @@ These shaped the phase; recording them so they are not lost.
   government works are generally not copyrighted) but terms are unconfirmed
   per document. UAF is OMG's. It stays private while the licensing is unsettled.
 - **This repo carries only its own neutral vocabulary.** The `archimate-*`
-  fixtures and references are renamed to **`archlang`** (decided; 54 files,
-  147 occurrences) so nothing here claims to embed ArchiMate.
+  fixtures, ids and namespace paths are renamed to **`archlang`** (decided and
+  done: 49 files) so nothing here claims to embed ArchiMate. Prose that names
+  the real standard, in design documents, is left as is.
 - **FHIR in two tiers.** Tier 1: a *generated*, coarse schema — the ~150
   resource types as classes and the reference graph (Observation → Patient…)
   as relationships; small, and lossless for what architecture models say.

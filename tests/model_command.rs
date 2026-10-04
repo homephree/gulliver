@@ -21,7 +21,7 @@ fn conformant_model_checks_cleanly_against_its_schema() {
     let summary = gulliver::run_model_check_command(&fixture("hospital-baseline.yaml"), &[])
         .expect("a conformant model should check cleanly");
     assert_eq!(summary.model_id, "hospital-baseline");
-    assert_eq!(summary.schema_ids, vec!["archimate-lite".to_string()]);
+    assert_eq!(summary.schema_ids, vec!["archlang-lite".to_string()]);
     assert_eq!(summary.element_count, 3);
     assert_eq!(summary.relationship_count, 1);
 }
@@ -32,7 +32,7 @@ fn a_turtle_model_needs_schema_supplied_via_flag() {
     // — --schema is the only mechanism it has (see "ttl-model.md").
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-baseline.ttl"),
-        &[fixture_str("archimate-lite.schema.yaml")],
+        &[fixture_str("archlang-lite.schema.yaml")],
     )
     .expect("a .ttl model should check cleanly once given a schema via --schema");
     assert_eq!(summary.model_id, "hospital-baseline");
@@ -53,7 +53,7 @@ fn a_turtle_model_needs_schema_supplied_via_flag() {
 fn non_conforming_model_is_reported_as_diagnostics() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-broken.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
+        &[fixture_str("archlang-lite.schema.yaml")],
     )
     .expect_err("a non-conforming model should fail");
     assert!(!diagnostics.is_empty());
@@ -89,7 +89,7 @@ elements:
   - id: x
     type: Nonexistent
 ",
-        format!("default:{}", fixture_str("archimate-lite.schema.yaml"))
+        format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
@@ -125,7 +125,7 @@ relationships:
     source: summary-service
     target: nonexistent-actor
 ",
-        format!("default:{}", fixture_str("archimate-lite.schema.yaml"))
+        format!("default:{}", fixture_str("archlang-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();
 
@@ -164,7 +164,7 @@ fn model_check_requires_at_least_one_schema() {
 fn missing_model_file_is_reported_as_a_diagnostic_not_a_panic() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("does-not-exist.yaml"),
-        &[fixture_str("archimate-lite.schema.yaml")],
+        &[fixture_str("archlang-lite.schema.yaml")],
     )
     .expect_err("missing file should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);

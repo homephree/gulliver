@@ -38,7 +38,7 @@ pub struct SchemaSource {
     /// Extra prefix labels for *referencing* another schema's vocabulary
     /// in a qualified `extends:`/`source:`/`target:`/property `range:` —
     /// a profile writing `arch:ApplicationInterface` needs "arch" mapped
-    /// to archimate-epr's own namespace IRI somewhere, and until a
+    /// to archlang-epr's own namespace IRI somewhere, and until a
     /// schema's `imports:` derives that automatically from the imported
     /// schema's own `namespace`/`prefix` (deferred — see `dev_log/PHASE-5.md`),
     /// it's declared here instead. Optional, defaults to `{}`: most
@@ -63,7 +63,7 @@ pub struct SchemaSource {
     #[serde(skip)]
     pub default: String,
     /// Schema `id`s this schema's own declarations may reference — a
-    /// profile importing `archimate-epr` may constrain `arch:`-qualified
+    /// profile importing `archlang-epr` may constrain `arch:`-qualified
     /// classes, for example. Imports are transitive (the closure), resolved
     /// by `id` against whatever schemas are loaded alongside this one; they
     /// are never fetched, over the network or otherwise (see the

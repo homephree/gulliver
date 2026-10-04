@@ -1,11 +1,11 @@
-@prefix : <https://gulliver.dev/schema/archimate-lite#> .
+@prefix : <https://gulliver.dev/schema/archlang-lite#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix gul: <https://gulliver.dev/ns#> .
 
-# Hand-authored Turtle equivalent of archimate-lite.schema.yaml, per
+# Hand-authored Turtle equivalent of archlang-lite.schema.yaml, per
 # "dev_log/RDF wrapping design.md" — proves the direct-Turtle ingestion path
 # accepts the same shapes the YAML compiler emits.
 

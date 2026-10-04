@@ -85,7 +85,7 @@ fn model_check_loads_a_transitively_needed_schema_from_a_directory() {
 
     // A profile-style schema: imports widget-a (schema-level closure), and
     // extends its class — the same shape as interface-profile.schema.yaml
-    // importing archimate-epr in the real fixtures.
+    // importing archlang-epr in the real fixtures.
     let profile_path = dir.join("widget-a-profile.yaml");
     std::fs::write(
         &profile_path,

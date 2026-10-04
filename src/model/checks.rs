@@ -184,7 +184,7 @@ pub struct SchemaCheck {
 /// - `vocab` — `own` plus the import closure. Every *reference* (an
 ///   `rdfs:subClassOf` parent, a shape's `sh:targetClass`, an `sh:class`
 ///   endpoint) resolves against this, so a profile may constrain a class
-///   that ArchiMate or FHIR declared.
+///   that another schema declared.
 ///
 /// With no imports the two views are identical and this behaves exactly as
 /// it did before imports existed.

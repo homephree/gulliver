@@ -3,6 +3,6 @@
 # than silently accepted.
 id: hospital-retract-nothing-matching
 namespace: "https://example.org/hospital#"
-schemas: [default:archimate-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml]
 imports: [hospital-baseline.yaml]
 retract: [does-not-exist]

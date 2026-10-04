@@ -10,7 +10,7 @@
 # `--model hospital-baseline.yaml` supplied alongside this file.
 id: hospital-plus-telehealth
 namespace: "https://example.org/hospital#"
-schemas: [default:archimate-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml]
 imports: [hospital-baseline.yaml]
 log:
   - "imported hospital-baseline"

@@ -115,14 +115,14 @@ tie the (metamodel-agnostic) tool to one particular metamodel's vocabulary.
 Start with four commands:
 
 ```
-gulliver schema archimate.yaml 
+gulliver schema archlang.yaml 
 
 gulliver model health-care.yaml \
-    --schema archimate.yaml \
+    --schema archlang.yaml \
     --schema fhir.yaml
 
 gulliver model check health-care.yaml \
-	--schema archimate.yaml \
+	--schema archlang.yaml \
     --schema fhir.yaml
 
 gulliver model test test-fixture.yaml \

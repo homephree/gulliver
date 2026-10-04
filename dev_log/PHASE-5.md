@@ -35,7 +35,7 @@ loader actually union the graphs it named.
 ```yaml
 id: epic-to-cerner
 namespace: "https://example.org/nhs#"
-schemas: [archimate-epr.schema.yaml]  # its own schema needs, named directly (later addition — see Status)
+schemas: [archlang-epr.schema.yaml]  # its own schema needs, named directly (later addition — see Status)
 imports: [nhs-region.yaml]      # composes data, not just presence — a path, later addition, see Status
 elements: [...]
 relationships: [...]

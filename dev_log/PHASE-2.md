@@ -75,7 +75,7 @@ that Phase 2 exercises:
 3. Detect inheritance cycles via a `rdfs:subClassOf+` SPARQL query, reporting
    the path.
 4. Enumerate the element and relationship types found.
-5. `gulliver schema archimate.yaml` stops being a stub: it does the above and
+5. `gulliver schema archlang.yaml` stops being a stub: it does the above and
    prints either a success summary or a `DiagnosticDocument` (YAML) with a
    non-zero exit code.
 
@@ -120,7 +120,7 @@ Comprehensive suite via `cargo test` / `#[test]`.
 
 ### Fixture
 
-- A trimmed `archimate-lite`-style schema under `tests/fixtures/` (YAML **and**
+- A trimmed `archlang-lite`-style schema under `tests/fixtures/` (YAML **and**
   an equivalent Turtle form) both ingest and validate cleanly — documenting the
   accepted shapes and proving the YAML→triples and direct-Turtle paths agree.
 

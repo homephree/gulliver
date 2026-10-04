@@ -73,7 +73,7 @@ fn a_type_filter_keeps_matching_elements_and_only_edges_between_them() {
         types: types.iter().map(|t| t.to_string()).collect(),
         ..ViewOptions::default()
     };
-    // `ApplicationComponent` extends `Capability` in archimate-lite, so
+    // `ApplicationComponent` extends `Capability` in archlang-lite, so
     // naming the base type also keeps the stereotype's instances.
     let ids = node_ids("hospital-plus-telehealth.yaml", options(&["Capability"]));
     assert!(ids.contains(&"cap-integrated-record".to_string()));

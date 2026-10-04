@@ -98,8 +98,8 @@ The payoff is that the rule is *enforced*. Attaching «Protocol» to a
 
 ```
 wrong-attachment value for gul:source has type(s)
-["...archimate-epr#BusinessActor"], expected one of
-["...archimate-epr#ApplicationInterface"]
+["...archlang-epr#BusinessActor"], expected one of
+["...archlang-epr#ApplicationInterface"]
 ```
 
 That's the profile's extension rule doing its job — nothing in the model
@@ -108,7 +108,7 @@ said BusinessActor was wrong; the profile did.
 ## Layering
 
 ```
-archimate-epr.schema.yaml        fhir-lite.schema.yaml       base vocabularies, self-contained
+archlang-epr.schema.yaml        fhir-lite.schema.yaml       base vocabularies, self-contained
               \                        /
                \                      /
               interface-profile.schema.yaml       imports both; declares rules only
@@ -117,7 +117,7 @@ archimate-epr.schema.yaml        fhir-lite.schema.yaml       base vocabularies, 
 ```
 
 `interface-profile.schema.yaml` imports both base vocabularies at the *schema*
-level (`imports: [archimate-epr, fhir-lite]`), the mechanism `yaml-schema.md`
+level (`imports: [archlang-epr, fhir-lite]`), the mechanism `yaml-schema.md`
 describes: without it, the profile couldn't reference `arch:
 ApplicationInterface` or `fhir:Bundle` at all.
 

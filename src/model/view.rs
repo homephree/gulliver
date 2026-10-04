@@ -45,7 +45,7 @@ pub struct RawSelection {
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
     /// Kept if an element's type is one of these **or a descendant of
-    /// one** (an ArchiMate stereotype extending a base class) — empty
+    /// one** (a stereotype extending a base class) — empty
     /// means no type filter at all.
     pub type_iris: Vec<String>,
     /// BFS start point(s); empty means no traversal restriction.
@@ -329,7 +329,7 @@ pub fn to_dot(graph: &ViewGraph, show_type: bool) -> String {
     out
 }
 
-/// A node's label: `«Type»` on the line above the name (the UML/ArchiMate
+/// A node's label: `«Type»` on the line above the name (the UML-style
 /// stereotype convention), or just the name when `show_type` is off.
 /// `line_break` is the target syntax's own escape (`\n` in DOT and Mermaid
 /// quoted labels); both parts arrive already escaped for it.
@@ -499,7 +499,7 @@ mod tests {
 
     const HOSPITAL: &str = r#"
         @prefix : <https://example.org/hospital#> .
-        @prefix arch: <https://gulliver.dev/schema/archimate-lite#> .
+        @prefix arch: <https://gulliver.dev/schema/archlang-lite#> .
         @prefix gul: <https://gulliver.dev/ns#> .
 
         :epr-system a arch:EPRSystem ;
@@ -518,7 +518,7 @@ mod tests {
     "#;
 
     const VOCAB: &str = r#"
-        @prefix arch: <https://gulliver.dev/schema/archimate-lite#> .
+        @prefix arch: <https://gulliver.dev/schema/archlang-lite#> .
         @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
         arch:EPRSystem rdfs:subClassOf arch:ApplicationComponent .
@@ -556,7 +556,7 @@ mod tests {
         let data = data_over(&vocab_store, HOSPITAL);
         let selection = Selection {
             type_iris: vec![
-                "https://gulliver.dev/schema/archimate-lite#ApplicationComponent".to_string(),
+                "https://gulliver.dev/schema/archlang-lite#ApplicationComponent".to_string(),
             ],
             ..Selection::default()
         };

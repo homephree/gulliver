@@ -16,7 +16,7 @@ Gulliver takes it from the filename (`hospital-baseline.ttl` → id
 
 ```turtle
 @prefix : <https://example.org/hospital#> .
-@prefix schema: <https://gulliver.dev/schema/archimate-lite#> .
+@prefix schema: <https://gulliver.dev/schema/archlang-lite#> .
 
 :cap-integrated-record a schema:Capability .
 :ambulance-clinician a schema:BusinessActor .
@@ -78,7 +78,7 @@ them from a YAML envelope that was never there.
 
 ```turtle
 @prefix : <https://example.org/hospital#> .
-@prefix schema: <https://gulliver.dev/schema/archimate-lite#> .
+@prefix schema: <https://gulliver.dev/schema/archlang-lite#> .
 @prefix gul: <https://gulliver.dev/ns#> .
 
 :cap-integrated-record a schema:Capability ;
@@ -93,7 +93,7 @@ them from a YAML envelope that was never there.
 ```
 
 (The direct Turtle equivalent of `yaml-model.md`'s worked example — load
-either against `archimate-lite.schema.yaml`/`.schema.ttl` and Gulliver
+either against `archlang-lite.schema.yaml`/`.schema.ttl` and Gulliver
 reports the same element and relationship counts.)
 
 ## Seeing the result

@@ -1,6 +1,6 @@
-id: archimate-epr
+id: archlang-lite
 version: "0.1"
-namespace: "https://gulliver.dev/schema/archimate-epr#"
+namespace: "https://gulliver.dev/schema/archlang-lite#"
 prefix: arch
 
 classes:
@@ -11,12 +11,7 @@ classes:
   - name: BusinessService
 
   - name: ApplicationComponent
-    properties:
-      - name: name
-        range: string
-        required: true
-
-  - name: ApplicationInterface
+    extends: Capability
     properties:
       - name: name
         range: string
@@ -24,12 +19,8 @@ classes:
 
 relationships:
   - name: serving
-    source: [BusinessService, ApplicationInterface]
+    source: [BusinessService]
     target: [BusinessActor]
-
-  - name: assignment
-    source: [ApplicationComponent]
-    target: [ApplicationInterface]
 
   - name: realization
     source: [ApplicationComponent]

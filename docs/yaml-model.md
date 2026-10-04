@@ -15,7 +15,7 @@ says so once, in the file — and picks its **own** label for each one,
 rather than borrowing whatever prefix the schema happens to call itself:
 
 ```yaml
-schemas: [default:archimate-epr.schema.yaml, fhir:fhir-lite.schema.yaml]
+schemas: [default:archlang-epr.schema.yaml, fhir:fhir-lite.schema.yaml]
 ```
 
 ```
@@ -23,7 +23,7 @@ gulliver model epr-fhir-exchange.yaml
 ```
 
 No flags needed at all — `tests/fixtures/epr-fhir-exchange.yaml` is a
-worked example, an EPR's ArchiMate application layer alongside the FHIR
+worked example, an EPR's archlang application layer alongside the FHIR
 clinical data behind it, checking cleanly with nothing but its own path on
 the command line. Its own header comment notes the one thing this
 combination doesn't support directly — a relationship crossing between the
@@ -192,7 +192,7 @@ must name `fhir-lite.schema.yaml` directly (with its own chosen label,
 here `fhir`), because that label has to come from *somewhere*, and only a
 schema named in *this* model's own `schemas:` is ever consulted for one.
 `tests/fixtures/hospital-epr.yaml` is a worked example naming all three of
-the schemas it actually writes types under (`archimate-epr.schema.yaml`
+the schemas it actually writes types under (`archlang-epr.schema.yaml`
 as `default`, `fhir-lite.schema.yaml` as `fhir`,
 `interface-profile.schema.yaml` as `prof`), even though the profile itself
 already imports two of them at the schema level.
@@ -326,7 +326,7 @@ first one** — one run of `model check` reports everything wrong at once.
 ```yaml
 id: hospital-baseline
 namespace: "https://example.org/hospital#"
-schemas: [default:archimate-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml]
 
 elements:
   - id: cap-integrated-record
@@ -348,7 +348,7 @@ relationships:
 ```
 
 (This is `tests/fixtures/hospital-baseline.yaml`, checked against
-`tests/fixtures/archimate-lite.schema.yaml` from `yaml-schema.md`'s worked example
+`tests/fixtures/archlang-lite.schema.yaml` from `yaml-schema.md`'s worked example
 — named directly in `schemas:` above, needing no `--schema` at all.)
 
 ## Seeing the result

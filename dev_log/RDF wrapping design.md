@@ -40,7 +40,7 @@ component is how Gulliver keeps schemas, models, change sets and their
 aggregates apart in one store:
 
 - **One named graph per schema** — IRI derived from the schema id + version
-  (e.g. `gulliver:schema/archimate-lite/0.1`).
+  (e.g. `gulliver:schema/archlang-lite/0.1`).
 - **One named graph per SHACL shapes set** — usually travels with its schema.
 - **One named graph per model** and **one per change set**.
 - **Aggregate models are materialised into a fresh named graph** — never by

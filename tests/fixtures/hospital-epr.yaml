@@ -2,12 +2,12 @@
 # Patient Summary (IPS) API to ambulance clinicians.
 #
 # It names all three schemas it actually writes types from directly in
-# `schemas:` below — archimate-epr (its own elements/relationships),
+# `schemas:` below — archlang-epr (its own elements/relationships),
 # fhir-lite (the payload), and interface-profile (the stereotype). A
 # model must name every schema whose prefix it writes a `type:` under —
 # unlike the old `imports:`, `schemas:` doesn't walk a *schema's own*
 # transitive imports for you (see "yaml-model.md"); interface-profile's
-# own `imports: [archimate-epr, fhir-lite]` is still what's checked at
+# own `imports: [archlang-epr, fhir-lite]` is still what's checked at
 # the schema level, and would still be reported if either base vocabulary
 # were left out of `schemas:` here. Needs no `--schema` flag at all.
 #
@@ -27,10 +27,10 @@
 
 id: hospital-epr
 namespace: "https://example.org/hospital-epr#"
-schemas: [default:archimate-epr.schema.yaml, fhir:fhir-lite.schema.yaml, prof:interface-profile.schema.yaml]
+schemas: [default:archlang-epr.schema.yaml, fhir:fhir-lite.schema.yaml, prof:interface-profile.schema.yaml]
 
 elements:
-  # --- Application layer (ArchiMate) ---
+  # --- Application layer (archlang) ---
   - id: epr-system
     type: ApplicationComponent
     properties:
@@ -75,7 +75,7 @@ elements:
       value: ["128/82 mmHg"]
 
 relationships:
-  # --- ArchiMate: the component exposes the interface, which serves the clinician
+  # --- archlang: the component exposes the interface, which serves the clinician
   - id: epr-exposes-ips
     type: assignment
     source: epr-system
@@ -87,7 +87,7 @@ relationships:
     target: ambulance-clinician
 
   # --- Profile: the binding, and what the protocol carries.
-  # Both edges cross a schema boundary — usesProtocol from an ArchiMate
+  # Both edges cross a schema boundary — usesProtocol from an archlang
   # class to a profile class, carriesPayload from a profile class to a
   # FHIR class — which is exactly what `imports` made checkable.
   - id: ips-uses-protocol

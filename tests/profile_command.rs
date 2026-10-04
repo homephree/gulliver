@@ -2,7 +2,7 @@
 //! enables — a schema that declares rules about *other* schemas'
 //! vocabularies, the RDF answer to UML profiles.
 //!
-//! The fixtures under test layer as: `archimate-epr.schema.yaml` and
+//! The fixtures under test layer as: `archlang-epr.schema.yaml` and
 //! `fhir-lite.schema.yaml` are self-contained base vocabularies;
 //! `interface-profile.schema.yaml` imports both and declares only rules;
 //! `hospital-epr.yaml` imports the profile and holds the bindings.
@@ -22,7 +22,7 @@ fn fixture_str(name: &str) -> String {
 /// The profile's two imports, for the many tests that need them.
 fn base_schemas() -> Vec<String> {
     vec![
-        fixture_str("archimate-epr.schema.yaml"),
+        fixture_str("archlang-epr.schema.yaml"),
         fixture_str("fhir-lite.schema.yaml"),
     ]
 }
@@ -37,7 +37,7 @@ fn profile_checks_cleanly_when_its_imports_are_supplied() {
 
 #[test]
 fn profile_reports_only_its_own_declarations_not_its_imports() {
-    // The `own` vs `vocab` split in check_schema: importing ArchiMate and
+    // The `own` vs `vocab` split in check_schema: importing archlang and
     // FHIR must not make their classes look like the profile's own.
     let summary =
         gulliver::run_schema_command(&fixture("interface-profile.schema.yaml"), &base_schemas())
@@ -68,7 +68,7 @@ fn profile_without_its_imports_is_reported() {
 
 #[test]
 fn cross_schema_relationship_endpoints_resolve_through_imports() {
-    // `usesProtocol` has an ArchiMate class as its permitted source and
+    // `usesProtocol` has an archlang class as its permitted source and
     // `carriesPayload` a FHIR class as its target — neither declared in
     // the profile's own graph. Before imports, check_schema reported both
     // as undeclared; the import closure is what makes them resolve.
@@ -98,7 +98,7 @@ fn model_reports_a_transitively_required_schema_that_was_not_supplied() {
     // so it no longer demonstrates a *missing* transitive import — this
     // instead uses a minimal model naming only interface-profile.schema.yaml
     // (needing no arch:/fhir: prefix itself, so no elements at all): the
-    // profile's own schema-level `imports: [archimate-epr, fhir-lite]` is
+    // profile's own schema-level `imports: [archlang-epr, fhir-lite]` is
     // still required and still checked, entirely independent of whatever
     // the model itself uses a prefix for. Neither is supplied here, so
     // both are reported missing — the same `load_schemas` closure check
@@ -152,7 +152,7 @@ relationships:
     source: some-actor
     target: a-protocol
 ",
-        format!("default:{}", fixture_str("archimate-epr.schema.yaml")),
+        format!("default:{}", fixture_str("archlang-epr.schema.yaml")),
         format!("prof:{}", fixture_str("interface-profile.schema.yaml")),
         format!("fhir:{}", fixture_str("fhir-lite.schema.yaml"))
     );
@@ -175,7 +175,7 @@ fn tagged_values_on_a_stereotype_are_checked() {
     // ordinary property checks.
     let dir = std::env::temp_dir();
     let path = dir.join("gulliver_profile_test_bad_tagged_value.yaml");
-    // archimate-epr/fhir-lite are named too, unused by any type: here —
+    // archlang-epr/fhir-lite are named too, unused by any type: here —
     // needed only for interface-profile's own schema-level closure check,
     // exactly as `load_schemas` always required.
     let yaml = format!(
@@ -190,7 +190,7 @@ elements:
       technology: [CARRIER_PIGEON]
 ",
         format!("default:{}", fixture_str("interface-profile.schema.yaml")),
-        format!("arch:{}", fixture_str("archimate-epr.schema.yaml")),
+        format!("arch:{}", fixture_str("archlang-epr.schema.yaml")),
         format!("fhir:{}", fixture_str("fhir-lite.schema.yaml"))
     );
     std::fs::write(&path, yaml).unwrap();

@@ -5,7 +5,7 @@
 # something actually retracted. See `dev_log/PHASE-5.md`'s retraction design.
 id: hospital-minus-clinician
 namespace: "https://example.org/hospital#"
-schemas: [default:archimate-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml]
 imports: [hospital-baseline.yaml]
 log:
   - "retracted ambulance-clinician and its serving relationship"

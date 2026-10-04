@@ -5,7 +5,7 @@
 # compile time.
 id: hospital-qualified-unknown-label
 namespace: "https://example.org/unknown-label#"
-schemas: [default:archimate-lite.schema.yaml]
+schemas: [default:archlang-lite.schema.yaml]
 imports: [baseline:hospital-baseline.yaml]
 
 elements:

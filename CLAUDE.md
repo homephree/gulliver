@@ -274,13 +274,13 @@ Command output is **YAML by default** (subject to flags).
 ## Target CLI shape
 
 ```
-gulliver schema archimate.schema.yaml
-gulliver schema interface-profile.schema.yaml --schema archimate.schema.yaml --schema fhir.schema.yaml
+gulliver schema archlang.schema.yaml
+gulliver schema interface-profile.schema.yaml --schema archlang.schema.yaml --schema fhir.schema.yaml
 gulliver model health-care.yaml                 # loads + checks; schemas named in its own `schemas:`
 gulliver model health-care.yaml --check         # same thing, explicit — --check is the default action
 gulliver model health-care.yaml --test fixture.yaml   # fitness tests (stub) instead of/alongside --check
 gulliver model my-model.ttl --schema a.schema.yaml    # --schema: the one thing a .ttl model still needs it for
-gulliver convert schema archimate.schema.yaml   # prints compiled Turtle, no ingestion/checks
+gulliver convert schema archlang.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
 gulliver view health-care.yaml                  # draws it + its imports (Phase 8) — see `gulliver doc view`
 gulliver view health-care.yaml --own --type ApplicationComponent --format mermaid --no-type

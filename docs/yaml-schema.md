@@ -53,7 +53,7 @@ enums: [...]            # optional, defaults to []
   Most schemas declare nothing here — only ones that constrain or extend
   another schema's classes need it.
 - **`imports`** — other schemas' `id`s whose vocabulary this schema's own
-  declarations may reference. A schema that imports `archimate-epr` may
+  declarations may reference. A schema that imports `archlang-epr` may
   give `arch:ApplicationInterface` as a relationship endpoint, or extend
   one of its classes. Imports are **transitive**: importing a schema also
   brings in whatever it imports.
@@ -71,7 +71,7 @@ enums: [...]            # optional, defaults to []
 
   ```
   gulliver schema interface-profile.schema.yaml \
-      --schema archimate-epr.schema.yaml --schema fhir-lite.schema.yaml
+      --schema archlang-epr.schema.yaml --schema fhir-lite.schema.yaml
   ```
 
   A declared import that wasn't supplied is reported as such, rather than
@@ -93,8 +93,8 @@ version: "0.1"
 namespace: "https://gulliver.dev/schema/interface-profile#"
 prefix: prof
 references:
-  arch: "https://gulliver.dev/schema/archimate-epr#"
-imports: [archimate-epr]
+  arch: "https://gulliver.dev/schema/archlang-epr#"
+imports: [archlang-epr]
 
 relationships:
   - name: usesProtocol
@@ -102,9 +102,9 @@ relationships:
     target: [Protocol]
 ```
 
-**This IRI has to match archimate-epr's own `namespace:` exactly**, and
+**This IRI has to match archlang-epr's own `namespace:` exactly**, and
 today that match is only as good as your typing — `references` doesn't
-read archimate-epr's file to check, the same way a model's `schemas:`
+read archlang-epr's file to check, the same way a model's `schemas:`
 reads a schema's header automatically (see "yaml-model.md"). Deriving a
 schema's reference prefixes from `imports:` the same way is a deliberate,
 tracked gap, not an oversight — see `dev_log/PHASE-5.md` for why it's harder for
@@ -221,7 +221,7 @@ check at compile time — there's nothing in this file alone that could
 confirm or deny it. It's still validated, just later and elsewhere: once
 the triples are in the store, the reference is resolved against this
 schema's **import closure**. So `arch:ApplicationInterface` resolves when
-`archimate-epr` is imported and supplied, and is reported as an undeclared
+`archlang-epr` is imported and supplied, and is reported as an undeclared
 class when it isn't — which is the same diagnostic a typo'd local name
 gets, from the same check.
 
@@ -232,9 +232,9 @@ so you can fix a schema in one pass rather than one error at a time.
 ## Worked example
 
 ```yaml
-id: archimate-lite
+id: archlang-lite
 version: "0.1"
-namespace: "https://gulliver.dev/schema/archimate-lite#"
+namespace: "https://gulliver.dev/schema/archlang-lite#"
 prefix: arch
 
 classes:
@@ -261,16 +261,16 @@ relationships:
     target: [Capability, BusinessService]
 ```
 
-(This is `tests/fixtures/archimate-lite.schema.yaml` — schema fixtures carry
+(This is `tests/fixtures/archlang-lite.schema.yaml` — schema fixtures carry
 a `.schema.` infix in their filename precisely so you can tell them apart
 from model fixtures at a glance. Its direct Turtle equivalent, demonstrating
 the same schema hand-authored instead of compiled, lives alongside it as
-`archimate-lite.schema.ttl` and in `ttl-schema.md`'s worked example.)
+`archlang-lite.schema.ttl` and in `ttl-schema.md`'s worked example.)
 
 ## Seeing the result
 
 ```
-gulliver schema archimate-lite.schema.yaml
+gulliver schema archlang-lite.schema.yaml
 ```
 
 prints a summary of the element and relationship types found on success, or
@@ -279,6 +279,6 @@ Use it to sanity-check a schema as you write it.
 
 To see the actual compiled Turtle+SHACL — e.g. to check how `namespace`/
 `prefix` turned out, or to save a `.ttl` copy — use `gulliver convert schema
-archimate-lite.schema.yaml` instead. `convert` only runs the up-front checks
+archlang-lite.schema.yaml` instead. `convert` only runs the up-front checks
 above (it never ingests or runs `check_schema`), so it can show you the RDF
 even for a file that wouldn't actually validate.

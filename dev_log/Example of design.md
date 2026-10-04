@@ -5,9 +5,9 @@ Here is a deliberately small Gulliver vertical slice. The key distinction is tha
 ArchiMate and FHIR are separate packages that can coexist and cross-reference one another.
 
 ```
-# metamodels/archimate-lite.yaml
+# metamodels/archlang-lite.yaml
 metamodel:
-  id: archimate-lite
+  id: archlang-lite
   version: 0.1
 
   types:
@@ -47,7 +47,7 @@ An EPR’s internal features are modelled as `ApplicationFunction`s. I would res
 model:
   id: health-and-care
   schema:
-    - id: archimate-lite@0.1
+    - id: archlang-lite@0.1
       as: arch
 
   elements:
