@@ -61,8 +61,10 @@ enum Command {
 
 #[derive(Args)]
 struct SchemaArgs {
-    /// Path to a schema file.
-    path: String,
+    /// What to check: a schema file, a glob of files, or `@id` (every part of
+    /// that schema on the library path). Several may be given.
+    #[arg(required = true)]
+    paths: Vec<String>,
     /// Check the schema. This is the default action regardless of whether
     /// it's given — there's nothing else `schema` can do yet.
     #[arg(long)]
@@ -76,8 +78,11 @@ struct SchemaArgs {
 
 #[derive(Args)]
 struct ModelArgs {
-    /// Path to a model file (.yaml/.yml/.json, or .ttl/.turtle directly).
-    path: String,
+    /// What to check: a model file (.yaml/.yml/.json, or .ttl/.turtle), a glob
+    /// of files, or `@id` (every part of that model on the library path).
+    /// Several may be given.
+    #[arg(required = true)]
+    paths: Vec<String>,
     /// Check the model against the schemas it names in its own `schemas:`
     /// (see `gulliver doc yaml-model`). This is the default action when
     /// neither `--check` nor `--test` is given.
@@ -209,24 +214,34 @@ enum ConvertTarget {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Schema(args) => run_schema_check(&args.path, &args.library),
+        Command::Schema(args) => run_check(
+            &args.paths,
+            gulliver::model::files::Kind::Schema,
+            &args.library,
+            &[],
+        ),
         Command::Model(args) => {
             if let Some(fixture) = &args.test {
                 println!(
                     "(stub) would run tests {fixture} against model: {}",
-                    args.path
+                    args.paths.join(" ")
                 );
             }
             // `--check` is the default action — it only needs to be
             // skipped when `--test` was given on its own (test-only).
             if args.explain {
-                run_convert(gulliver::run_explain_command(
-                    Path::new(&args.path),
+                run_convert(gulliver::run_explain_targets(
+                    &args.paths,
                     &args.library,
                     &args.schemas,
                 ))
             } else if args.check || args.test.is_none() {
-                run_model_check(&args.path, &args.library, &args.schemas)
+                run_check(
+                    &args.paths,
+                    gulliver::model::files::Kind::Model,
+                    &args.library,
+                    &args.schemas,
+                )
             } else {
                 ExitCode::SUCCESS
             }
@@ -262,32 +277,18 @@ fn main() -> ExitCode {
     }
 }
 
-/// CLI entry point for `gulliver schema <path>`: runs the library
-/// pipeline, then prints whichever of the two outcomes came back as YAML,
-/// mapping it to a process exit code. This is the only place a
-/// `Schema`/diagnostic pair gets rendered to text.
-fn run_schema_check(path: &str, library: &[String]) -> ExitCode {
-    match gulliver::run_schema_command(Path::new(path), library) {
-        Ok(summary) => {
-            print!("{}", render_yaml(&summary));
-            ExitCode::SUCCESS
-        }
-        Err(diagnostics) => {
-            print!("{}", render_yaml(&diagnostics));
-            ExitCode::FAILURE
-        }
-    }
-}
-
-/// CLI entry point for `gulliver model <path> --check`: same pattern as
-/// `run_schema_check` — run the library pipeline, print whichever outcome
-/// came back as YAML, map it to an exit code. `--library` says where ids are
-/// found; `--schema <id>` is for `.ttl`/`.turtle` models with no `schemas:`
-/// field of their own.
-fn run_model_check(path: &str, library: &[String], schemas: &[String]) -> ExitCode {
-    match gulliver::run_model_check_command(Path::new(path), library, schemas) {
-        Ok(summary) => {
-            print!("{}", render_yaml(&summary));
+/// CLI entry point for `gulliver schema <target>...` and `gulliver model
+/// <target>...`: checks every id the targets name (a file, a glob, or `@id`),
+/// prints the outcome as YAML, and maps it to an exit code.
+fn run_check(
+    targets: &[String],
+    kind: gulliver::model::files::Kind,
+    library: &[String],
+    schemas: &[String],
+) -> ExitCode {
+    match gulliver::run_check_targets(targets, Some(kind), library, schemas) {
+        Ok(text) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Err(diagnostics) => {

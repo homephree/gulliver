@@ -74,7 +74,16 @@ impl Workspace {
         extra_schemas: &[String],
     ) -> Result<Explanation, DiagnosticDocument> {
         let root = self.id_of(path, Kind::Model)?;
-        self.load_models_from(&root, extra_schemas)?;
+        self.explain_model_id(&root, extra_schemas)
+    }
+
+    /// The same, naming the model by id.
+    pub fn explain_model_id(
+        &mut self,
+        root: &str,
+        extra_schemas: &[String],
+    ) -> Result<Explanation, DiagnosticDocument> {
+        self.load_models_from(root, extra_schemas)?;
         let retractions = self.retraction_reports()?;
         Ok(Explanation {
             ids: self.explained_ids(),

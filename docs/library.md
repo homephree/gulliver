@@ -79,6 +79,22 @@ parts, not one id per concept.
 models see that one, without being edited. Put one set on the path, not both
 — alternatives that don't contradict structurally would simply union.
 
+## Naming things on the command line
+
+Every command that takes a path also takes an **id** or a **glob**:
+
+```
+gulliver schema @uaf-1-3                            # every part of that schema
+gulliver model 'models/hospital/*.model.yaml'       # every id those files declare
+gulliver view @hospital --format mermaid
+gulliver schema @uaf-1-3 @archlang-lite             # several; one result each, separated by ---
+```
+
+A file means the id it is a part of. `@id` needs the library to find it
+(`--library`, a `gulliver.yaml`, or `GULLIVER_LIBRARY`); an id that is both a
+schema and a model needs `schema:@id` or `model:@id`. Quote globs so the shell
+doesn't expand them first (an expanded list of files works too).
+
 ## `--explain`
 
 `gulliver model <path> --explain` (and `check <path> --explain` in the REPL/

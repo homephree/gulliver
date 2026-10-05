@@ -16,7 +16,9 @@
 //! per predicate). Property triples (for `--label-property`) are read
 //! only for the already-filtered, already-small surviving node set.
 
-use crate::model::checks::{GraphView, RDF_TYPE, class_and_descendants, nn, objects_for};
+use crate::model::checks::{
+    GraphView, RDF_TYPE, class_and_descendants, nn, objects_for, relationship_endpoints,
+};
 use oxigraph::model::{NamedOrBlankNode, Term};
 use oxigraph::store::Store;
 use serde::Serialize;
@@ -178,6 +180,139 @@ pub fn extract(
     ViewGraph {
         nodes: view_nodes,
         edges: view_edges,
+    }
+}
+
+const RDFS_CLASS: &str = "http://www.w3.org/2000/01/rdf-schema#Class";
+const RDFS_SUBCLASS_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
+const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
+const GUL_PACKAGE: &str = "https://gulliver.dev/ns#package";
+
+/// Draws a **schema**: every class a node (typed by its `package`, else
+/// `Class`), an `extends` edge from each class to each parent, and a
+/// relationship-type edge from every permitted source class to every
+/// permitted target class. `selection.type_iris` keep a class and its
+/// descendants; `focus_iris`/`depth` restrict to a neighbourhood, as for a
+/// model. `schema` is the view of the schema's graphs (all its parts, and
+/// optionally what it imports).
+pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) -> ViewGraph {
+    let mut classes: HashSet<String> = HashSet::new();
+    let mut relationships: Vec<String> = Vec::new();
+    for (subject, object) in schema.pairs_for_predicate(store, RDF_TYPE) {
+        let (NamedOrBlankNode::NamedNode(subject), Term::NamedNode(object)) = (subject, object)
+        else {
+            continue;
+        };
+        match object.as_str() {
+            RDFS_CLASS => {
+                classes.insert(subject.as_str().to_string());
+            }
+            GUL_RELATIONSHIP_TYPE => relationships.push(subject.as_str().to_string()),
+            _ => {}
+        }
+    }
+    for relationship in &relationships {
+        classes.remove(relationship);
+    }
+    relationships.sort();
+
+    let packages: HashMap<String, String> = schema
+        .pairs_for_predicate(store, GUL_PACKAGE)
+        .into_iter()
+        .filter_map(|(subject, object)| match (subject, object) {
+            (NamedOrBlankNode::NamedNode(s), Term::Literal(l)) => {
+                Some((s.as_str().to_string(), l.value().to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+
+    if !selection.type_iris.is_empty() {
+        let mut keep = HashSet::new();
+        for type_iri in &selection.type_iris {
+            keep.extend(class_and_descendants(store, schema, type_iri));
+        }
+        classes.retain(|class| keep.contains(class));
+    }
+
+    let mut edges: Vec<(String, String, String, String)> = Vec::new();
+    let mut parents: Vec<(String, String)> = schema
+        .pairs_for_predicate(store, RDFS_SUBCLASS_OF)
+        .into_iter()
+        .filter_map(|(child, parent)| match (child, parent) {
+            (NamedOrBlankNode::NamedNode(c), Term::NamedNode(p)) => {
+                Some((c.as_str().to_string(), p.as_str().to_string()))
+            }
+            _ => None,
+        })
+        .filter(|(child, parent)| classes.contains(child) && classes.contains(parent))
+        .collect();
+    parents.sort();
+    for (child, parent) in parents {
+        edges.push((
+            format!("{child}>{parent}"),
+            "extends".to_string(),
+            child,
+            parent,
+        ));
+    }
+    for relationship in &relationships {
+        let (mut sources, mut targets) = relationship_endpoints(store, schema, relationship);
+        sources.sort();
+        sources.dedup();
+        targets.sort();
+        targets.dedup();
+        for source in &sources {
+            for target in &targets {
+                if classes.contains(source) && classes.contains(target) {
+                    edges.push((
+                        format!("{relationship}|{source}|{target}"),
+                        relationship.clone(),
+                        source.clone(),
+                        target.clone(),
+                    ));
+                }
+            }
+        }
+    }
+
+    let mut nodes: HashMap<String, String> = classes
+        .into_iter()
+        .map(|class| {
+            let kind = packages
+                .get(&class)
+                .cloned()
+                .unwrap_or_else(|| "Class".to_string());
+            (class, kind)
+        })
+        .collect();
+    if !selection.focus_iris.is_empty() {
+        let visited = reachable(&nodes, &edges, &selection.focus_iris, selection.depth);
+        nodes.retain(|id, _| visited.contains(id));
+        edges.retain(|(_, _, source, target)| visited.contains(source) && visited.contains(target));
+    }
+
+    let mut view_nodes: Vec<ViewNode> = nodes
+        .into_iter()
+        .map(|(id, type_iri)| ViewNode {
+            label: short_name(&id).to_string(),
+            id,
+            type_iri,
+        })
+        .collect();
+    view_nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    edges.sort();
+    ViewGraph {
+        nodes: view_nodes,
+        edges: edges
+            .into_iter()
+            .map(|(id, type_iri, source, target)| ViewEdge {
+                id,
+                type_iri,
+                source,
+                target,
+            })
+            .collect(),
     }
 }
 

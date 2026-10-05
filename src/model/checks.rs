@@ -404,6 +404,43 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
     }
 }
 
+/// The classes a relationship type permits at each end, read from its shape:
+/// `(sources, targets)`. Empty when the shape isn't found. `schema` is the view
+/// the relationship is declared in (all parts of its schema).
+pub(crate) fn relationship_endpoints(
+    store: &Store,
+    schema: &GraphView,
+    relationship_iri: &str,
+) -> (Vec<String>, Vec<String>) {
+    let mut sources = Vec::new();
+    let mut targets = Vec::new();
+    for shape in subjects_of_type(store, schema, SH_NODE_SHAPE) {
+        let shape_node = NamedOrBlankNode::NamedNode(nn(&shape));
+        let matches = objects_for(store, schema, &shape_node, SH_TARGET_CLASS)
+            .into_iter()
+            .filter_map(|t| as_named_node_string(&t))
+            .any(|class| class == relationship_iri);
+        if !matches {
+            continue;
+        }
+        for property_shape in objects_for(store, schema, &shape_node, SH_PROPERTY) {
+            let Some(node) = as_subject(&property_shape) else {
+                continue;
+            };
+            let path = objects_for(store, schema, &node, SH_PATH)
+                .into_iter()
+                .find_map(|t| as_named_node_string(&t));
+            let classes = allowed_classes_for(store, schema, &node);
+            match path.as_deref() {
+                Some("https://gulliver.dev/ns#source") => sources.extend(classes),
+                Some("https://gulliver.dev/ns#target") => targets.extend(classes),
+                _ => {}
+            }
+        }
+    }
+    (sources, targets)
+}
+
 /// `target_class` plus every class that (transitively) extends it via
 /// `rdfs:subClassOf`, within `vocab`. The traversal is a plain worklist with
 /// a seen-set (`result.insert` returning `false` stops reprocessing) rather

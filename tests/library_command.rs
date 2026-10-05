@@ -581,3 +581,104 @@ fn schema_parts_can_reference_each_others_classes_and_inherit_from_several() {
     .unwrap();
     assert!(drawn.contains("#w"), "{drawn}");
 }
+
+// ---------------------------------------------------------------------
+// Commands take ids and globs as well as paths; schemas can be viewed
+// ---------------------------------------------------------------------
+
+#[test]
+fn check_takes_an_id_a_glob_or_several_targets() {
+    let dir = scratch();
+    model(&dir, "lib/hospital-a.model.yaml", "hospital", HOSPITAL_BASE);
+    model(&dir, "lib/other.model.yaml", "other", "");
+    let library = vec![schema_lib(), dir_str(&dir.join("lib"))];
+    let check = |targets: &[&str]| {
+        gulliver::run_check_targets(
+            &targets.iter().map(|t| t.to_string()).collect::<Vec<_>>(),
+            Some(gulliver::model::files::Kind::Model),
+            &library,
+            &[],
+        )
+    };
+    let by_id = check(&["@hospital"]).expect("by id, no file named");
+    assert!(by_id.contains("model_id: hospital") && by_id.contains("element_count: 2"));
+
+    let glob = format!("{}/lib/*.model.yaml", dir.display());
+    let by_glob = check(&[&glob]).unwrap();
+    assert!(by_glob.contains("model_id: hospital") && by_glob.contains("model_id: other"));
+    assert!(by_glob.contains("---"), "one document per id");
+
+    let both = check(&["@hospital", "@other"]).unwrap();
+    assert!(both.contains("model_id: other"));
+    // Naming the same id twice (an id, then a file that is a part of it) checks it once.
+    let file = dir.join("lib/hospital-a.model.yaml");
+    let twice = check(&["@hospital", file.to_str().unwrap()]).unwrap();
+    assert_eq!(twice.matches("model_id: hospital").count(), 1);
+
+    let missing = check(&["@nope"]).unwrap_err();
+    assert!(
+        missing.diagnostics[0]
+            .message
+            .contains("no file on the library path")
+    );
+}
+
+#[test]
+fn an_id_that_is_both_a_schema_and_a_model_must_say_which() {
+    let dir = scratch();
+    write_in(&dir, "x.schema.yaml", "id: x\nclasses:\n  - name: A\n");
+    write_in(&dir, "x.model.yaml", "id: x\n");
+    let library = vec![dir_str(&dir)];
+    let ambiguous =
+        gulliver::run_check_targets(&["@x".to_string()], None, &library, &[]).unwrap_err();
+    assert!(ambiguous.diagnostics[0].message.contains("schema:@x"));
+    let schema =
+        gulliver::run_check_targets(&["schema:@x".to_string()], None, &library, &[]).unwrap();
+    assert!(schema.contains("id: x") && schema.contains("element_types"));
+}
+
+#[test]
+fn a_schema_can_be_viewed_as_classes_extends_and_relationships() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "s/a.schema.yaml",
+        "id: sch\nclasses:\n  - name: Thing\n    package: \"Core::Structure\"\n  - name: Actor\n    extends: Thing\nrelationships:\n  - name: serves\n    source: [Actor]\n    target: [Thing]\n",
+    );
+    write_in(
+        &dir,
+        "s/b.schema.yaml",
+        "id: sch\nclasses:\n  - name: Doctor\n    extends: [Actor]\n",
+    );
+    let library = vec![dir_str(&dir.join("s"))];
+    let draw = |types: &[&str]| {
+        run_view_command(
+            Path::new("@sch"),
+            &ViewOptions {
+                library: library.clone(),
+                types: types.iter().map(|t| t.to_string()).collect(),
+                ..ViewOptions::default()
+            },
+        )
+        .unwrap()
+    };
+    let all = draw(&[]);
+    for class in ["#Thing", "#Actor", "#Doctor"] {
+        assert!(
+            all.contains(class),
+            "{class} (two parts, one schema): {all}"
+        );
+    }
+    assert!(
+        all.contains("Core::Structure"),
+        "the package types the node"
+    );
+    assert!(all.contains("extends") && all.contains("serves"), "{all}");
+    // `--type` keeps a class and its descendants.
+    let some = draw(&["Actor"]);
+    assert!(some.contains("#Doctor") && some.contains("#Actor"));
+    assert!(
+        !some.contains("- id: \"https://github.com") && !some.contains("#Thing\""),
+        "{some}"
+    );
+}

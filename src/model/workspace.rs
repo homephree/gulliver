@@ -142,6 +142,13 @@ impl Workspace {
     /// schemas it imports, checks them all, and reports on the one asked for.
     pub fn check_schema_file(&mut self, path: &Path) -> Result<Schema, DiagnosticDocument> {
         let root = self.id_of(path, Kind::Schema)?;
+        self.check_schema_id(&root)
+    }
+
+    /// The same, naming the schema by id — every part of it, wherever the
+    /// library finds them.
+    pub fn check_schema_id(&mut self, root: &str) -> Result<Schema, DiagnosticDocument> {
+        let root = root.to_string();
         self.load_schemas_from(std::slice::from_ref(&root), "the command line")?;
         let mut checked = self.check_schemas()?;
         let position = checked
@@ -160,6 +167,16 @@ impl Workspace {
         extra_schemas: &[String],
     ) -> Result<(Model, Vec<Schema>), DiagnosticDocument> {
         let root = self.id_of(path, Kind::Model)?;
+        self.check_model_id(&root, extra_schemas)
+    }
+
+    /// The same, naming the model by id.
+    pub fn check_model_id(
+        &mut self,
+        root: &str,
+        extra_schemas: &[String],
+    ) -> Result<(Model, Vec<Schema>), DiagnosticDocument> {
+        let root = root.to_string();
         self.load_models_from(&root, extra_schemas)?;
         if self.schemas.is_empty() {
             return Err(single(
@@ -209,6 +226,18 @@ impl Workspace {
         raw: view::RawSelection,
     ) -> Result<view::ViewGraph, DiagnosticDocument> {
         let root = self.id_of(path, Kind::Model)?;
+        self.view_model_id(&root, extra_schemas, own, raw)
+    }
+
+    /// The same, naming the model by id.
+    pub fn view_model_id(
+        &mut self,
+        root: &str,
+        extra_schemas: &[String],
+        own: bool,
+        raw: view::RawSelection,
+    ) -> Result<view::ViewGraph, DiagnosticDocument> {
+        let root = root.to_string();
         self.load_models_from(&root, extra_schemas)?;
         let header = self.loaded(Kind::Model, &root).header.clone();
         if self.loaded(Kind::Model, &root).parts.iter().all(|part| {
@@ -240,6 +269,117 @@ impl Workspace {
             .chain(&self.schemas)
             .flat_map(|id| id.parts.iter().map(|part| part.path.clone()))
             .collect()
+    }
+
+    /// `gulliver view` of a **schema** (by id): its classes as nodes, `extends`
+    /// as edges from a class to each parent, and every relationship type as an
+    /// edge from each permitted source class to each permitted target class.
+    /// By default the id's own parts and the schemas it imports; `own` narrows
+    /// it to its own parts. `--type`/`--focus` name classes (bare, or
+    /// `label:Name` through an import), and `--type` keeps a class and its
+    /// descendants.
+    pub fn view_schema_id(
+        &mut self,
+        root: &str,
+        own: bool,
+        raw: view::RawSelection,
+    ) -> Result<view::ViewGraph, DiagnosticDocument> {
+        let root = root.to_string();
+        self.load_schemas_from(std::slice::from_ref(&root), "the command line")?;
+        let header = self.loaded(Kind::Schema, &root).header.clone();
+        let scope = self.scope(&header);
+        // Classes are what `--type` and `--focus` both name here.
+        let resolve = |name: &String| {
+            resolve_type_iri(&scope, name).ok_or_else(|| {
+                single(format!(
+                    "unknown class {name:?} — no such label is imported"
+                ))
+            })
+        };
+        let selection = view::Selection {
+            type_iris: raw.types.iter().map(resolve).collect::<Result<_, _>>()?,
+            focus_iris: raw.focus.iter().map(resolve).collect::<Result<_, _>>()?,
+            depth: raw.depth,
+            label_property: None,
+        };
+        let graphs: Vec<NamedNode> = if own {
+            self.part_graphs(Kind::Schema, &root)
+        } else {
+            self.schema_closure(&root)
+                .iter()
+                .flat_map(|id| self.part_graphs(Kind::Schema, id))
+                .collect()
+        };
+        Ok(view::extract_schema(
+            &self.store.store,
+            &GraphView::union(graphs),
+            &selection,
+        ))
+    }
+
+    /// The files that are parts of `id` on the library, in path order.
+    pub fn part_paths(&self, kind: Kind, id: &str) -> Vec<PathBuf> {
+        self.index
+            .parts(kind, id)
+            .iter()
+            .map(|part| part.path.clone())
+            .collect()
+    }
+
+    /// The kinds an id exists as on the library (`@x` may be both a schema
+    /// and a model).
+    pub fn kinds_of(&self, id: &str) -> Vec<Kind> {
+        [Kind::Schema, Kind::Model]
+            .into_iter()
+            .filter(|kind| !self.index.parts(*kind, id).is_empty())
+            .collect()
+    }
+
+    /// Every id any file selected by the library entry `expression` declares.
+    pub fn ids_selected_by(&self, expression: &str) -> Vec<(Kind, String)> {
+        let Some(entry) = self
+            .library
+            .entries
+            .iter()
+            .find(|entry| entry.expression == expression)
+        else {
+            return Vec::new();
+        };
+        let selected: HashSet<PathBuf> = entry
+            .files
+            .iter()
+            .map(|file| crate::model::files::canonical(file))
+            .collect();
+        self.index
+            .ids()
+            .filter(|(_, _, parts)| {
+                parts
+                    .iter()
+                    .any(|part| selected.contains(&crate::model::files::canonical(&part.path)))
+            })
+            .map(|(kind, id, _)| (kind, id.to_string()))
+            .collect()
+    }
+
+    /// `gulliver convert` of a whole id: each part's Turtle in turn, headed by
+    /// the file it came from.
+    pub fn convert_id(&mut self, kind: Kind, id: &str) -> Result<String, DiagnosticDocument> {
+        self.require_known(kind, id, "the command line")?;
+        let header = self.header(kind, id)?;
+        let scope = self.scope(&header);
+        let paths: Vec<PathBuf> = self
+            .index
+            .parts(kind, id)
+            .iter()
+            .map(|part| part.path.clone())
+            .collect();
+        let mut out = String::new();
+        for path in paths {
+            out.push_str(&format!("# part: {}\n", path.display()));
+            out.push_str(&self.compile_part(&header, &scope, &path)?);
+            out.push('\n');
+        }
+        Ok(out)
     }
 
     /// `gulliver convert schema`: the file's Turtle, without ingesting or

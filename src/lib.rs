@@ -8,6 +8,7 @@ pub mod loader;
 pub mod mcp;
 pub mod model;
 pub mod repl;
+pub mod target;
 
 use diagnostic::{Diagnostic, DiagnosticDocument};
 use model::workspace::Workspace;
@@ -107,10 +108,31 @@ pub fn run_explain_command(
     library: &[String],
     schema_ids: &[String],
 ) -> Result<String, DiagnosticDocument> {
-    let mut workspace = Workspace::open(Some((model_path, model::files::Kind::Model)), library)?;
-    workspace
-        .explain_model_file(model_path, schema_ids)
-        .map(|explanation| render_yaml(&explanation))
+    run_explain_targets(
+        &[model_path.to_string_lossy().into_owned()],
+        library,
+        schema_ids,
+    )
+}
+
+/// The same for several targets — a model file, a glob, or `@id`.
+pub fn run_explain_targets(
+    targets: &[String],
+    library: &[String],
+    schema_ids: &[String],
+) -> Result<String, DiagnosticDocument> {
+    let mut outputs = Vec::new();
+    for mut opened in target::open_all(targets, Some(model::files::Kind::Model), library)? {
+        for (index, (_, id)) in opened.subjects.clone().into_iter().enumerate() {
+            let mut workspace = if index == 0 {
+                std::mem::replace(&mut opened.workspace, Workspace::open(None, &[])?)
+            } else {
+                opened.fresh_workspace()?
+            };
+            outputs.push(render_yaml(&workspace.explain_model_id(&id, schema_ids)?));
+        }
+    }
+    Ok(outputs.join("---\n"))
 }
 
 impl From<(model::Model, Vec<model::Schema>)> for ModelCheckSummary {
@@ -133,6 +155,9 @@ impl From<(model::Model, Vec<model::Schema>)> for ModelCheckSummary {
 /// `prefixes`/`default`), independent of whether the result would actually
 /// validate.
 pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocument> {
+    if let Some(done) = convert_ids(path, model::files::Kind::Schema) {
+        return done;
+    }
     require_convertible_extension(path)?;
     Workspace::open(Some((path, model::files::Kind::Schema)), &[])?.convert_schema(path)
 }
@@ -148,37 +173,115 @@ pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocum
 /// or checking them — so it's a narrower dependency than `model check`'s,
 /// not none at all.
 pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocument> {
+    if let Some(done) = convert_ids(path, model::files::Kind::Model) {
+        return done;
+    }
     require_convertible_extension(path)?;
     Workspace::open(Some((path, model::files::Kind::Model)), &[])?.convert_model(path)
 }
 
-/// The REPL/MCP `check <path>` command: works out whether `path` is a schema
-/// or a model and runs the matching one-shot check — the unified
-/// counterpart to the CLI's separate `gulliver schema`/`gulliver model`.
-/// The kind comes from the filename (`*.schema.*` / `*.model.*`, which works
-/// for Turtle too). A file with neither infix falls back to whether its
-/// YAML/JSON parses as a schema — decided by that parse, not by whether the
-/// *check* passes, so a schema that fails its own check is reported as that
-/// schema's own failure, never silently retried as a model. A `.ttl` with
-/// neither infix is treated as a model.
+/// `convert @id` / `convert 'glob'`: every part of every id named, one after
+/// another. `None` when the argument is an ordinary file.
+fn convert_ids(
+    path: &Path,
+    kind: model::files::Kind,
+) -> Option<Result<String, DiagnosticDocument>> {
+    let arg = path.to_string_lossy();
+    if let target::Target::File(_) = target::Target::parse(&arg) {
+        return None;
+    }
+    Some((|| {
+        let mut out = String::new();
+        for mut opened in target::open_all(&[arg.to_string()], Some(kind), &[])? {
+            for (kind, id) in opened.subjects.clone() {
+                out.push_str(&opened.workspace.convert_id(kind, &id)?);
+            }
+        }
+        Ok(out)
+    })())
+}
+
+/// The REPL/MCP `check <target>` command: works out whether the target is a
+/// schema or a model and runs the matching check — the unified counterpart to
+/// the CLI's separate `gulliver schema`/`gulliver model`. The target is a file,
+/// a glob, or `@id` (see `target`); several ids are reported one after another,
+/// separated by `---`. For a file the kind comes from its name (`*.schema.*` /
+/// `*.model.*`, which works for Turtle too); one with neither infix falls back
+/// to whether its YAML/JSON parses as a schema — decided by that parse, not by
+/// whether the *check* passes, so a schema that fails its own check is reported
+/// as that schema's own failure, never silently retried as a model.
 pub fn run_check_command(
     path: &Path,
     library: &[String],
     schema_ids: &[String],
 ) -> Result<String, DiagnosticDocument> {
-    if looks_like_schema(path) {
-        run_schema_command(path, library).map(|summary| render_yaml(&summary))
-    } else {
-        run_model_check_command(path, library, schema_ids).map(|summary| render_yaml(&summary))
-    }
+    run_check_targets(
+        &[path.to_string_lossy().into_owned()],
+        None,
+        library,
+        schema_ids,
+    )
 }
 
-/// The REPL/MCP `describe <path>` command: the same auto-detection as
+/// `gulliver schema`/`gulliver model` (and `check`): checks every id the
+/// `targets` name. `hint` is the kind the caller expects, if it says. Stops at
+/// the first failure.
+pub fn run_check_targets(
+    targets: &[String],
+    hint: Option<model::files::Kind>,
+    library: &[String],
+    schema_ids: &[String],
+) -> Result<String, DiagnosticDocument> {
+    let mut outputs = Vec::new();
+    for mut opened in target::open_all(targets, hint, library)? {
+        for (index, (kind, id)) in opened.subjects.clone().into_iter().enumerate() {
+            let mut workspace = if index == 0 {
+                std::mem::replace(&mut opened.workspace, Workspace::open(None, &[])?)
+            } else {
+                opened.fresh_workspace()?
+            };
+            outputs.push(match kind {
+                model::files::Kind::Schema => {
+                    let schema = workspace.check_schema_id(&id)?;
+                    render_yaml(&SchemaSummary {
+                        id: schema.id,
+                        element_types: schema.element_types,
+                        relationship_types: schema.relationship_types,
+                    })
+                }
+                model::files::Kind::Model => render_yaml(&ModelCheckSummary::from(
+                    workspace.check_model_id(&id, schema_ids)?,
+                )),
+            });
+        }
+    }
+    Ok(outputs.join("---\n"))
+}
+
+/// The REPL/MCP `describe <target>` command: the same auto-detection as
 /// `run_check_command`, but a parse only, never a check — a schema's or
-/// model's own declared content as YAML (a `.ttl` file's raw text,
-/// as-is).
+/// model's own declared content as YAML (a `.ttl` file's raw text, as-is). An
+/// id or glob describes each of its parts in turn, headed by its file.
 pub fn run_describe_command(path: &Path) -> Result<String, DiagnosticDocument> {
-    if looks_like_schema(path) {
+    let arg = path.to_string_lossy();
+    if let target::Target::File(_) = target::Target::parse(&arg) {
+        return describe_file(path);
+    }
+    let mut out = String::new();
+    for opened in target::open_all(&[arg.into_owned()], None, &[])? {
+        for (kind, id) in &opened.subjects {
+            for part in opened.workspace.part_paths(*kind, id) {
+                out.push_str(&format!("# part: {}\n", part.display()));
+                out.push_str(&describe_file(&part)?);
+                out.push('\n');
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn describe_file(path: &Path) -> Result<String, DiagnosticDocument> {
+    if target::looks_like_schema(path) {
         match model::files::parse_schema_file(path)? {
             model::files::SchemaFile::Yaml(source) => Ok(render_yaml(&source)),
             model::files::SchemaFile::Turtle { text, .. } => Ok(text),
@@ -187,21 +290,6 @@ pub fn run_describe_command(path: &Path) -> Result<String, DiagnosticDocument> {
         match model::files::parse_model_file(path)? {
             model::files::ModelFile::Yaml(source) => Ok(render_yaml(&source)),
             model::files::ModelFile::Turtle { text, .. } => Ok(text),
-        }
-    }
-}
-
-/// Schema or model? The filename says (`*.schema.*` / `*.model.*`); only a
-/// file named on the command line that carries neither infix falls back to
-/// whether its YAML/JSON parses as a schema (see `model::files::kind_of`).
-fn looks_like_schema(path: &Path) -> bool {
-    match model::files::kind_of(path) {
-        Some(kind) => kind == model::files::Kind::Schema,
-        None => {
-            matches!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("yaml" | "yml" | "json")
-            ) && model::files::parse_schema_file(path).is_ok()
         }
     }
 }
@@ -297,17 +385,32 @@ pub(crate) fn render_view_once(
     options: &ViewOptions,
     format: ViewFormat,
 ) -> Result<ViewRender, DiagnosticDocument> {
-    let mut workspace = Workspace::open(Some((path, model::files::Kind::Model)), &options.library)?;
+    let arg = path.to_string_lossy().into_owned();
+    let mut opened = target::open(&arg, None, &options.library)?;
     let raw = model::view::RawSelection {
         types: options.types.clone(),
         focus: options.focus.clone(),
         depth: options.depth,
         label_property: options.label_property.clone(),
     };
-    let graph = workspace.view_model_file(path, &options.schemas, options.own, raw)?;
+    let [(kind, id)] = opened.subjects.as_slice() else {
+        return Err(single(format!(
+            "{arg:?} names {} ids — view draws one at a time",
+            opened.subjects.len()
+        )));
+    };
+    let (kind, id) = (*kind, id.clone());
+    let graph = match kind {
+        model::files::Kind::Model => {
+            opened
+                .workspace
+                .view_model_id(&id, &options.schemas, options.own, raw)?
+        }
+        model::files::Kind::Schema => opened.workspace.view_schema_id(&id, options.own, raw)?,
+    };
     Ok(ViewRender {
         output: format.render(&graph, !options.no_type),
-        loaded: workspace.loaded_paths(),
+        loaded: opened.workspace.loaded_paths(),
     })
 }
 

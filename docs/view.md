@@ -13,6 +13,24 @@ gulliver view health-care.yaml --format dot | dot -Tsvg > view.svg
 gulliver view health-care.yaml --serve               # a live, self-refreshing page
 ```
 
+## Drawing a schema
+
+`gulliver view` also draws a **schema** — a file named `*.schema.*`, or
+`@id` for every part of it:
+
+```
+gulliver view @uaf-1-3 --type OperationalPerformer --format mermaid
+gulliver view schemas/archlang-lite.schema.yaml --format dot
+```
+
+Each class is a node (its `package`, if it has one, stands where the type line
+normally is), each `extends` is an edge from a class to its parent, and each
+relationship type is an edge from every class it permits as a source to every
+class it permits as a target. A schema spread over many parts is drawn as one.
+`--type` keeps a class **and its descendants**; `--focus`/`--depth` walk
+outwards; `--own` leaves out the schemas it imports. (`--label-property` and
+`--schema` don't apply.) A large schema is large: filter it.
+
 ## What gets drawn
 
 By default a view is the model **unioned with everything it imports**
