@@ -210,7 +210,7 @@ src/
   model/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
     files.rs               # FileCache (each file parsed once, by canonical path), Kind, kind-by-filename
-    library.rs             # library path (entries, globs), Index of ids → parts, `library list`
+    library.rs             # library path (entries, globs), Index of ids → parts, `list`
     entry.rs               # parse `label:@id` / `@id` entries
     viewpoint.rs           # ViewpointSource: a saved `view` selection (*.viewpoint.yaml)
     workspace.rs           # Workspace: open library, load ids (graph per part), resolved views, check, view
@@ -264,7 +264,7 @@ gulliver model health-care.model.yaml --library 'lib/**/*.model.yaml' --library 
 gulliver model health-care.model.yaml --check   # same thing, explicit — --check is the default action
 gulliver model health-care.model.yaml --test fixture.yaml   # fitness tests (stub) instead of/alongside --check
 gulliver model my-model.model.ttl --schema archlang   # --schema <id>: the one thing a .ttl model still needs it for
-gulliver library list [--library <entry>]...    # entries, and every id found with the files behind it
+gulliver list [--ids] [--library <entry>]...    # entries, and every id found with the files behind it
 gulliver convert schema archlang.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
 gulliver schema @uaf-1-3                        # any command takes a file, a glob, or @id (found on the library path)

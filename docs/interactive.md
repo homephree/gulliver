@@ -19,7 +19,7 @@ point these at it.
 | `describe <path>` | show a file's own declared content, unchecked | `describe` |
 | `view <target> [flags]` | draw a model or a schema — see `gulliver doc view` | `view` |
 | `convert schema\|model <path>` | print the compiled Turtle | `convert` |
-| `library list` | the library path's entries and every id found | `library_list` |
+| `list [--ids]` | the library path's entries and every id found (`--ids`: just `kind id` lines) | `list` |
 | `doc [topic]` | built-in documentation | `doc` |
 
 A **target** is a file, a glob, or `@id` (see `gulliver doc library`).
@@ -57,7 +57,7 @@ which stops the live view and returns you to the prompt.
 
 An [MCP](https://modelcontextprotocol.io) server over stdio, exposing the
 same commands as tools (`check`, `describe`, `view`, `convert`,
-`library_list`, `doc`). It is part of every build. `check`'s `path` may be a
+`list`, `doc`). It is part of every build. `check`'s `path` may be a
 string or a list; the CLI-only spellings `schema`/`model` and flags that write
 files or run until interrupted (`save_to`, `live`, `serve`) are not offered. Register it with a client
 by telling it how to start the process, e.g. for Claude Desktop:

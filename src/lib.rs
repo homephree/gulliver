@@ -296,10 +296,11 @@ fn describe_file(path: &Path) -> Result<String, DiagnosticDocument> {
     }
 }
 
-/// `gulliver library list`: the library path's entries (and where each came
-/// from), then every id found and the files that make it up — which is how
-/// a stale file anywhere on the path becomes visible.
-pub fn run_library_list(flags: &[String]) -> Result<String, DiagnosticDocument> {
+/// `gulliver list`: the library path's entries (and where each came from),
+/// then every id found and the files that make it up — which is how a stale
+/// file anywhere on the path becomes visible. With `ids_only`, just `kind id`
+/// per line, sorted.
+pub fn run_library_list(flags: &[String], ids_only: bool) -> Result<String, DiagnosticDocument> {
     let cwd = std::env::current_dir()
         .map_err(|e| single(format!("can't read the working directory: {e}")))?;
     let listing = model::library::list(
@@ -310,6 +311,15 @@ pub fn run_library_list(flags: &[String]) -> Result<String, DiagnosticDocument> 
         },
         &cwd,
     )?;
+    if ids_only {
+        let mut lines: Vec<String> = listing
+            .ids
+            .iter()
+            .map(|listed| format!("{} {}\n", listed.kind, listed.id))
+            .collect();
+        lines.sort();
+        return Ok(lines.concat());
+    }
     Ok(render_yaml(&listing))
 }
 

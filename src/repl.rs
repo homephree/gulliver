@@ -477,8 +477,8 @@ mod tests {
         assert_eq!(
             candidates,
             vec![
-                "check", "convert", "describe", "doc", "help", "library", "model", "quit",
-                "schema", "view"
+                "check", "convert", "describe", "doc", "help", "list", "model", "quit", "schema",
+                "view"
             ]
         );
     }

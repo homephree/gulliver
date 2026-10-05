@@ -452,7 +452,7 @@ fn library_list_shows_every_id_and_the_files_that_make_it_up() {
     let dir = scratch();
     model(&dir, "hospital-a.model.yaml", "hospital", HOSPITAL_BASE);
     model(&dir, "hospital-b.model.yaml", "hospital", "");
-    let listing = gulliver::run_library_list(&[dir_str(&dir)]).unwrap();
+    let listing = gulliver::run_library_list(&[dir_str(&dir)], false).unwrap();
     assert!(listing.contains("id: hospital"), "{listing}");
     assert!(listing.contains("hospital-a.model.yaml") && listing.contains("hospital-b.model.yaml"));
 }
@@ -875,7 +875,7 @@ fn view_can_list_the_viewpoints_that_apply_to_a_model_and_library_list_says_what
         "{listed}"
     );
 
-    let catalogue = gulliver::run_library_list(&library).unwrap();
+    let catalogue = gulliver::run_library_list(&library, false).unwrap();
     assert!(
         catalogue.contains("kind: viewpoint") && catalogue.contains("title: Places"),
         "{catalogue}"
@@ -884,4 +884,14 @@ fn view_can_list_the_viewpoints_that_apply_to_a_model_and_library_list_says_what
         catalogue.contains("- sch"),
         "a viewpoint lists the schema it is written against: {catalogue}"
     );
+}
+
+#[test]
+fn list_ids_prints_one_kind_and_id_per_line_sorted() {
+    let dir = scratch();
+    write_in(&dir, "b.model.yaml", "id: b\n");
+    write_in(&dir, "a.model.yaml", "id: a\n");
+    write_in(&dir, "s.schema.yaml", "id: s\nclasses:\n  - name: A\n");
+    let ids = gulliver::run_library_list(&[dir_str(&dir)], true).unwrap();
+    assert_eq!(ids, "model a\nmodel b\nschema s\n");
 }

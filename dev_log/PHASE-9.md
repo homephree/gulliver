@@ -343,7 +343,7 @@ an **id as the unit you would own, version or swap** — tens of ids
 (`hospital-estates`, `hospital-clinical`, `hospital-cyber`), each with many
 part files — not one id per concept. Too-fine ids mean every model carries
 many labels. Risks: a stale part anywhere on the path is merged silently
-(hence the report and a `gulliver library list` showing what is indexed);
+(hence the report and a `gulliver list` showing what is indexed);
 header-scan cost (index cache, deferred); and two *alternatives* put on the
 same path would union without complaint when they don't contradict
 structurally — kept apart by what you put on the library path, not by a
@@ -393,7 +393,7 @@ scaffold removed before the phase closes.
 1. The two diagnostics; the `.schema.`/`.model.` kind convention and the
    fixture renames.
 2. Library path: expression, glob matcher, `--library`/project file/env/
-   implicit root, the index, `gulliver library list`. Additive — nothing
+   implicit root, the index, `gulliver list`. Additive — nothing
    else changes yet.
 3. Id-based loading: parts, header agreement, graph-per-file with the id as
    a `GraphView`; `Workspace` keyed by id → files instead of path.

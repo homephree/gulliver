@@ -651,7 +651,7 @@ impl Workspace {
         if self.index.parts(kind, id).is_empty() {
             return Err(single(format!(
                 "{from} names {} @{id}, which no file on the library path declares \
-                 (see `gulliver library list`; add where it lives with `--library <file, \
+                 (see `gulliver list`; add where it lives with `--library <file, \
                  directory or glob>`, a gulliver.yaml, or GULLIVER_LIBRARY — a file's own \
                  directory is not searched)",
                 kind.word()

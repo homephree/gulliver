@@ -72,7 +72,7 @@ selected file that does not parse is an error naming it.
 Because parts union, entries never shadow one another, and their order
 carries no meaning for results.
 
-`gulliver library list [--library <entry>]...` prints the entries, what each
+`gulliver list [--ids] [--library <entry>]...` prints the entries, what each
 selected, and every id found with the files that make it up — which is how a
 stale file anywhere on the path becomes visible.
 

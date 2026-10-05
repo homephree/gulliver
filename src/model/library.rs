@@ -450,7 +450,7 @@ fn header(
 }
 
 // ---------------------------------------------------------------------------
-// `gulliver library list`
+// `gulliver list`
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
@@ -481,7 +481,7 @@ pub struct ListedId {
     pub files: Vec<PathBuf>,
 }
 
-/// What `gulliver library list` prints: the entries and what each selected,
+/// What `gulliver list` prints: the entries and what each selected,
 /// then every id found and the files that make it up.
 pub fn list(request: &LibraryRequest, cwd: &Path) -> Result<LibraryListing, DiagnosticDocument> {
     let library = Library::resolve(request, cwd)?;

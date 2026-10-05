@@ -24,14 +24,7 @@ fn stdout(output: &Output) -> String {
 fn help_lists_every_command_from_the_table() {
     let out = stdout(&gulliver(&["--help"]));
     for word in [
-        "check",
-        "schema",
-        "model",
-        "describe",
-        "view",
-        "convert",
-        "library list",
-        "doc",
+        "check", "schema", "model", "describe", "view", "convert", "list", "doc",
     ] {
         assert!(out.contains(word), "{word} missing from:\n{out}");
     }
@@ -101,11 +94,9 @@ fn a_bad_flag_is_a_usage_error_with_exit_code_two() {
 }
 
 #[test]
-fn library_list_doc_and_convert_work_from_the_cli_too() {
+fn list_doc_and_convert_work_from_the_cli_too() {
     let lib = fixture_str("");
-    assert!(
-        stdout(&gulliver(&["library", "list", "--library", &lib])).contains("id: archlang-lite")
-    );
+    assert!(stdout(&gulliver(&["list", "--library", &lib])).contains("id: archlang-lite"));
     assert!(stdout(&gulliver(&["doc", "library"])).contains("library path"));
     let turtle = stdout(&gulliver(&[
         "convert",
@@ -118,4 +109,12 @@ fn library_list_doc_and_convert_work_from_the_cli_too() {
         turtle.contains("# part:") && turtle.contains("rdfs:Class"),
         "{turtle}"
     );
+}
+
+#[test]
+fn list_ids_is_a_compact_catalogue() {
+    let lib = fixture_str("");
+    let ids = stdout(&gulliver(&["list", "--ids", "--library", &lib]));
+    assert!(ids.lines().all(|l| l.split(' ').count() == 2), "{ids}");
+    assert!(ids.contains("schema archlang-lite\n") && ids.contains("model hospital-baseline\n"));
 }

@@ -132,7 +132,7 @@ pub fn open(
                 [only] => *only,
                 [] => {
                     return Err(single(format!(
-                        "no file on the library path declares {}@{id} (see `gulliver library \
+                        "no file on the library path declares {}@{id} (see `gulliver \
                          list`; entries come from --library, a gulliver.yaml, or GULLIVER_LIBRARY)",
                         wanted.map_or(String::new(), |k| format!("{}:", k.word()))
                     )));

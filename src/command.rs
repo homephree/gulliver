@@ -32,7 +32,7 @@ pub enum Command {
     Describe(DescribeArgs),
     View(ViewArgs),
     Convert(ConvertArgs),
-    LibraryList(LibraryListArgs),
+    List(ListArgs),
     Doc(DocArgs),
 }
 
@@ -164,11 +164,14 @@ pub struct ConvertArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct LibraryListArgs {
+pub struct ListArgs {
     /// Library entries (a file, a directory, or a glob). Omitted, the nearest
     /// `gulliver.yaml`'s `library:`, else `GULLIVER_LIBRARY`.
     #[serde(default)]
     pub library: Vec<String>,
+    /// Only the ids, one `kind id` per line, sorted — no files, titles or entries.
+    #[serde(default)]
+    pub ids: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -316,6 +319,15 @@ const MODEL_FLAGS: &[FlagSpec] = &[
     EXPLAIN_FLAG,
 ];
 const LIBRARY_ONLY: &[FlagSpec] = &[LIBRARY_FLAG];
+const LIST_FLAGS: &[FlagSpec] = &[
+    flag(
+        "--ids",
+        None,
+        FlagValue::None,
+        "Only the ids, one `kind id` per line, sorted — no files, titles or library entries.",
+    ),
+    LIBRARY_FLAG,
+];
 
 const VIEW_FLAGS: &[FlagSpec] = &[
     flag(
@@ -541,26 +553,27 @@ pub const COMMANDS: &[CommandSpec] = &[
         from_json: |value| json(value).map(Command::Convert),
     },
     spec! {
-        tool: "library_list",
-        words: ["library", "list"],
-        usage: "library list [--library <entry>]...",
-        args: LibraryListArgs,
+        tool: "list",
+        words: ["list"],
+        usage: "list [--ids] [--library <entry>]...",
+        args: ListArgs,
         description: "Lists the library path's entries (and where each came from), then every \
                       schema and model id found with the files that make it up — which is how \
                       a stale or missing file becomes visible.",
-        flags: LIBRARY_ONLY,
+        flags: LIST_FLAGS,
         takes_path: false,
         mcp: true,
         from_words: |args| {
-            let parsed = parse_line(LIBRARY_ONLY, args)?;
+            let parsed = parse_line(LIST_FLAGS, args)?;
             if !parsed.positionals.is_empty() {
                 return Err(ArgError::Usage);
             }
-            Ok(Command::LibraryList(LibraryListArgs {
+            Ok(Command::List(ListArgs {
                 library: parsed.values("--library"),
+                ids: parsed.has("--ids"),
             }))
         },
-        from_json: |value| json(value).map(Command::LibraryList),
+        from_json: |value| json(value).map(Command::List),
     },
     spec! {
         tool: "doc",
@@ -756,7 +769,7 @@ impl Command {
                 .and_then(|kind| crate::run_convert_target(Path::new(&path), kind, &library))
                 .map(Output)
                 .map_err(failed),
-            Command::LibraryList(LibraryListArgs { library }) => crate::run_library_list(&library)
+            Command::List(ListArgs { library, ids }) => crate::run_library_list(&library, ids)
                 .map(Output)
                 .map_err(failed),
             Command::Doc(DocArgs { topic }) => crate::run_doc_command(topic.as_deref())
@@ -986,7 +999,7 @@ mod tests {
             &["describe", "x.yaml"],
             &["view", "x.yaml"],
             &["convert", "schema", "x.yaml"],
-            &["library", "list"],
+            &["list"],
             &["doc"],
         ];
         assert_eq!(examples.len(), COMMANDS.len());
@@ -1003,7 +1016,7 @@ mod tests {
             ("describe", json!({"path": "x.yaml"})),
             ("view", json!({"path": "x.yaml"})),
             ("convert", json!({"kind": "model", "path": "x.yaml"})),
-            ("library_list", json!({})),
+            ("list", json!({})),
             ("doc", json!({})),
         ];
         assert_eq!(examples.len(), COMMANDS.iter().filter(|s| s.mcp).count());
@@ -1042,8 +1055,8 @@ mod tests {
         let (spec, rest) = lookup(&["view", "x.yaml", "--own"]).unwrap();
         assert_eq!(spec.tool, "view");
         assert_eq!(rest, &["x.yaml", "--own"]);
-        let (spec, _) = lookup(&["library", "list"]).unwrap();
-        assert_eq!(spec.tool, "library_list");
+        let (spec, _) = lookup(&["list", "--ids"]).unwrap();
+        assert_eq!(spec.tool, "list");
         assert!(lookup(&["bogus"]).is_none());
     }
 
@@ -1112,6 +1125,6 @@ mod tests {
         let (spec, _) = lookup(&["view"]).unwrap();
         let help = help_text(spec);
         assert!(help.contains("-t, --type"), "{help}");
-        assert!(command_list().contains("library list"));
+        assert!(command_list().contains("list "));
     }
 }

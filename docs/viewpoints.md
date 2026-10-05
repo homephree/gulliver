@@ -23,7 +23,7 @@ gulliver view @chft-target --viewpoints
 lists every viewpoint on the library that applies to it — written against schemas the
 model uses — with its `title`, `description`, and how many nodes and edges it would draw
 of *this* model (zeroes are shown, so an empty view is no surprise). Pick an id and
-use it: `gulliver view @chft-target --viewpoint uaf-op-cn`. `gulliver library list`
+use it: `gulliver view @chft-target --viewpoint uaf-op-cn`. `gulliver list`
 shows every viewpoint's title and the schema it is written against, and every model's
 schemas, which is how to see what could apply to what.
 

@@ -62,8 +62,8 @@ impl ServerHandler for GulliverServer {
         ServerInfo {
             instructions: Some(
                 "Check, inspect or draw schemas and models: check, describe, view, convert, \
-                 library_list, doc. A target is a file, a glob, or `@id` (an id found on the \
-                 library path — see library_list and the `library` doc topic). There is no \
+                 list, doc. A target is a file, a glob, or `@id` (an id found on the \
+                 library path — see list and the `library` doc topic). There is no \
                  change set to build here — author the file directly (by hand or as an \
                  agent), then point these at it. Call doc for what each field means."
                     .into(),
