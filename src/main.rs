@@ -3,11 +3,6 @@ use gulliver::command::{self, ArgError};
 use std::process::ExitCode;
 
 /// Gulliver — a command-line architecture compiler and runtime.
-///
-/// Every command except `repl` and `mcp` is defined once, in
-/// `command::COMMANDS`, and is spelled the same here, at the `repl` prompt and
-/// as an MCP tool: `gulliver view x.model.yaml -t Capability` and
-/// `view x.model.yaml -t Capability` at the prompt are one code path.
 #[derive(Parser)]
 #[command(name = "gulliver", version, about, disable_help_subcommand = true)]
 struct Cli {
@@ -29,12 +24,15 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let matches = Cli::command()
-        .after_help(format!(
-            "Commands (each takes `--help`):\n{}",
-            command::command_list()
-        ))
-        .get_matches();
+    // One list: clap would show only `repl` and `mcp` under "Commands", so the
+    // template prints the shared table's commands and those two together.
+    let template = format!(
+        "{{about}}\n\nUsage: {{usage}}\n\nCommands (each takes --help):\n{}  {:<14} Enter an interactive prompt: the same commands, typed one at a time\n  {:<14} Start the MCP stdio server: the same commands, as MCP tool calls\n\nOptions:\n{{options}}\n\nThe commands are the same on the command line, at the `repl` prompt and over MCP\n(the prompt adds `help` and `quit`; `repl` and `mcp` are launched from here).\nSee `gulliver doc interactive`.",
+        command::command_list(),
+        "repl",
+        "mcp",
+    );
+    let matches = Cli::command().help_template(template).get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Command::Repl => {
