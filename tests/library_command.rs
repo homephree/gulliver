@@ -694,3 +694,33 @@ fn a_schema_can_be_viewed_as_classes_extends_and_relationships() {
         "{some}"
     );
 }
+
+#[test]
+fn a_subclass_instance_satisfies_a_relationship_endpoint_naming_its_ancestor() {
+    // `sh:class` means "instance of the class or of a subclass", so a relationship
+    // whose ends are declared against an abstract parent accepts its children —
+    // the form nearly every UAF relationship takes.
+    let dir = scratch();
+    write_in(
+        &dir,
+        "s/s.schema.yaml",
+        "id: sch\nclasses:\n  - name: Thing\n  - name: Actor\n    extends: Thing\n  - name: Place\nrelationships:\n  - name: serves\n    source: [Thing]\n    target: [Thing]\n",
+    );
+    let body = |source: &str| {
+        format!(
+            "id: m\nschemas: [default:@sch]\nelements:\n  - id: a\n    type: Actor\n  - id: b\n    type: Actor\n  - id: p\n    type: Place\nrelationships:\n  - id: r\n    type: serves\n    source: {source}\n    target: b\n"
+        )
+    };
+    let library = vec![dir_str(&dir.join("s"))];
+    let ok = write_in(&dir, "ok/m.model.yaml", &body("a"));
+    run_model_check_command(&ok, &library, &[]).expect("an Actor is a Thing");
+    let bad = write_in(&dir, "bad/m.model.yaml", &body("p"));
+    let error = run_model_check_command(&bad, &library, &[]).unwrap_err();
+    assert!(
+        error
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("has type(s)")),
+        "a Place is not a Thing: {error:?}"
+    );
+}

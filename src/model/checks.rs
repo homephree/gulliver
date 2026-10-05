@@ -354,6 +354,7 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
     let element_count = element_subjects.len();
     let relationship_count = relationship_subjects.len();
 
+    let mut descendants: HashMap<String, HashSet<String>> = HashMap::new();
     for shape in subjects_of_type(store, shapes, SH_NODE_SHAPE) {
         let shape_node = NamedOrBlankNode::NamedNode(nn(&shape));
         let Some(target_class) = objects_for(store, shapes, &shape_node, SH_TARGET_CLASS)
@@ -391,6 +392,7 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
                     &property_shape_node,
                     &focus,
                     &element_iri,
+                    &mut descendants,
                     &mut diagnostics,
                 );
             }
@@ -476,6 +478,7 @@ fn check_property_shape(
     property_shape: &NamedOrBlankNode,
     focus_node: &NamedOrBlankNode,
     focus_label: &str,
+    descendants: &mut HashMap<String, HashSet<String>>,
     diagnostics: &mut DiagnosticDocument,
 ) {
     let Some(path_iri) = objects_for(store, shapes, property_shape, SH_PATH)
@@ -511,6 +514,17 @@ fn check_property_shape(
         .next()
         .and_then(|t| as_named_node_string(&t));
     let allowed_classes = allowed_classes_for(store, shapes, property_shape);
+    // `sh:class` means instance of the class *or of a subclass*: expand once.
+    let mut accepted: HashSet<String> = HashSet::new();
+    for class in &allowed_classes {
+        accepted.extend(
+            descendants
+                .entry(class.clone())
+                .or_insert_with(|| class_and_descendants(store, shapes, class))
+                .iter()
+                .cloned(),
+        );
+    }
     let permitted_values = objects_for(store, shapes, property_shape, SH_IN)
         .into_iter()
         .next()
@@ -526,6 +540,7 @@ fn check_property_shape(
                 model,
                 value,
                 &allowed_classes,
+                &accepted,
                 &path_iri,
                 focus_label,
                 diagnostics,
@@ -631,6 +646,7 @@ fn check_value_class(
     model: &GraphView,
     value: &Term,
     allowed: &[String],
+    accepted: &HashSet<String>,
     path: &str,
     focus_label: &str,
     diagnostics: &mut DiagnosticDocument,
@@ -669,7 +685,7 @@ fn check_value_class(
             ),
         };
         diagnostics.push(Diagnostic::new(message));
-    } else if !actual_types.iter().any(|t| allowed.contains(t)) {
+    } else if !actual_types.iter().any(|t| accepted.contains(t)) {
         diagnostics.push(Diagnostic::new(format!(
             "{focus_label} value for {path} has type(s) {actual_types:?}, expected one of {allowed:?}"
         )));
