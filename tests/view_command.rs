@@ -146,3 +146,28 @@ fn a_missing_file_is_a_diagnostic_not_a_panic() {
         run_view_command(&fixture("does-not-exist.yaml"), &ViewOptions::default()).unwrap_err();
     assert!(!error.is_empty());
 }
+
+#[test]
+fn detail_property_lists_a_nodes_values_in_text_only_where_present() {
+    let text = run_view_command(
+        &fixture("epr-fhir-exchange.model.yaml"),
+        &ViewOptions {
+            library: fx(),
+            types: vec!["ApplicationComponent".to_string()],
+            detail_properties: vec!["name".to_string()],
+            ..ViewOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(text.contains("details:"), "{text}");
+    assert!(text.contains("Electronic Patient Record"), "{text}");
+    let plain = run_view_command(
+        &fixture("epr-fhir-exchange.model.yaml"),
+        &ViewOptions {
+            library: fx(),
+            ..ViewOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!plain.contains("details:"));
+}

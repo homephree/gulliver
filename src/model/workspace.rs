@@ -324,6 +324,7 @@ impl Workspace {
             focus_iris: raw.focus.iter().map(resolve).collect::<Result<_, _>>()?,
             depth: raw.depth,
             label_property: None,
+            detail_properties: Vec::new(),
             viewpoint: None,
         };
         let graphs: Vec<NamedNode> = if own {
@@ -1081,6 +1082,7 @@ fn resolve_selection(
         focus_iris,
         depth: raw.depth,
         label_property: raw.label_property,
+        detail_properties: raw.detail_properties,
         viewpoint: None,
     })
 }

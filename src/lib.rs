@@ -340,6 +340,8 @@ pub struct ViewOptions {
     pub focus: Vec<String>,
     pub depth: Option<usize>,
     pub label_property: Option<String>,
+    /// Properties listed under each node in the text format (repeatable).
+    pub detail_properties: Vec<String>,
     /// A viewpoint id (`*.viewpoint.yaml` on the library): keep only what it
     /// selects. Applies to a model view.
     pub viewpoint: Option<String>,
@@ -411,6 +413,7 @@ pub(crate) fn render_view_once(
         focus: options.focus.clone(),
         depth: options.depth,
         label_property: options.label_property.clone(),
+        detail_properties: options.detail_properties.clone(),
     };
     let [(kind, id)] = opened.subjects.as_slice() else {
         return Err(single(format!(

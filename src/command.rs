@@ -113,6 +113,10 @@ pub struct ViewArgs {
     /// its own id when absent or unset.
     #[serde(default)]
     pub label_property: Option<String>,
+    /// A property whose values are listed under each node in the text format
+    /// (e.g. `description`, `source`) — repeatable.
+    #[serde(default)]
+    pub detail_property: Vec<String>,
     /// A viewpoint id (a `*.viewpoint.yaml` on the library) — keep only what it
     /// selects, e.g. UAF's Operational Structure. Models only.
     #[serde(default)]
@@ -367,6 +371,13 @@ const VIEW_FLAGS: &[FlagSpec] = &[
          absent or unset.",
     ),
     flag(
+        "--detail-property",
+        None,
+        FlagValue::Text,
+        "A property whose values are listed under each node in the text format (e.g. \
+         `description`) — repeatable.",
+    ),
+    flag(
         "--viewpoint",
         Some('v'),
         FlagValue::Text,
@@ -509,7 +520,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         tool: "view",
         words: ["view"],
         usage: "view <target> [--own] [--library <entry>]... [--schema <id>]... [--viewpoint <id> | --viewpoints] [--type <type>]... [--focus <id>]... \
-                [--depth <n>] [--label-property <name>] [--format text|dot|mermaid|html] \
+                [--depth <n>] [--label-property <name>] [--detail-property <name>]... [--format text|dot|mermaid|html] \
                 [--no-type] [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
         description: "Draws a model — by default unioned with its whole resolved import closure \
@@ -729,6 +740,7 @@ impl Command {
                 focus,
                 depth,
                 label_property,
+                detail_property,
                 viewpoint,
                 list_viewpoints,
                 format,
@@ -748,6 +760,7 @@ impl Command {
                     focus,
                     depth,
                     label_property,
+                    detail_properties: detail_property,
                     viewpoint,
                     list_viewpoints,
                     format,
@@ -925,6 +938,7 @@ fn view_from_words(args: &[&str]) -> Result<ViewArgs, ArgError> {
         focus: parsed.values("--focus"),
         depth: number("--depth")?,
         label_property: parsed.value("--label-property"),
+        detail_property: parsed.values("--detail-property"),
         viewpoint: parsed.value("--viewpoint"),
         list_viewpoints: parsed.has("--viewpoints"),
         format: match parsed.value("--format") {

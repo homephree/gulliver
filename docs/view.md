@@ -53,6 +53,7 @@ Retractions (`retract:`) are honoured: a retracted element isn't drawn.
 | `--type <T>` (repeatable) | keep only elements of type `T` **or a stereotype/subclass of it** (`ApplicationComponent` also keeps an `EPRSystem` that extends it) |
 | `--focus <id>` (repeatable) | start from these elements and walk outwards |
 | `--depth <n>` | with `--focus`, stop after `n` hops (cycles are fine) |
+| `--detail-property <name>` | (repeatable) list this property's values under each node in `--format text`, e.g. `description`, `source` |
 | `--label-property <name>` | label each node with this property's value (e.g. `name`) instead of its id |
 | `--no-type` | leave off the `«Type»` line above each node's name |
 

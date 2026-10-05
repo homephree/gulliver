@@ -37,6 +37,7 @@ pub struct RawSelection {
     pub focus: Vec<String>,
     pub depth: Option<usize>,
     pub label_property: Option<String>,
+    pub detail_properties: Vec<String>,
 }
 
 /// What to draw, in terms already resolved to full IRIs — resolving a
@@ -57,6 +58,8 @@ pub struct Selection {
     /// A property whose value becomes each surviving node's label,
     /// falling back to the node's own (short) id when absent or unset.
     pub label_property: Option<String>,
+    /// Properties whose values are listed under each node (text format only).
+    pub detail_properties: Vec<String>,
     /// A viewpoint's selection, applied in addition to everything above: a
     /// node must satisfy both `type_iris` and the viewpoint's classes.
     pub viewpoint: Option<ViewpointFilter>,
@@ -128,6 +131,9 @@ pub struct ViewNode {
     /// Display text: `label_property`'s value if requested and present,
     /// otherwise this node's own short (local) id.
     pub label: String,
+    /// The requested `detail_properties` this node has, with their values.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub details: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -234,10 +240,19 @@ pub fn extract(
                 .as_deref()
                 .and_then(|property| label_value(store, data, &id, &type_iri, property))
                 .unwrap_or_else(|| short_name(&id).to_string());
+            let details = selection
+                .detail_properties
+                .iter()
+                .filter_map(|property| {
+                    let values = label_values(store, data, &id, &type_iri, property);
+                    (!values.is_empty()).then(|| (property.clone(), values))
+                })
+                .collect();
             ViewNode {
                 id,
                 type_iri,
                 label,
+                details,
             }
         })
         .collect();
@@ -371,6 +386,7 @@ pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) 
             label: short_name(&id).to_string(),
             id,
             type_iri,
+            details: Default::default(),
         })
         .collect();
     view_nodes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -464,6 +480,26 @@ fn reachable(
 /// it, so no schema lookup is needed here beyond string-splitting the
 /// type's own IRI. `None` if the node has no such property, so the caller
 /// falls back to the node's own id.
+fn label_values(
+    store: &Store,
+    data: &GraphView,
+    id: &str,
+    type_iri: &str,
+    property: &str,
+) -> Vec<String> {
+    let predicate = format!("{}{property}", namespace_of(type_iri));
+    let subject = NamedOrBlankNode::NamedNode(nn(id));
+    let mut values: Vec<String> = objects_for(store, data, &subject, &predicate)
+        .into_iter()
+        .filter_map(|term| match term {
+            Term::Literal(literal) => Some(literal.value().to_string()),
+            _ => None,
+        })
+        .collect();
+    values.sort();
+    values
+}
+
 fn label_value(
     store: &Store,
     data: &GraphView,
@@ -897,6 +933,7 @@ mod tests {
                 id: "https://x#a".to_string(),
                 type_iri: "https://s#Thing".to_string(),
                 label: "say \"hi\"".to_string(),
+                details: Default::default(),
             }],
             edges: vec![],
         };
