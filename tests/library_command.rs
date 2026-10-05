@@ -724,3 +724,105 @@ fn a_subclass_instance_satisfies_a_relationship_endpoint_naming_its_ancestor() {
         "a Place is not a Thing: {error:?}"
     );
 }
+
+// ---------------------------------------------------------------------
+// Viewpoints: saved selections for `view`
+// ---------------------------------------------------------------------
+
+fn viewpoint_world() -> (PathBuf, Vec<String>) {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "lib/s.schema.yaml",
+        "id: sch\nclasses:\n  - name: Thing\n    package: \"Core::Structure\"\n  - name: Actor\n    extends: Thing\n    package: \"Core::Structure\"\n  - name: Place\n    package: \"Geo::Taxonomy\"\nrelationships:\n  - name: serves\n    source: [Thing]\n    target: [Thing]\n  - name: near\n    source: [Place]\n    target: [Place]\n",
+    );
+    let model = write_in(
+        &dir,
+        "lib/m.model.yaml",
+        "id: m\nschemas: [default:@sch]\nelements:\n  - id: a\n    type: Actor\n  - id: b\n    type: Actor\n  - id: p\n    type: Place\n  - id: q\n    type: Place\nrelationships:\n  - id: r1\n    type: serves\n    source: a\n    target: b\n  - id: r2\n    type: near\n    source: p\n    target: q\n",
+    );
+    (model, vec![dir_str(&dir.join("lib"))])
+}
+
+fn draw_with(viewpoint: &str, library: &[String], model: &Path) -> String {
+    run_view_command(
+        model,
+        &ViewOptions {
+            library: library.to_vec(),
+            viewpoint: Some(viewpoint.to_string()),
+            ..ViewOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_viewpoint_keeps_the_classes_and_relationship_types_it_names() {
+    let (model, library) = viewpoint_world();
+    let dir = model.parent().unwrap().to_path_buf();
+    write_in(
+        &dir,
+        "vp-actors.viewpoint.yaml",
+        "id: vp-actors\nschemas: [default:@sch]\ntypes: [Thing]\nrelationships: [serves]\n",
+    );
+    let library: Vec<String> = library.into_iter().chain([dir_str(&dir)]).collect();
+    let drawn = draw_with("vp-actors", &library, &model);
+    // `Thing` stands for its descendants: both actors, but no places, and only `serves`.
+    assert!(drawn.contains("#a") && drawn.contains("#b"), "{drawn}");
+    assert!(!drawn.contains("#p") && !drawn.contains("#q"), "{drawn}");
+    assert!(
+        drawn.contains("serves") && !drawn.contains("near"),
+        "{drawn}"
+    );
+}
+
+#[test]
+fn a_viewpoint_can_select_by_package_and_draw_no_relationships_with_an_empty_list() {
+    let (model, library) = viewpoint_world();
+    let dir = model.parent().unwrap().to_path_buf();
+    write_in(
+        &dir,
+        "vp-geo.viewpoint.yaml",
+        "id: vp-geo\nschemas: [default:@sch]\npackages: [\"Geo::Taxonomy\"]\nrelationships: []\n",
+    );
+    let library: Vec<String> = library.into_iter().chain([dir_str(&dir)]).collect();
+    let drawn = draw_with("vp-geo", &library, &model);
+    assert!(drawn.contains("#p") && drawn.contains("#q"), "{drawn}");
+    assert!(!drawn.contains("#a"), "{drawn}");
+    assert!(
+        !drawn.contains("near"),
+        "`[]` draws elements alone: {drawn}"
+    );
+}
+
+#[test]
+fn a_viewpoint_that_names_something_undeclared_is_reported_by_check() {
+    let (model, library) = viewpoint_world();
+    let dir = model.parent().unwrap().to_path_buf();
+    write_in(
+        &dir,
+        "vp-bad.viewpoint.yaml",
+        "id: vp-bad\nschemas: [default:@sch]\ntypes: [Nonexistent]\n",
+    );
+    write_in(
+        &dir,
+        "vp-bad-pkg.viewpoint.yaml",
+        "id: vp-bad-pkg\nschemas: [default:@sch]\npackages: [\"No::Such\"]\n",
+    );
+    let library: Vec<String> = library.into_iter().chain([dir_str(&dir)]).collect();
+    for (id, wants) in [("vp-bad", "Nonexistent"), ("vp-bad-pkg", "No::Such")] {
+        let error =
+            gulliver::run_check_targets(&[format!("@{id}")], None, &library, &[]).unwrap_err();
+        assert!(error.diagnostics[0].message.contains(wants), "{error:?}");
+    }
+    write_in(
+        &dir,
+        "vp-good.viewpoint.yaml",
+        "id: vp-good\ntitle: Good\nschemas: [default:@sch]\ntypes: [Actor]\n",
+    );
+    let ok = gulliver::run_check_targets(&["@vp-good".to_string()], None, &library, &[]).unwrap();
+    assert!(
+        ok.contains("id: vp-good") && ok.contains("classes: 1"),
+        "{ok}"
+    );
+}

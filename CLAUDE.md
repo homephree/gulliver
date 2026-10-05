@@ -71,7 +71,10 @@ authoritative for intent; this file is authoritative for how we build.
   learn which id it declares, and only the ids a command needs are
   *ingested*. Many files may declare one id — they are *parts*, and the id
   is their union (`dev_log/PHASE-9.md`, `docs/library.md`). A file's kind is
-  its filename (`*.schema.<ext>`, `*.model.<ext>`; works for Turtle).
+  its filename (`*.schema.<ext>`, `*.model.<ext>`, and `*.viewpoint.<ext>`; works
+  for Turtle). A *viewpoint* is a saved `view` selection (classes, packages,
+  relationship types) found by id like the others but never ingested —
+  `model::viewpoint`, `workspace/viewpoint.rs`, `docs/viewpoints.md`.
   Scenarios are a different library path, not a different id.
 - **Labels are chosen by the importer, resolved mechanically, scope is
   explicit.** One label maps to exactly one id (checked eagerly, naming
@@ -209,6 +212,7 @@ src/
     files.rs               # FileCache (each file parsed once, by canonical path), Kind, kind-by-filename
     library.rs             # library path (entries, globs), Index of ids → parts, `library list`
     entry.rs               # parse `label:@id` / `@id` entries
+    viewpoint.rs           # ViewpointSource: a saved `view` selection (*.viewpoint.yaml)
     workspace.rs           # Workspace: open library, load ids (graph per part), resolved views, check, view
     view.rs                # ViewGraph: query-selected diagram extraction (Phase 8, dev_log/PHASE-8.md)
     schema_source.rs        # SchemaSource: YAML-facing schema shape

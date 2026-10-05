@@ -23,6 +23,7 @@ pub mod model_source;
 pub mod schema_source;
 pub mod turtle;
 pub mod view;
+pub mod viewpoint;
 pub mod workspace;
 
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};

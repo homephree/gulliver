@@ -1,0 +1,184 @@
+//! Viewpoints (`*.viewpoint.yaml`): resolving one against the schemas it names
+//! into the filter `view::extract` applies. A viewpoint is read from files and
+//! never ingested; the only graphs involved are the schemas', to check that
+//! what it names exists and to expand a class to its descendants or a package to
+//! its classes.
+
+use super::*;
+use crate::model::viewpoint::ViewpointSource;
+use serde::Serialize;
+
+/// What `gulliver check <viewpoint>` reports: that it resolves, and to how much.
+#[derive(Debug, Serialize)]
+pub struct ViewpointSummary {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// How many classes it keeps (`None`: no class filter).
+    pub classes: Option<usize>,
+    /// How many relationship types it keeps (`None`: every one).
+    pub relationships: Option<usize>,
+}
+
+struct Merged {
+    title: Option<String>,
+    schemas: Vec<Entry>,
+    types: Vec<String>,
+    packages: Vec<String>,
+    relationships: Option<Vec<String>>,
+    label_property: Option<String>,
+}
+
+impl Workspace {
+    /// Resolves viewpoint `id` into a filter, checking everything it names
+    /// exists in the schemas it lists. Loads those schemas.
+    pub fn viewpoint_filter(
+        &mut self,
+        id: &str,
+    ) -> Result<(view::ViewpointFilter, ViewpointSummary), DiagnosticDocument> {
+        self.require_known(Kind::Viewpoint, id, "the command line")?;
+        let merged = self.merged_viewpoint(id)?;
+        let schema_ids: Vec<String> = merged.schemas.iter().map(|e| e.id.clone()).collect();
+        self.load_schemas_from(&schema_ids, &format!("viewpoint {id:?}"))?;
+
+        let vocab = GraphView::union(
+            self.schemas
+                .iter()
+                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone())),
+        );
+        let vocabulary = view::vocabulary(&self.store.store, &vocab);
+        let resolve = |name: &str, what: &str| -> Result<String, DiagnosticDocument> {
+            let (label, local) = match name.split_once(':') {
+                Some((label, local)) => (label, local),
+                None => (DEFAULT_LABEL, name),
+            };
+            let entry = merged
+                .schemas
+                .iter()
+                .find(|entry| entry.label == label)
+                .ok_or_else(|| {
+                    single(format!(
+                        "viewpoint {id:?}: {what} {name:?} uses the label {label:?}, which its \
+                         `schemas:` does not declare{}",
+                        if label == DEFAULT_LABEL {
+                            " (a bare name needs a `default:@<schema>` entry)"
+                        } else {
+                            ""
+                        }
+                    ))
+                })?;
+            Ok(format!(
+                "{}{local}",
+                self.namespace_of(Kind::Schema, &entry.id)
+            ))
+        };
+
+        let mut types: HashSet<String> = HashSet::new();
+        for name in &merged.types {
+            let iri = resolve(name, "class")?;
+            if !vocabulary.classes.contains(&iri) {
+                return Err(single(format!(
+                    "viewpoint {id:?}: class {name:?} is not declared in its schemas"
+                )));
+            }
+            types.extend(crate::model::checks::class_and_descendants(
+                &self.store.store,
+                &vocab,
+                &iri,
+            ));
+        }
+        for package in &merged.packages {
+            let members: Vec<&String> = vocabulary
+                .packages
+                .iter()
+                .filter(|(_, p)| *p == package)
+                .map(|(class, _)| class)
+                .collect();
+            if members.is_empty() {
+                return Err(single(format!(
+                    "viewpoint {id:?}: no class in its schemas has the package {package:?}"
+                )));
+            }
+            types.extend(members.into_iter().cloned());
+        }
+        let mut relationships: HashSet<String> = HashSet::new();
+        for name in merged.relationships.iter().flatten() {
+            let iri = resolve(name, "relationship type")?;
+            if !vocabulary.relationships.contains(&iri) {
+                return Err(single(format!(
+                    "viewpoint {id:?}: relationship type {name:?} is not declared in its schemas"
+                )));
+            }
+            relationships.insert(iri);
+        }
+
+        let types = (!(merged.types.is_empty() && merged.packages.is_empty())).then_some(types);
+        let relationships = merged.relationships.as_ref().map(|_| relationships);
+        let summary = ViewpointSummary {
+            id: id.to_string(),
+            title: merged.title.clone(),
+            classes: types.as_ref().map(HashSet::len),
+            relationships: relationships.as_ref().map(HashSet::len),
+        };
+        Ok((
+            view::ViewpointFilter {
+                types,
+                relationships,
+                label_property: merged.label_property,
+            },
+            summary,
+        ))
+    }
+
+    /// `gulliver check <viewpoint>`.
+    pub fn check_viewpoint_id(&mut self, id: &str) -> Result<ViewpointSummary, DiagnosticDocument> {
+        self.viewpoint_filter(id).map(|(_, summary)| summary)
+    }
+
+    /// The union of every part of viewpoint `id`.
+    fn merged_viewpoint(&mut self, id: &str) -> Result<Merged, DiagnosticDocument> {
+        let paths = self.part_paths(Kind::Viewpoint, id);
+        let mut schemas: Vec<(PathBuf, Entry)> = Vec::new();
+        let mut merged = Merged {
+            title: None,
+            schemas: Vec::new(),
+            types: Vec::new(),
+            packages: Vec::new(),
+            relationships: None,
+            label_property: None,
+        };
+        for path in &paths {
+            let source: Arc<ViewpointSource> = self.files.viewpoint(path)?;
+            merged.title = merged.title.take().or_else(|| source.title.clone());
+            merged.label_property = merged
+                .label_property
+                .take()
+                .or_else(|| source.label_property.clone());
+            for text in &source.schemas {
+                let entry = parse_entry(text)
+                    .map_err(|e| single(format!("viewpoint {id:?} ({}): {e}", path.display())))?;
+                schemas.push((path.clone(), entry));
+            }
+            if let Some(listed) = &source.relationships {
+                let into = merged.relationships.get_or_insert_with(Vec::new);
+                for item in listed {
+                    if !into.contains(item) {
+                        into.push(item.clone());
+                    }
+                }
+            }
+            for (from, into) in [
+                (&source.types, &mut merged.types),
+                (&source.packages, &mut merged.packages),
+            ] {
+                for item in from {
+                    if !into.contains(item) {
+                        into.push(item.clone());
+                    }
+                }
+            }
+        }
+        merged.schemas = merge_entries(Kind::Viewpoint, id, "schemas", schemas)?;
+        Ok(merged)
+    }
+}

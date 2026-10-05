@@ -180,6 +180,9 @@ pub fn run_convert_target(
         return match kind {
             model::files::Kind::Schema => workspace.convert_schema(path),
             model::files::Kind::Model => workspace.convert_model(path),
+            model::files::Kind::Viewpoint => {
+                Err(single("a viewpoint is not RDF: nothing to convert"))
+            }
         };
     }
     let mut out = String::new();
@@ -242,6 +245,7 @@ pub fn run_check_targets(
                 model::files::Kind::Model => render_yaml(&ModelCheckSummary::from(
                     workspace.check_model_id(&id, schema_ids)?,
                 )),
+                model::files::Kind::Viewpoint => render_yaml(&workspace.check_viewpoint_id(&id)?),
             });
         }
     }
@@ -276,6 +280,9 @@ pub fn run_describe_target(path: &Path, library: &[String]) -> Result<String, Di
 }
 
 fn describe_file(path: &Path) -> Result<String, DiagnosticDocument> {
+    if model::files::kind_of(path) == Some(model::files::Kind::Viewpoint) {
+        return Ok(render_yaml(&model::files::parse_viewpoint_file(path)?));
+    }
     if target::looks_like_schema(path) {
         match model::files::parse_schema_file(path)? {
             model::files::SchemaFile::Yaml(source) => Ok(render_yaml(&source)),
@@ -322,6 +329,9 @@ pub struct ViewOptions {
     pub focus: Vec<String>,
     pub depth: Option<usize>,
     pub label_property: Option<String>,
+    /// A viewpoint id (`*.viewpoint.yaml` on the library): keep only what it
+    /// selects. Applies to a model view.
+    pub viewpoint: Option<String>,
     /// Omit the `«Type»` line above each node's name in the diagram
     /// formats (the YAML `text` format always lists types).
     pub no_type: bool,
@@ -396,12 +406,26 @@ pub(crate) fn render_view_once(
     };
     let (kind, id) = (*kind, id.clone());
     let graph = match kind {
-        model::files::Kind::Model => {
-            opened
-                .workspace
-                .view_model_id(&id, &options.schemas, options.own, raw)?
+        model::files::Kind::Model => opened.workspace.view_model_id(
+            &id,
+            &options.schemas,
+            options.own,
+            raw,
+            options.viewpoint.as_deref(),
+        )?,
+        model::files::Kind::Schema => {
+            if options.viewpoint.is_some() {
+                return Err(single(
+                    "a viewpoint selects from a model; a schema view takes --type/--focus",
+                ));
+            }
+            opened.workspace.view_schema_id(&id, options.own, raw)?
         }
-        model::files::Kind::Schema => opened.workspace.view_schema_id(&id, options.own, raw)?,
+        model::files::Kind::Viewpoint => {
+            return Err(single(format!(
+                "{arg:?} is a viewpoint, not something to draw — draw a model with `--viewpoint {id}`"
+            )));
+        }
     };
     Ok(ViewRender {
         output: format.render(&graph, !options.no_type),

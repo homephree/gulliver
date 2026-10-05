@@ -439,6 +439,7 @@ fn header(
             ModelFile::Yaml(source) => (source.id.clone(), stated(&source.namespace)),
             ModelFile::Turtle { id, .. } => (id.clone(), None),
         },
+        Kind::Viewpoint => (files.viewpoint(path)?.id.clone(), None),
     })
 }
 

@@ -27,7 +27,11 @@ pub enum Target {
 
 impl Target {
     pub fn parse(arg: &str) -> Target {
-        for (prefix, kind) in [("schema:@", Kind::Schema), ("model:@", Kind::Model)] {
+        for (prefix, kind) in [
+            ("schema:@", Kind::Schema),
+            ("model:@", Kind::Model),
+            ("viewpoint:@", Kind::Viewpoint),
+        ] {
             if let Some(id) = arg.strip_prefix(prefix) {
                 return Target::Id {
                     kind: Some(kind),
@@ -73,7 +77,7 @@ pub fn open(
 ) -> Result<Opened, DiagnosticDocument> {
     match Target::parse(arg) {
         Target::File(path) => {
-            let kind = hint.unwrap_or_else(|| {
+            let kind = hint.or_else(|| files::kind_of(&path)).unwrap_or_else(|| {
                 if looks_like_schema(&path) {
                     Kind::Schema
                 } else {

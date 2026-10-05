@@ -57,6 +57,66 @@ pub struct Selection {
     /// A property whose value becomes each surviving node's label,
     /// falling back to the node's own (short) id when absent or unset.
     pub label_property: Option<String>,
+    /// A viewpoint's selection, applied in addition to everything above: a
+    /// node must satisfy both `type_iris` and the viewpoint's classes.
+    pub viewpoint: Option<ViewpointFilter>,
+}
+
+/// A viewpoint, resolved to full IRIs.
+#[derive(Debug, Clone, Default)]
+pub struct ViewpointFilter {
+    /// Node types kept (descendants and packages already expanded); `None`
+    /// keeps every type.
+    pub types: Option<HashSet<String>>,
+    /// Relationship types kept; `None` keeps every one.
+    pub relationships: Option<HashSet<String>>,
+    pub label_property: Option<String>,
+}
+
+/// What a schema view declares: its classes, relationship types, and each
+/// class's `package`.
+pub struct Vocabulary {
+    pub classes: HashSet<String>,
+    pub relationships: HashSet<String>,
+    pub packages: HashMap<String, String>,
+}
+
+pub fn vocabulary(store: &Store, schema: &GraphView) -> Vocabulary {
+    let mut classes = HashSet::new();
+    let mut relationships = HashSet::new();
+    for (subject, object) in schema.pairs_for_predicate(store, RDF_TYPE) {
+        let (NamedOrBlankNode::NamedNode(subject), Term::NamedNode(object)) = (subject, object)
+        else {
+            continue;
+        };
+        match object.as_str() {
+            RDFS_CLASS => {
+                classes.insert(subject.as_str().to_string());
+            }
+            GUL_RELATIONSHIP_TYPE => {
+                relationships.insert(subject.as_str().to_string());
+            }
+            _ => {}
+        }
+    }
+    for relationship in &relationships {
+        classes.remove(relationship);
+    }
+    let packages = schema
+        .pairs_for_predicate(store, GUL_PACKAGE)
+        .into_iter()
+        .filter_map(|(subject, object)| match (subject, object) {
+            (NamedOrBlankNode::NamedNode(s), Term::Literal(l)) => {
+                Some((s.as_str().to_string(), l.value().to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+    Vocabulary {
+        classes,
+        relationships,
+        packages,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -128,6 +188,11 @@ pub fn extract(
         {
             continue;
         }
+        if let Some(allowed) = selection.viewpoint.as_ref().and_then(|v| v.types.as_ref())
+            && !allowed.contains(type_iri)
+        {
+            continue;
+        }
         nodes.insert(id.clone(), type_iri.clone());
     }
 
@@ -144,6 +209,14 @@ pub fn extract(
         let Some(type_iri) = typed_map.get(id) else {
             continue;
         };
+        if let Some(allowed) = selection
+            .viewpoint
+            .as_ref()
+            .and_then(|v| v.relationships.as_ref())
+            && !allowed.contains(type_iri)
+        {
+            continue;
+        }
         edges.push((id.clone(), type_iri.clone(), source.clone(), target.clone()));
     }
 

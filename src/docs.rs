@@ -40,6 +40,11 @@ pub const TOPICS: &[DocTopic] = &[
         body: include_str!("../docs/library.md"),
     },
     DocTopic {
+        slug: "viewpoints",
+        title: "Viewpoints: saved view selections",
+        body: include_str!("../docs/viewpoints.md"),
+    },
+    DocTopic {
         slug: "profiles",
         title: "Profiles and stereotypes",
         body: include_str!("../docs/profiles.md"),

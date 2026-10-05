@@ -62,7 +62,9 @@ ops.schema.yaml` draws the whole schema the file belongs to; a `--library`
 naming only some parts draws only those.
 
 A file's **kind is its filename**: `*.schema.yaml` is a schema,
-`*.model.yaml` a model (likewise `.yml`, `.json`, `.ttl`, `.turtle`). A
+`*.model.yaml` a model, `*.viewpoint.yaml` a viewpoint (see `gulliver doc
+viewpoints`) — likewise `.yml`, `.json`, and for schemas and models `.ttl`,
+`.turtle`. A
 directory entry quietly skips files with neither infix; a file or glob entry
 that selects one is an error naming it (you asked for it by name). A
 selected file that does not parse is an error naming it.

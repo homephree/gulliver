@@ -26,12 +26,15 @@ use crate::model::{
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Quad, Term};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The base every derived namespace hangs off — one constant, so it can
 /// later become a project setting. An absolute IRI ending in `#`, so label
 /// resolution stays pure concatenation.
 mod explain;
+mod viewpoint;
 pub use explain::Explanation;
+pub use viewpoint::ViewpointSummary;
 
 pub const DERIVED_NAMESPACE_BASE: &str = "https://humphries.tech";
 
@@ -135,6 +138,7 @@ impl Workspace {
                 ModelFile::Yaml(source) => source.id.clone(),
                 ModelFile::Turtle { id, .. } => id.clone(),
             },
+            Kind::Viewpoint => self.files.viewpoint(path)?.id.clone(),
         })
     }
 
@@ -226,7 +230,7 @@ impl Workspace {
         raw: view::RawSelection,
     ) -> Result<view::ViewGraph, DiagnosticDocument> {
         let root = self.id_of(path, Kind::Model)?;
-        self.view_model_id(&root, extra_schemas, own, raw)
+        self.view_model_id(&root, extra_schemas, own, raw, None)
     }
 
     /// The same, naming the model by id.
@@ -236,6 +240,7 @@ impl Workspace {
         extra_schemas: &[String],
         own: bool,
         raw: view::RawSelection,
+        viewpoint: Option<&str>,
     ) -> Result<view::ViewGraph, DiagnosticDocument> {
         let root = root.to_string();
         self.load_models_from(&root, extra_schemas)?;
@@ -252,7 +257,14 @@ impl Workspace {
             ));
         }
         let scope = self.scope(&header);
-        let selection = resolve_selection(&scope, raw)?;
+        let mut selection = resolve_selection(&scope, raw)?;
+        if let Some(id) = viewpoint {
+            let (filter, _) = self.viewpoint_filter(id)?;
+            if selection.label_property.is_none() {
+                selection.label_property = filter.label_property.clone();
+            }
+            selection.viewpoint = Some(filter);
+        }
         let graphs = if own {
             self.part_graphs(Kind::Model, &root)
         } else {
@@ -301,6 +313,7 @@ impl Workspace {
             focus_iris: raw.focus.iter().map(resolve).collect::<Result<_, _>>()?,
             depth: raw.depth,
             label_property: None,
+            viewpoint: None,
         };
         let graphs: Vec<NamedNode> = if own {
             self.part_graphs(Kind::Schema, &root)
@@ -329,7 +342,7 @@ impl Workspace {
     /// The kinds an id exists as on the library (`@x` may be both a schema
     /// and a model).
     pub fn kinds_of(&self, id: &str) -> Vec<Kind> {
-        [Kind::Schema, Kind::Model]
+        [Kind::Schema, Kind::Model, Kind::Viewpoint]
             .into_iter()
             .filter(|kind| !self.index.parts(*kind, id).is_empty())
             .collect()
@@ -452,6 +465,11 @@ impl Workspace {
                     }
                     ModelFile::Turtle { .. } => (Vec::new(), Vec::new()),
                 },
+                Kind::Viewpoint => {
+                    return Err(single(
+                        "a viewpoint has no imports to merge — it is not loaded as a graph",
+                    ));
+                }
             };
             for (raw, into) in [
                 (&schema_entries, &mut schemas),
@@ -533,6 +551,7 @@ impl Workspace {
                     None => String::new(),
                 }
             }
+            Kind::Viewpoint => unreachable!("a viewpoint has no scope of its own"),
         };
         Scope {
             namespace: header.namespace.clone(),
@@ -638,6 +657,9 @@ impl Workspace {
     ) -> Result<(), DiagnosticDocument> {
         for header in schemas.into_iter().chain(models) {
             let kind = header.kind;
+            if self.is_loaded(kind, &header.id) {
+                continue;
+            }
             let scope = self.scope(&header);
             let paths: Vec<PathBuf> = self
                 .index
@@ -656,6 +678,7 @@ impl Workspace {
             match kind {
                 Kind::Schema => self.schemas.push(loaded),
                 Kind::Model => self.models.push(loaded),
+                Kind::Viewpoint => unreachable!("viewpoints are never ingested"),
             }
         }
         Ok(())
@@ -692,6 +715,7 @@ impl Workspace {
                 }
                 ModelFile::Turtle { text, .. } => Ok(text.clone()),
             },
+            Kind::Viewpoint => Err(single("a viewpoint has no Turtle form")),
         }
     }
 
@@ -727,10 +751,20 @@ impl Workspace {
         doc
     }
 
+    fn is_loaded(&self, kind: Kind, id: &str) -> bool {
+        let list = match kind {
+            Kind::Schema => &self.schemas,
+            Kind::Model => &self.models,
+            Kind::Viewpoint => return false,
+        };
+        list.iter().any(|loaded| loaded.header.id == id)
+    }
+
     fn loaded(&self, kind: Kind, id: &str) -> &LoadedId {
         let list = match kind {
             Kind::Schema => &self.schemas,
             Kind::Model => &self.models,
+            Kind::Viewpoint => unreachable!("viewpoints are never loaded"),
         };
         list.iter()
             .find(|loaded| loaded.header.id == id)
@@ -1036,6 +1070,7 @@ fn resolve_selection(
         focus_iris,
         depth: raw.depth,
         label_property: raw.label_property,
+        viewpoint: None,
     })
 }
 

@@ -113,6 +113,10 @@ pub struct ViewArgs {
     /// its own id when absent or unset.
     #[serde(default)]
     pub label_property: Option<String>,
+    /// A viewpoint id (a `*.viewpoint.yaml` on the library) — keep only what it
+    /// selects, e.g. UAF's Operational Structure. Models only.
+    #[serde(default)]
+    pub viewpoint: Option<String>,
     /// "text" (YAML, default), "dot" (Graphviz), "mermaid", or "html" (a
     /// plain page embedding the Mermaid diagram).
     #[serde(default)]
@@ -347,6 +351,14 @@ const VIEW_FLAGS: &[FlagSpec] = &[
          absent or unset.",
     ),
     flag(
+        "--viewpoint",
+        Some('v'),
+        FlagValue::Text,
+        "Keep only what this viewpoint selects — the id of a `*.viewpoint.yaml` on the library \
+         (UAF's Operational Structure, say). Applies to a model; `--type`/`--focus` still narrow \
+         it further.",
+    ),
+    flag(
         "--format",
         None,
         FlagValue::Enum(crate::ViewFormat::NAMES),
@@ -472,7 +484,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "view",
         words: ["view"],
-        usage: "view <target> [--own] [--library <entry>]... [--schema <id>]... [--type <type>]... [--focus <id>]... \
+        usage: "view <target> [--own] [--library <entry>]... [--schema <id>]... [--viewpoint <id>] [--type <type>]... [--focus <id>]... \
                 [--depth <n>] [--label-property <name>] [--format text|dot|mermaid|html] \
                 [--no-type] [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
@@ -692,6 +704,7 @@ impl Command {
                 focus,
                 depth,
                 label_property,
+                viewpoint,
                 format,
                 save_to,
                 live,
@@ -709,6 +722,7 @@ impl Command {
                     focus,
                     depth,
                     label_property,
+                    viewpoint,
                     format,
                     save_to: save_to.map(std::path::PathBuf::from),
                     live,
@@ -884,6 +898,7 @@ fn view_from_words(args: &[&str]) -> Result<ViewArgs, ArgError> {
         focus: parsed.values("--focus"),
         depth: number("--depth")?,
         label_property: parsed.value("--label-property"),
+        viewpoint: parsed.value("--viewpoint"),
         format: match parsed.value("--format") {
             Some(name) => name.parse().map_err(ArgError::Invalid)?,
             None => crate::ViewFormat::default(),

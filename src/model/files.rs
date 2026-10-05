@@ -34,6 +34,8 @@ pub enum ModelFile {
 pub enum Kind {
     Schema,
     Model,
+    /// A saved view selection (`*.viewpoint.yaml`) — read, never ingested.
+    Viewpoint,
 }
 
 impl Kind {
@@ -41,6 +43,7 @@ impl Kind {
         match self {
             Kind::Schema => "schema",
             Kind::Model => "model",
+            Kind::Viewpoint => "viewpoint",
         }
     }
 }
@@ -59,6 +62,8 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
         Some(Kind::Schema)
     } else if stem.ends_with(".model") {
         Some(Kind::Model)
+    } else if stem.ends_with(".viewpoint") {
+        Some(Kind::Viewpoint)
     } else {
         None
     }
@@ -74,6 +79,7 @@ pub fn id_stem(path: &Path) -> String {
         .unwrap_or("unnamed");
     stem.strip_suffix(".schema")
         .or_else(|| stem.strip_suffix(".model"))
+        .or_else(|| stem.strip_suffix(".viewpoint"))
         .unwrap_or(stem)
         .to_string()
 }
@@ -122,6 +128,19 @@ pub fn parse_model_file(path: &Path) -> Result<ModelFile, DiagnosticDocument> {
     }
 }
 
+/// Parses a viewpoint file (YAML/JSON only — it is not RDF).
+pub fn parse_viewpoint_file(
+    path: &Path,
+) -> Result<crate::model::viewpoint::ViewpointSource, DiagnosticDocument> {
+    match extension(path) {
+        Some("yaml" | "yml" | "json") => load(path),
+        _ => Err(single(format!(
+            "a viewpoint must be YAML or JSON: {}",
+            path.display()
+        ))),
+    }
+}
+
 /// Canonical form of `path` — the cache key everywhere. A path that
 /// doesn't exist stays as given, so the eventual read reports it.
 pub fn canonical(path: &Path) -> PathBuf {
@@ -132,6 +151,7 @@ pub fn canonical(path: &Path) -> PathBuf {
 pub struct FileCache {
     schemas: HashMap<PathBuf, Arc<SchemaFile>>,
     models: HashMap<PathBuf, Arc<ModelFile>>,
+    viewpoints: HashMap<PathBuf, Arc<crate::model::viewpoint::ViewpointSource>>,
 }
 
 impl FileCache {
@@ -154,6 +174,20 @@ impl FileCache {
         }
         let file = Arc::new(parse_model_file(path)?);
         self.models.insert(key, Arc::clone(&file));
+        Ok(file)
+    }
+
+    /// The parsed viewpoint at `path`, reading it on first use.
+    pub fn viewpoint(
+        &mut self,
+        path: &Path,
+    ) -> Result<Arc<crate::model::viewpoint::ViewpointSource>, DiagnosticDocument> {
+        let key = canonical(path);
+        if let Some(file) = self.viewpoints.get(&key) {
+            return Ok(Arc::clone(file));
+        }
+        let file = Arc::new(parse_viewpoint_file(path)?);
+        self.viewpoints.insert(key, Arc::clone(&file));
         Ok(file)
     }
 

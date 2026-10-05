@@ -1,0 +1,43 @@
+//! A **viewpoint**: a saved, reusable selection for `gulliver view` — which
+//! classes and relationship types a view of one kind shows. UAF defines a grid
+//! of them (a viewpoint such as *Operational* crossed with an aspect such as
+//! *Structure*); each cell is one `*.viewpoint.yaml` file here.
+//!
+//! A viewpoint file is not RDF and is never ingested. It names classes (and, as a
+//! shorthand, whole `package`s of them) and relationship types from the schemas
+//! it lists, with the same `default:@id` / `label:@id` entries a model uses, and
+//! `gulliver view <model> --viewpoint <id>` keeps only what it selects. Like any
+//! id, a viewpoint may be spread over several parts, which union.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ViewpointSource {
+    pub id: String,
+    /// A short human name — the UAF view's own, say ("Operational Structure").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What the view is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The schemas whose classes the names below refer to: `default:@id`
+    /// (bare names) and/or `label:@id`.
+    #[serde(default)]
+    pub schemas: Vec<String>,
+    /// Classes to keep (bare, or `label:Name`). A class stands for itself and
+    /// its descendants, as `--type` does.
+    #[serde(default)]
+    pub types: Vec<String>,
+    /// Packages to keep: every class whose `package` is exactly one of these
+    /// (not its descendants — a package says where a class is defined).
+    #[serde(default)]
+    pub packages: Vec<String>,
+    /// Relationship types to keep (bare, or `label:Name`). Omitted, every
+    /// relationship between kept elements is drawn; `[]` draws none (a structure
+    /// view of the elements alone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relationships: Option<Vec<String>>,
+    /// A property whose value labels each node (as `--label-property`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_property: Option<String>,
+}

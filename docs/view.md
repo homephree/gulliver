@@ -31,6 +31,12 @@ class it permits as a target. A schema spread over many parts is drawn as one.
 outwards; `--own` leaves out the schemas it imports. (`--label-property` and
 `--schema` don't apply.) A large schema is large: filter it.
 
+## Viewpoints
+
+`--viewpoint <id>` keeps only what a saved viewpoint selects — UAF's Operational
+Connectivity, say — so a standard view is one flag, not a list of `--type`s. See
+`gulliver doc viewpoints`.
+
 ## What gets drawn
 
 By default a view is the model **unioned with everything it imports**
