@@ -121,8 +121,7 @@ level (`imports: [arch:@archlang-epr, fhir:@fhir-lite]`), the mechanism
 `yaml-schema.md` describes: without it, the profile couldn't reference
 `arch:ApplicationInterface` or `fhir:Bundle` at all. The labels (`arch`,
 `fhir`) are the profile's own choice, and where the two ids are found is the
-library path's business (`gulliver doc library`) — by default, beside the
-profile.
+library path's business (`gulliver doc library`).
 
 The implementation model names the schema ids it's based on in its own
 `schemas:`, each under a label *it* chooses:

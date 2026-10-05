@@ -2,9 +2,8 @@
 //! (`dev_log/PHASE-9.md`): ids resolved through a library, an id as the union
 //! of its parts, scenario swaps, scope, retraction across parts, collisions.
 //!
-//! Every test builds its own tree of files — a library's implicit entry is
-//! the directory of the file named on the command line, so no two tests may
-//! share one.
+//! Every test builds its own tree of files and names the library it needs —
+//! a file's own directory is not searched — so no two tests may share one.
 
 mod common;
 use common::{fixture_str, scratch, write_in};
@@ -156,8 +155,8 @@ fn parts_that_state_different_namespaces_are_an_error_naming_both_files() {
         "b.model.yaml",
         "id: h\nnamespace: \"https://example.org/two#\"\n",
     );
-    let diagnostics =
-        run_model_check_command(&dir.join("a.model.yaml"), &[], &[]).expect_err("must disagree");
+    let diagnostics = run_model_check_command(&dir.join("a.model.yaml"), &[dir_str(&dir)], &[])
+        .expect_err("must disagree");
     let message = &diagnostics.diagnostics[0].message;
     assert!(
         message.contains("a.model.yaml") && message.contains("b.model.yaml"),
@@ -179,8 +178,12 @@ fn a_part_that_omits_the_namespace_takes_the_one_another_part_states() {
         "b.model.yaml",
         "id: h\nschemas: [default:@archlang-lite]\nrelationships:\n  - id: r\n    type: serving\n    source: y\n    target: x\nelements:\n  - id: y\n    type: BusinessService\n",
     );
-    let summary = run_model_check_command(&dir.join("b.model.yaml"), &[schema_lib()], &[])
-        .expect("`y` and `x` share the id's one namespace, so the relationship resolves");
+    let summary = run_model_check_command(
+        &dir.join("b.model.yaml"),
+        &[schema_lib(), dir_str(&dir)],
+        &[],
+    )
+    .expect("`y` and `x` share the id's one namespace, so the relationship resolves");
     assert_eq!(summary.element_count, 2);
     assert_eq!(summary.relationship_count, 1);
 }
@@ -237,7 +240,7 @@ fn scope_is_explicit_and_not_transitive() {
         "a-without",
         &format!("imports: [b:@b]\n{relationship}"),
     );
-    let diagnostics = run_model_check_command(&without, &[schema_lib()], &[])
+    let diagnostics = run_model_check_command(&without, &[schema_lib(), dir_str(&dir)], &[])
         .expect_err("`c:` is not a label `a-without` declares");
     assert!(
         diagnostics
@@ -254,7 +257,8 @@ fn scope_is_explicit_and_not_transitive() {
         "a-with",
         &format!("imports: [b:@b, c:@c]\n{relationship}"),
     );
-    let summary = run_model_check_command(&with, &[schema_lib()], &[]).expect("now it is in scope");
+    let summary = run_model_check_command(&with, &[schema_lib(), dir_str(&dir)], &[])
+        .expect("now it is in scope");
     assert_eq!(summary.element_count, 2);
     assert_eq!(summary.relationship_count, 1);
 }
@@ -311,9 +315,9 @@ fn a_retraction_changes_the_id_that_declares_it_for_its_importers_only() {
     let through_m = model(&dir, "p.model.yaml", "p", "imports: [m:@m]\n");
     let through_both = model(&dir, "q.model.yaml", "q", "imports: [m:@m, h:@hospital]\n");
 
-    let p = run_model_check_command(&through_m, &[schema_lib()], &[]).unwrap();
+    let p = run_model_check_command(&through_m, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
     assert_eq!((p.element_count, p.relationship_count), (1, 0), "just svc");
-    let q = run_model_check_command(&through_both, &[schema_lib()], &[]).unwrap();
+    let q = run_model_check_command(&through_both, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
     assert_eq!(
         (q.element_count, q.relationship_count),
         (2, 1),
@@ -339,7 +343,7 @@ fn you_cannot_retract_and_replace_within_an_id() {
         "h",
         "retract: [x]\nelements:\n  - id: x\n    type: BusinessActor\n",
     );
-    let summary = run_model_check_command(&second, &[schema_lib()], &[]).unwrap();
+    let summary = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
     assert_eq!(summary.element_count, 0, "x is gone, replacement and all");
 }
 
@@ -353,7 +357,7 @@ fn a_compatible_collision_unions_silently() {
     let same = "elements:\n  - id: x\n    type: ApplicationComponent\n    properties:\n      name: [\"A\"]\n";
     model(&dir, "h1.model.yaml", "h", same);
     let second = model(&dir, "h2.model.yaml", "h", same);
-    let summary = run_model_check_command(&second, &[schema_lib()], &[]).unwrap();
+    let summary = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
     assert_eq!(summary.element_count, 1);
 }
 
@@ -367,7 +371,7 @@ fn a_conflicting_collision_is_reported_never_resolved_by_picking_a_winner() {
     };
     model(&dir, "h1.model.yaml", "h", &with("A"));
     let second = model(&dir, "h2.model.yaml", "h", &with("B"));
-    let diagnostics = run_model_check_command(&second, &[schema_lib()], &[])
+    let diagnostics = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[])
         .expect_err("two values for a single-valued property is a violation");
     assert!(
         diagnostics
@@ -490,15 +494,23 @@ fn explain_lists_collisions_as_identical_or_conflicting() {
     };
     model(&dir, "same1.model.yaml", "same", &with("A"));
     model(&dir, "same2.model.yaml", "same", &with("A"));
-    let same =
-        gulliver::run_explain_command(&dir.join("same1.model.yaml"), &[schema_lib()], &[]).unwrap();
+    let same = gulliver::run_explain_command(
+        &dir.join("same1.model.yaml"),
+        &[schema_lib(), dir_str(&dir)],
+        &[],
+    )
+    .unwrap();
     assert!(same.contains("outcome: identical"), "{same}");
 
     let dir = scratch();
     model(&dir, "diff1.model.yaml", "diff", &with("A"));
     model(&dir, "diff2.model.yaml", "diff", &with("B"));
-    let diff =
-        gulliver::run_explain_command(&dir.join("diff1.model.yaml"), &[schema_lib()], &[]).unwrap();
+    let diff = gulliver::run_explain_command(
+        &dir.join("diff1.model.yaml"),
+        &[schema_lib(), dir_str(&dir)],
+        &[],
+    )
+    .unwrap();
     assert!(diff.contains("outcome: conflict"), "{diff}");
     assert!(diff.contains("diff1.model.yaml") && diff.contains("diff2.model.yaml"));
 }

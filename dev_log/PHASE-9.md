@@ -133,9 +133,12 @@ Sources (decided: an optional project file, or `--library` flags):
    to it. Flags override it.
 3. `GULLIVER_LIBRARY` — a path-list in the platform's separator (like
    `PYTHONPATH`); lowest priority of the explicit sources.
-4. An **implicit last entry**: the directory of the file named on the command
+4. ~~An **implicit last entry**: the directory of the file named on the command
    line (non-recursive), so `gulliver model x.model.yaml` with sibling files
-   works with no flags.
+   works with no flags.~~ **Dropped after the first cut:** it made `--library`
+   unable to cherry-pick (the siblings were always there — viewing one UAF part
+   drew all twelve). The named file is still always on the library; its
+   directory is not. Pass `--library .` for the old behaviour.
 
 Because parts **union**, entries do not shadow one another and their order
 carries no meaning for results — only for the report, where files are listed

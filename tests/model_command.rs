@@ -3,14 +3,14 @@
 //! established in `schema_command.rs`, rather than spawning the binary.
 
 mod common;
-use common::{fixture, fixture_str, scratch, write_in};
+use common::{fixture, fixture_str, fx, scratch, write_in};
 
 #[test]
 fn conformant_model_checks_cleanly_against_its_schema() {
     // hospital-baseline.model.yaml names its own schema directly — no --schema
     // flag needed at all.
     let summary =
-        gulliver::run_model_check_command(&fixture("hospital-baseline.model.yaml"), &[], &[])
+        gulliver::run_model_check_command(&fixture("hospital-baseline.model.yaml"), &fx(), &[])
             .expect("a conformant model should check cleanly");
     assert_eq!(summary.model_id, "hospital-baseline");
     assert_eq!(summary.schema_ids, vec!["archlang-lite".to_string()]);
@@ -64,10 +64,10 @@ fn a_turtle_model_with_no_schema_named_anywhere_is_reported() {
 #[test]
 fn the_yaml_and_turtle_encodings_of_one_id_are_parts_of_it() {
     // hospital-baseline exists as YAML and as Turtle, with the same IRIs:
-    // both are on the implicit library, both are parts of the one id, and
+    // both are on the library, both are parts of the one id, and
     // their union is exactly what either says alone.
     let summary =
-        gulliver::run_model_check_command(&fixture("hospital-baseline.model.ttl"), &[], &[])
+        gulliver::run_model_check_command(&fixture("hospital-baseline.model.ttl"), &fx(), &[])
             .expect("the YAML part supplies the schemas the Turtle part cannot name");
     assert_eq!(summary.element_count, 3);
     assert_eq!(summary.relationship_count, 1);
@@ -85,7 +85,7 @@ fn the_yaml_and_turtle_encodings_of_one_id_are_parts_of_it() {
 #[test]
 fn non_conforming_model_is_reported_as_diagnostics() {
     let diagnostics =
-        gulliver::run_model_check_command(&fixture("hospital-broken.model.yaml"), &[], &[])
+        gulliver::run_model_check_command(&fixture("hospital-broken.model.yaml"), &fx(), &[])
             .expect_err("a non-conforming model should fail");
     assert!(!diagnostics.is_empty());
     assert!(

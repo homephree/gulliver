@@ -258,7 +258,7 @@ gulliver schema archlang-lite.schema.yaml [--library <entry>]...
 ```
 
 (the schemas it imports are found on the library path — `--library`, a
-project file, or the file's own directory; see `gulliver doc library`)
+project file or `GULLIVER_LIBRARY`; see `gulliver doc library`)
 prints a summary of the element and relationship types found on success, or
 the collected diagnostics (and a non-zero exit code) if something's wrong.
 Use it to sanity-check a schema as you write it.

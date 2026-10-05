@@ -6,11 +6,11 @@
 //! directly) and why.
 
 mod common;
-use common::{fixture, fixture_str, scratch, write_in};
+use common::{fixture, fixture_str, fx, scratch, write_in};
 
 #[test]
 fn archlang_epr_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("archlang-epr.schema.yaml"), &[])
+    let summary = gulliver::run_schema_command(&fixture("archlang-epr.schema.yaml"), &fx())
         .expect("archlang-epr.schema.yaml should be a valid schema");
     assert_eq!(summary.element_types.len(), 5);
     assert_eq!(summary.relationship_types.len(), 3);
@@ -24,7 +24,7 @@ fn archlang_epr_schema_loads_cleanly_on_its_own() {
 
 #[test]
 fn fhir_lite_schema_loads_cleanly_on_its_own() {
-    let summary = gulliver::run_schema_command(&fixture("fhir-lite.schema.yaml"), &[])
+    let summary = gulliver::run_schema_command(&fixture("fhir-lite.schema.yaml"), &fx())
         .expect("fhir-lite.schema.yaml should be a valid schema");
     // Patient, Encounter, Observation, Bundle, Composition — the last two
     // added for the IPS document structure the interface profile carries.
@@ -35,9 +35,9 @@ fn fhir_lite_schema_loads_cleanly_on_its_own() {
 #[test]
 fn model_spanning_two_schemas_checks_cleanly_against_both() {
     // epr-fhir-exchange.model.yaml names both schemas by id in its own
-    // schemas:, and they sit beside it — no flags needed at all.
+    // schemas:, and the fixtures library finds them.
     let summary =
-        gulliver::run_model_check_command(&fixture("epr-fhir-exchange.model.yaml"), &[], &[])
+        gulliver::run_model_check_command(&fixture("epr-fhir-exchange.model.yaml"), &fx(), &[])
             .expect("a model spanning two independently-loaded schemas should check cleanly");
     assert_eq!(summary.model_id, "epr-fhir-exchange");
     assert_eq!(

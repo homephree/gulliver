@@ -1,9 +1,10 @@
 //! Helpers shared by the integration tests.
 //!
-//! A library's implicit entry is *the directory of the file named on the
-//! command line*, so a test that writes files must never share a directory
-//! with another test (or with `std::env::temp_dir()` itself): it would pick
-//! up their files as parts of its ids. Every such test gets a fresh one.
+//! A file's own directory is not searched, so a test passes the library it
+//! needs (`fx()` for the fixtures, `--library <dir>` for files it wrote). A test
+//! that writes files gets a directory of its own: never share one, or
+//! `std::env::temp_dir()` itself, or it would pick up other tests' files as
+//! parts of its ids.
 
 #![allow(dead_code)]
 
@@ -57,4 +58,10 @@ pub fn lib(name: &str) -> String {
 /// The fixtures directory, as a library entry.
 pub fn fixtures_dir_str() -> String {
     fixture("").to_str().unwrap().to_string()
+}
+
+/// The fixtures directory as a `--library` list: what a test that checks a
+/// fixture file passes, since a file's own directory is not searched.
+pub fn fx() -> Vec<String> {
+    vec![fixtures_dir_str()]
 }

@@ -8,7 +8,7 @@
 //! `hospital-epr.model.yaml` imports the profile and holds the bindings.
 
 mod common;
-use common::{fixture, fixture_str, scratch, write_in};
+use common::{fixture, fixture_str, fx, scratch, write_in};
 
 /// The profile on a library of its own, with the two schemas it imports
 /// found where they live — the fixtures directory.
@@ -72,9 +72,10 @@ fn cross_schema_relationship_endpoints_resolve_through_imports() {
 #[test]
 fn implementation_model_checks_cleanly_against_the_profile() {
     // hospital-epr.model.yaml names all three schemas by id in its own
-    // schemas:, and they sit beside it — no flags needed at all.
-    let summary = gulliver::run_model_check_command(&fixture("hospital-epr.model.yaml"), &[], &[])
-        .expect("the EPR model should conform to the profile and both base schemas");
+    // schemas:, and the fixtures library finds them.
+    let summary =
+        gulliver::run_model_check_command(&fixture("hospital-epr.model.yaml"), &fx(), &[])
+            .expect("the EPR model should conform to the profile and both base schemas");
     assert_eq!(summary.model_id, "hospital-epr");
     assert_eq!(summary.element_count, 8);
     assert_eq!(summary.relationship_count, 9);

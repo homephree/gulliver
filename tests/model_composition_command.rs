@@ -1,7 +1,7 @@
 //! Integration tests for model composition: a model's `imports:` names other
 //! models *by id* (`label:@id`), found on the library path, composing their
 //! data into its own view — discovered and ingested automatically, with no
-//! flag needed (a model's own directory is always on the path). See
+//! flag needed beyond the library (a file's own directory is not searched). See
 //! `dev_log/PHASE-5.md`, `dev_log/PHASE-9.md` and `docs/yaml-model.md`.
 //!
 //! `hospital-baseline` <- `hospital-plus-telehealth` <-
@@ -14,17 +14,17 @@
 //! baseline itself to point into it.)
 
 mod common;
-use common::{fixture, scratch, write_in};
+use common::{fixture, fx, scratch, write_in};
 
 #[test]
 fn a_change_set_finds_its_baseline_via_imports_alone() {
     // hospital-plus-telehealth.model.yaml's own `imports: [hospital-baseline.model.yaml]`
-    // is a file path, resolved relative to its own directory — no flag
+    // is an id, found on the library — no flag
     // needed at all, mirroring how `schemas:` removed the need for
     // --schema.
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-plus-telehealth.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect("the baseline should be discovered via imports: alone");
@@ -78,7 +78,7 @@ fn transitive_model_import_chain_resolves_with_no_flags_at_all() {
     // command line beyond the one file being checked.
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-plus-telehealth-and-monitoring.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect("a transitive chain of model imports should resolve and check cleanly");
@@ -108,8 +108,9 @@ fn mutually_importing_models_do_not_hang_and_still_check() {
         "id: mutual-b\nschemas: [default:@archlang-lite]\nimports: [a:@mutual-a]\n",
     );
 
-    let summary = gulliver::run_model_check_command(&path_a, &[], &[])
-        .expect("a mutual model import should terminate and check cleanly (both are empty)");
+    let summary =
+        gulliver::run_model_check_command(&path_a, &[dir.to_str().unwrap().to_string()], &[])
+            .expect("a mutual model import should terminate and check cleanly (both are empty)");
     assert_eq!(summary.element_count, 0);
     assert_eq!(summary.relationship_count, 0);
 }
@@ -122,14 +123,14 @@ fn diamond_shaped_model_imports_do_not_double_count_the_shared_baseline() {
     // two different paths through the import graph, which is exactly what
     // happens whenever more than one change set builds on one stable,
     // shared baseline (the central case this whole design exists for, not
-    // an edge case). Checked with no flags at all: discovery finds all
+    // an edge case). Checked with just the library: discovery finds all
     // four files transitively. Its one element must be counted once, not
     // once per path that reaches it: discovery's seen-set (keyed on
     // canonical path) keeps a model out of the union's operand list the
     // second time it's reached, and `checks::GraphView`'s own read helpers
     // deduplicate quads across whatever graphs a view does end up
     // unioning — either one alone would prevent double-counting here.
-    let summary = gulliver::run_model_check_command(&fixture("diamond-top.model.yaml"), &[], &[])
+    let summary = gulliver::run_model_check_command(&fixture("diamond-top.model.yaml"), &fx(), &[])
         .expect("a diamond-shaped import graph should resolve and check cleanly");
     // top-widget + b-widget + c-widget + shared-widget — shared-widget
     // counted once despite being reached via both branches.
@@ -145,7 +146,7 @@ fn a_labeled_import_reaches_the_baseline_with_a_namespace_of_its_own() {
     // `retract:`/`target:` qualify their way in (`baseline:<id>`).
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-qualified-change-set.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect(
@@ -168,7 +169,7 @@ fn a_labeled_import_reaches_the_baseline_with_a_namespace_of_its_own() {
 fn a_relationship_endpoint_qualified_with_an_unknown_import_label_is_reported() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-qualified-unknown-label.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect_err("an endpoint qualified with a label imports: never declares should fail to check");
@@ -182,7 +183,7 @@ fn a_relationship_endpoint_qualified_with_an_unknown_import_label_is_reported() 
 fn a_retract_entry_qualified_with_an_unknown_import_label_is_reported() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-retract-unknown-label.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect_err("a retract entry qualified with an undeclared import label should be reported");

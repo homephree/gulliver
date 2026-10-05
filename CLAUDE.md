@@ -65,7 +65,8 @@ authoritative for intent; this file is authoritative for how we build.
   (or `"@<id>"`, the label then being the id) — a *local name* for one
   remote id, like `import abc as xyz`. The **library path**
   (`model::library`: `--library` flags, else a `gulliver.yaml` project file,
-  else `GULLIVER_LIBRARY`, plus the named file's own directory) selects
+  else `GULLIVER_LIBRARY`; the named file itself is always on it, its directory
+  is not) selects
   candidate files; every selected file's header is *read* (the `Index`) to
   learn which id it declares, and only the ids a command needs are
   *ingested*. Many files may declare one id — they are *parts*, and the id

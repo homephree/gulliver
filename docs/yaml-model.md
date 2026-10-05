@@ -20,8 +20,9 @@ gulliver model epr-fhir-exchange.model.yaml
 
 Where an id is found is the **library path's** business (see
 [`library.md`](library.md), `gulliver doc library`), not written in the
-model: by default the directory of the file you name is searched, so a file
-with its schemas beside it needs no flags at all.
+model: `--library <file, directory or glob>` (repeatable), a `gulliver.yaml`
+or `GULLIVER_LIBRARY` — a file's own directory is *not* searched, so a model
+with its schemas beside it needs `--library .`.
 `tests/fixtures/epr-fhir-exchange.model.yaml` is a worked example, an EPR's
 archlang application layer alongside the FHIR clinical data behind it. Its
 own header comment notes the one thing this combination doesn't support
@@ -339,7 +340,7 @@ relationships:
 
 (This is `tests/fixtures/hospital-baseline.model.yaml`, checked against
 `tests/fixtures/archlang-lite.schema.yaml` from `yaml-schema.md`'s worked example
-— named by id in `schemas:` above and found beside it, needing no flags at all.)
+— named by id in `schemas:` above and found by `--library tests/fixtures`.)
 
 ## Seeing the result
 

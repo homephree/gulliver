@@ -11,9 +11,10 @@
 //! another; they do not add): `--library` flags, else a `gulliver.yaml`
 //! project file found at the nearest ancestor of the working directory
 //! (its `library:` list, relative to itself), else `GULLIVER_LIBRARY` (a
-//! path-list). The directory of the file named on the command line is then
-//! always added as an implicit last entry, so a file with siblings works
-//! with no configuration.
+//! path-list). The file named on the command line is itself always part of
+//! the library — it is what you asked for — but **its directory is not**: what
+//! else is on the path is exactly what the entries above say, so you cherry-pick
+//! by naming files, directories or globs.
 //!
 //! Because parts union, entries never shadow one another and their order
 //! carries no meaning for results — only for reports.
@@ -48,13 +49,13 @@ pub enum Origin {
     Flag,
     ProjectFile,
     Environment,
-    /// The directory of the file named on the command line.
-    Implicit,
+    /// The file named on the command line — always included, whatever its name.
+    CommandLine,
 }
 
 /// What the caller asks for: the `--library` flags it was given, and the file
-/// named on the command line (whose directory is added, and which is itself
-/// always included, whatever its name).
+/// named on the command line (which is itself always included, whatever its
+/// name — but its directory is not).
 #[derive(Debug, Clone, Default)]
 pub struct LibraryRequest {
     pub flags: Vec<String>,
@@ -108,20 +109,10 @@ impl Library {
             });
         }
         if let Some(root) = &request.root_file {
-            let dir = root
-                .parent()
-                .filter(|dir| !dir.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            let mut files = directory_files(dir);
-            let root = absolute(root, cwd);
-            if !files.contains(&root) {
-                files.push(root);
-            }
-            files.sort();
             entries.push(LibraryEntry {
-                expression: dir.display().to_string(),
-                origin: Origin::Implicit,
-                files,
+                expression: root.display().to_string(),
+                origin: Origin::CommandLine,
+                files: vec![absolute(root, cwd)],
             });
         }
         Ok(Library {
@@ -600,33 +591,45 @@ mod tests {
     }
 
     #[test]
-    fn parts_of_one_id_are_grouped_and_the_root_files_directory_is_implicit() {
+    fn only_the_named_file_joins_the_library_not_its_directory() {
         let dir = temp_dir();
         let a = write(
             &dir,
             "hospital-a.model.yaml",
             &model("hospital", "hospital"),
         );
-        write(
+        let b = write(
             &dir,
             "hospital-b.model.yaml",
             &model("hospital", "hospital"),
         );
         write(&dir, "other.model.yaml", &model("other", "other"));
+        // The named file alone: its siblings are not on the path.
         let library = Library::resolve(
             &LibraryRequest {
                 flags: vec![],
-                root_file: Some(a),
+                root_file: Some(a.clone()),
             },
             &dir,
         )
         .unwrap();
         assert_eq!(library.entries.len(), 1);
-        assert_eq!(library.entries[0].origin, Origin::Implicit);
+        assert_eq!(library.entries[0].origin, Origin::CommandLine);
         let mut cache = FileCache::default();
         let index = Index::build(&mut cache, &library).unwrap();
+        assert_eq!(index.parts(Kind::Model, "hospital").len(), 1);
+        assert_eq!(index.parts(Kind::Model, "other").len(), 0);
+        // Naming the other part (a file entry) adds it: that is how you cherry-pick.
+        let library = Library::resolve(
+            &LibraryRequest {
+                flags: vec![b.to_str().unwrap().to_string()],
+                root_file: Some(a),
+            },
+            &dir,
+        )
+        .unwrap();
+        let index = Index::build(&mut cache, &library).unwrap();
         assert_eq!(index.parts(Kind::Model, "hospital").len(), 2);
-        assert_eq!(index.parts(Kind::Model, "other").len(), 1);
         assert_eq!(
             index.parts(Kind::Schema, "hospital").len(),
             0,

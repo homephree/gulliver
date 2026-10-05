@@ -3,11 +3,11 @@
 //! than spawning the binary.
 
 mod common;
-use common::{fixture, isolated};
+use common::{fixture, fx, isolated};
 
 #[test]
 fn yaml_fixture_loads_and_validates_cleanly() {
-    let summary = gulliver::run_schema_command(&fixture("archlang-lite.schema.yaml"), &[])
+    let summary = gulliver::run_schema_command(&fixture("archlang-lite.schema.yaml"), &fx())
         .expect("well-formed schema should load");
     assert_eq!(summary.id, "archlang-lite");
     assert_eq!(summary.element_types.len(), 4);
@@ -64,8 +64,9 @@ fn yaml_and_turtle_fixtures_agree_on_local_names() {
 
 #[test]
 fn broken_references_are_reported_as_diagnostics() {
-    let diagnostics = gulliver::run_schema_command(&fixture("broken-references.schema.yaml"), &[])
-        .expect_err("schema with unresolved references should fail");
+    let diagnostics =
+        gulliver::run_schema_command(&fixture("broken-references.schema.yaml"), &fx())
+            .expect_err("schema with unresolved references should fail");
     assert_eq!(diagnostics.diagnostics.len(), 2);
     assert!(
         diagnostics
@@ -83,14 +84,14 @@ fn broken_references_are_reported_as_diagnostics() {
 
 #[test]
 fn missing_file_is_reported_as_a_diagnostic_not_a_panic() {
-    let diagnostics = gulliver::run_schema_command(&fixture("does-not-exist.yaml"), &[])
+    let diagnostics = gulliver::run_schema_command(&fixture("does-not-exist.yaml"), &fx())
         .expect_err("missing file should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);
 }
 
 #[test]
 fn unsupported_extension_is_reported_as_a_diagnostic() {
-    let diagnostics = gulliver::run_schema_command(&fixture("archlang-lite.yaml.bak"), &[])
+    let diagnostics = gulliver::run_schema_command(&fixture("archlang-lite.yaml.bak"), &fx())
         .expect_err("unsupported extension should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);
 }
@@ -100,7 +101,7 @@ fn both_encodings_of_an_id_on_one_library_are_parts_that_union_cleanly() {
     // The YAML and Turtle fixtures say the same thing under the same
     // IRIs, so as two parts of one id they merge into exactly what either
     // says alone — no double-counting, no conflict.
-    let summary = gulliver::run_schema_command(&fixture("archlang-lite.schema.yaml"), &[])
+    let summary = gulliver::run_schema_command(&fixture("archlang-lite.schema.yaml"), &fx())
         .expect("two compatible parts of one id should union");
     assert_eq!(summary.element_types.len(), 4);
     assert_eq!(summary.relationship_types.len(), 2);

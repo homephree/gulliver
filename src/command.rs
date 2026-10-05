@@ -46,7 +46,7 @@ pub struct CheckArgs {
     pub paths: Vec<String>,
     /// Where to find the schemas and models the targets name by id — files,
     /// directories (their `*.schema.*`/`*.model.*` files) or globs. A file
-    /// target's own directory is always searched too.
+    /// target is itself included, but its directory is not searched.
     #[serde(default)]
     pub library: Vec<String>,
     /// Schema ids to check against, in addition to those the model names
@@ -265,8 +265,8 @@ const LIBRARY_FLAG: FlagSpec = flag(
     None,
     FlagValue::Path,
     "Where to find the schemas and models the target names by id — a file, a directory (its \
-     `*.schema.*`/`*.model.*` files) or a glob (`*`, `?`, `**`). Repeatable. A file target's \
-     own directory is always searched too.",
+     `*.schema.*`/`*.model.*` files) or a glob (`*`, `?`, `**`). Repeatable. A file target is \
+     itself included; its directory is not searched.",
 );
 
 const SCHEMA_FLAG: FlagSpec = flag(

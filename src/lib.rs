@@ -549,8 +549,7 @@ mod tests {
         assert!(!diagnostics.is_empty());
     }
 
-    /// A fresh directory per test — a library's implicit entry is the file's
-    /// own directory, so tests must not share one.
+    /// A fresh directory per test, so tests never see each other's files.
     fn scratch() -> std::path::PathBuf {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
@@ -569,6 +568,13 @@ mod tests {
         path
     }
 
+    fn fixtures_dir() -> String {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .display()
+            .to_string()
+    }
+
     const WIDGET_SCHEMA: &str =
         "id: t\nnamespace: \"https://example.org/t#\"\nclasses:\n  - name: Widget\n";
 
@@ -582,9 +588,9 @@ mod tests {
 
     #[test]
     fn convert_model_command_needs_no_schema_flag() {
-        // The model names its schema by id; the library (here, the model's
-        // own directory) says where it is, and conversion reads only its
-        // header — the namespace — never compiling or checking it.
+        // The model names its schema by id; the library (here, its directory)
+        // says where it is, and conversion reads only its header — the
+        // namespace — never compiling or checking it.
         let dir = scratch();
         write_in(&dir, "t.schema.yaml", WIDGET_SCHEMA);
         let path = write_in(
@@ -592,7 +598,12 @@ mod tests {
             "m.model.yaml",
             "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:@t]\nelements:\n  - id: w1\n    type: Widget\n",
         );
-        let turtle = run_convert_model_command(&path).expect("should convert");
+        let turtle = run_convert_target(
+            &path,
+            model::files::Kind::Model,
+            &[dir.display().to_string()],
+        )
+        .expect("should convert");
         assert!(turtle.contains("@prefix : <https://example.org/m#> ."));
         assert!(turtle.contains("@prefix t: <https://example.org/t#> ."));
         assert!(turtle.contains(":w1 a t:Widget ."));
@@ -607,7 +618,12 @@ mod tests {
             "m.model.yaml",
             "id: m\nschemas: [default:@t]\nelements:\n  - id: w1\n    type: Widget\n",
         );
-        let turtle = run_convert_model_command(&path).expect("should convert");
+        let turtle = run_convert_target(
+            &path,
+            model::files::Kind::Model,
+            &[dir.display().to_string()],
+        )
+        .expect("should convert");
         assert!(turtle.contains("@prefix : <https://humphries.tech/model/m#> ."));
         assert!(turtle.contains("@prefix t: <https://humphries.tech/schema/t#> ."));
     }
@@ -630,8 +646,8 @@ mod tests {
             "m.model.yaml",
             "id: m\nnamespace: \"https://example.org/m#\"\nschemas: [default:@t]\nelements:\n  - id: w1\n    type: Widget\n",
         );
-        let yaml =
-            run_check_command(&path, &[], &[]).expect("a well-formed model should check cleanly");
+        let yaml = run_check_command(&path, &[dir.display().to_string()], &[])
+            .expect("a well-formed model should check cleanly");
         assert!(yaml.contains("model_id: m"));
         assert!(yaml.contains("element_count: 1"));
     }
@@ -697,6 +713,7 @@ mod tests {
         let note = run_view_command(
             &schema,
             &ViewOptions {
+                library: vec![fixtures_dir()],
                 format: ViewFormat::Html,
                 save_to: Some(target.clone()),
                 ..ViewOptions::default()
@@ -731,6 +748,7 @@ mod tests {
             run_view_command(
                 &path,
                 &ViewOptions {
+                    library: vec![fixtures_dir()],
                     format,
                     ..ViewOptions::default()
                 },

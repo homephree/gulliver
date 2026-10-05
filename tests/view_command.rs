@@ -3,6 +3,8 @@
 //! point the CLI, REPL and MCP all share.
 
 use gulliver::{ViewFormat, ViewOptions, run_view_command};
+mod common;
+use common::fx;
 use std::path::{Path, PathBuf};
 
 fn fixture(name: &str) -> PathBuf {
@@ -13,6 +15,10 @@ fn fixture(name: &str) -> PathBuf {
 
 /// The ids of the nodes drawn, as YAML-text output lists them.
 fn node_ids(path: &str, options: ViewOptions) -> Vec<String> {
+    let options = ViewOptions {
+        library: fx(),
+        ..options
+    };
     let text = run_view_command(&fixture(path), &options).expect("should draw");
     text.lines()
         .filter_map(|line| line.trim().strip_prefix("- id: "))
@@ -21,6 +27,10 @@ fn node_ids(path: &str, options: ViewOptions) -> Vec<String> {
 }
 
 fn count_edges(path: &str, options: ViewOptions) -> usize {
+    let options = ViewOptions {
+        library: fx(),
+        ..options
+    };
     let text = run_view_command(&fixture(path), &options).expect("should draw");
     text.split("edges:")
         .nth(1)
@@ -113,6 +123,7 @@ fn no_type_drops_the_type_line_from_diagrams_but_not_from_text() {
         run_view_command(
             &fixture("hospital-baseline.model.yaml"),
             &ViewOptions {
+                library: fx(),
                 format,
                 no_type,
                 ..ViewOptions::default()

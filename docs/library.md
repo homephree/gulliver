@@ -44,8 +44,22 @@ another rather than adding:
 3. `GULLIVER_LIBRARY`, a path list in the platform's separator (like
    `PYTHONPATH`).
 
-Then **the directory of the file named on the command line is always added**
-as a last entry, so a file with sibling files works with no configuration.
+**Nothing else is searched.** The file named on the command line is always on
+the library (it is what you asked for), but **its directory is not**: what else
+is on the path is exactly what the entries above say. That makes `--library`
+the way to cherry-pick — name the files, directories or globs you want — and
+it means a file with its schemas beside it needs a flag (or a `gulliver.yaml`):
+
+```
+gulliver model hospital.model.yaml --library .          # everything in this directory
+gulliver view schemas/uaf/ops.schema.yaml --library schemas/uaf/ops.schema.yaml
+                                                         # just that part (given a flag, the
+                                                         # project file is not consulted)
+```
+
+Remember a file is a part of its **id**: with a project file, `view
+ops.schema.yaml` draws the whole schema the file belongs to; a `--library`
+naming only some parts draws only those.
 
 A file's **kind is its filename**: `*.schema.yaml` is a schema,
 `*.model.yaml` a model (likewise `.yml`, `.json`, `.ttl`, `.turtle`). A

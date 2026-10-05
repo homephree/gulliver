@@ -7,13 +7,13 @@
 //! here.
 
 mod common;
-use common::fixture;
+use common::{fixture, fx};
 
 #[test]
 fn retracting_an_element_and_its_relationship_then_replacing_them_checks_cleanly() {
     let summary = gulliver::run_model_check_command(
         &fixture("hospital-minus-clinician.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect("a change set retracting a stale element/relationship and adding replacements should check cleanly");
@@ -38,7 +38,7 @@ fn retracting_an_element_without_its_relationship_reports_the_dangling_endpoint(
     // as an ordinary check_model diagnostic.
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-minus-clinician-dangling.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect_err("a relationship dangling from a retracted endpoint should fail to check");
@@ -54,7 +54,7 @@ fn retracting_an_element_without_its_relationship_reports_the_dangling_endpoint(
 fn retract_entry_matching_nothing_in_the_closure_is_reported() {
     let diagnostics = gulliver::run_model_check_command(
         &fixture("hospital-retract-nothing-matching.model.yaml"),
-        &[],
+        &fx(),
         &[],
     )
     .expect_err("a retract id with no matching triples should be reported, not silently ignored");
@@ -69,7 +69,7 @@ fn retract_entry_matching_nothing_in_the_closure_is_reported() {
 #[test]
 fn a_model_with_no_retract_list_has_an_empty_retracted_summary() {
     let summary =
-        gulliver::run_model_check_command(&fixture("hospital-baseline.model.yaml"), &[], &[])
+        gulliver::run_model_check_command(&fixture("hospital-baseline.model.yaml"), &fx(), &[])
             .expect(
                 "the plain baseline should still check cleanly, unaffected by retraction support",
             );
