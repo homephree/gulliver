@@ -103,10 +103,7 @@ pub fn run(path: &Path, options: &ViewOptions) -> Result<(), DiagnosticDocument>
                 let url = format!("http://{address}/");
                 eprintln!("serving {url} — Ctrl-C to stop");
                 if options.open {
-                    // `localhost`, not the bare address: browsers with an
-                    // HTTPS-first mode (Safari's) treat a bare IP as a
-                    // public site to upgrade, and fail on the first load.
-                    open_browser(&format!("http://localhost:{}/", address.port()));
+                    open_browser(&url);
                 }
             }
             eprintln!("watching {} file(s)", watched.len());
