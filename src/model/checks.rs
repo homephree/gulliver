@@ -471,6 +471,7 @@ pub(crate) fn class_and_descendants(
 /// Evaluates one SHACL property shape against `focus_node`'s actual values
 /// in the model view. `focus_label` is just the focus node's IRI, threaded
 /// through for readable diagnostics.
+#[allow(clippy::too_many_arguments)] // a bundle struct would only move the list
 fn check_property_shape(
     store: &Store,
     shapes: &GraphView,
@@ -641,6 +642,7 @@ fn check_datatype(
 /// reference (e.g. a literal where a reference was expected) is reported
 /// directly; otherwise its `rdf:type` in the model view must include at
 /// least one of `allowed`.
+#[allow(clippy::too_many_arguments)]
 fn check_value_class(
     store: &Store,
     model: &GraphView,
