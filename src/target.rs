@@ -27,6 +27,10 @@ pub enum Target {
 
 impl Target {
     pub fn parse(arg: &str) -> Target {
+        // An IME or "smart" keyboard can turn `@` into the fullwidth `＠`
+        // (U+FF20); it is never meant as part of a path.
+        let normalised = arg.replace('\u{FF20}', "@");
+        let arg = normalised.as_str();
         for (prefix, kind) in [
             ("schema:@", Kind::Schema),
             ("model:@", Kind::Model),
@@ -200,6 +204,14 @@ mod tests {
                 kind: None,
                 id: "uaf-1-3".into()
             }
+        );
+        assert_eq!(
+            Target::parse("\u{FF20}uaf-1-3"),
+            Target::Id {
+                kind: None,
+                id: "uaf-1-3".into()
+            },
+            "a fullwidth at-sign is an at-sign"
         );
         assert_eq!(
             Target::parse("model:@hospital"),
