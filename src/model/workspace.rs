@@ -98,16 +98,27 @@ pub fn derived_namespace(base: &str, kind: Kind, id: &str) -> String {
 
 impl Workspace {
     /// Resolves the library (from `flags`, the project file, or the
-    /// environment, plus the directory of `root`) and reads every selected
-    /// file's header. `root` is the file named on the command line, and what
-    /// the command says it is — it is a part of its id whatever it's called.
+    /// environment) and reads every selected file's header. `root` is the file
+    /// named on the command line, and what the command says it is — it is on the
+    /// library, and a part of its id, whatever it's called.
     pub fn open(root: Option<(&Path, Kind)>, flags: &[String]) -> Result<Self, DiagnosticDocument> {
+        Self::open_with(root, flags, &[])
+    }
+
+    /// `open`, with `also` entries added to the library whatever its source — a
+    /// glob named on the command line adds to the project file, not replaces it.
+    pub fn open_with(
+        root: Option<(&Path, Kind)>,
+        flags: &[String],
+        also: &[String],
+    ) -> Result<Self, DiagnosticDocument> {
         let cwd = std::env::current_dir()
             .map_err(|e| single(format!("can't read the working directory: {e}")))?;
         let library = Library::resolve(
             &LibraryRequest {
                 flags: flags.to_vec(),
                 root_file: root.map(|(path, _)| path.to_path_buf()),
+                also: also.to_vec(),
             },
             &cwd,
         )?;

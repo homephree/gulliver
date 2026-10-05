@@ -57,13 +57,15 @@ pub struct Opened {
     pub workspace: Workspace,
     pub subjects: Vec<(Kind, String)>,
     library: Vec<String>,
+    /// A glob target, which every later workspace must include too.
+    also: Vec<String>,
 }
 
 impl Opened {
     /// A fresh workspace over the same library — each subject is checked in
     /// isolation, so what an earlier one loaded doesn't leak into the next.
     pub fn fresh_workspace(&self) -> Result<Workspace, DiagnosticDocument> {
-        Workspace::open(None, &self.library)
+        Workspace::open_with(None, &self.library, &self.also)
     }
 }
 
@@ -91,12 +93,12 @@ pub fn open(
                 subjects: vec![(kind, id)],
                 // Later subjects (none, for a file) would start from the library alone.
                 library: library.to_vec(),
+                also: Vec::new(),
             })
         }
         Target::Glob(pattern) => {
-            let mut flags = library.to_vec();
-            flags.push(pattern.clone());
-            let workspace = Workspace::open(None, &flags)?;
+            // The glob adds to the library; it does not replace the project file.
+            let workspace = Workspace::open_with(None, library, std::slice::from_ref(&pattern))?;
             let subjects: Vec<(Kind, String)> = workspace
                 .ids_selected_by(&pattern)
                 .into_iter()
@@ -110,7 +112,8 @@ pub fn open(
             Ok(Opened {
                 workspace,
                 subjects,
-                library: flags,
+                library: library.to_vec(),
+                also: vec![pattern],
             })
         }
         Target::Id { kind, id } => {
@@ -140,6 +143,7 @@ pub fn open(
                 workspace,
                 subjects: vec![(kind, id)],
                 library: library.to_vec(),
+                also: Vec::new(),
             })
         }
     }

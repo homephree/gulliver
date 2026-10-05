@@ -60,6 +60,9 @@ pub enum Origin {
 pub struct LibraryRequest {
     pub flags: Vec<String>,
     pub root_file: Option<PathBuf>,
+    /// Entries added to whatever the sources above supply, rather than
+    /// replacing them — a glob named on the command line.
+    pub also: Vec<String>,
 }
 
 /// One resolved entry: the expression as written, where it came from, and
@@ -98,6 +101,9 @@ impl Library {
                     raw.push((text.to_string(), cwd.to_path_buf(), Origin::Environment));
                 }
             }
+        }
+        for expression in &request.also {
+            raw.push((expression.clone(), cwd.to_path_buf(), Origin::CommandLine));
         }
         let mut entries = Vec::new();
         for (expression, base, origin) in raw {
@@ -610,6 +616,7 @@ mod tests {
             &LibraryRequest {
                 flags: vec![],
                 root_file: Some(a.clone()),
+                also: vec![],
             },
             &dir,
         )
@@ -625,6 +632,7 @@ mod tests {
             &LibraryRequest {
                 flags: vec![b.to_str().unwrap().to_string()],
                 root_file: Some(a),
+                also: vec![],
             },
             &dir,
         )
@@ -647,6 +655,7 @@ mod tests {
             &LibraryRequest {
                 flags: vec![dir.to_str().unwrap().to_string()],
                 root_file: None,
+                also: vec![],
             },
             &dir,
         )
@@ -665,6 +674,7 @@ mod tests {
             &LibraryRequest {
                 flags: vec![dir.to_str().unwrap().to_string()],
                 root_file: None,
+                also: vec![],
             },
             &dir,
         )
@@ -696,6 +706,7 @@ mod tests {
             &LibraryRequest {
                 flags: vec![dir.join("flagged").to_str().unwrap().to_string()],
                 root_file: None,
+                also: vec![],
             },
             &proj,
         )
@@ -727,5 +738,25 @@ mod tests {
             ),
             "https://github.com/homephree/laputa/schema/archlang#"
         );
+    }
+
+    #[test]
+    fn a_glob_named_on_the_command_line_adds_to_the_project_file_not_replaces_it() {
+        let dir = temp_dir();
+        write(&dir, "gulliver.yaml", "library: [lib]\n");
+        write(&dir, "lib/p.model.yaml", &model("p", "p"));
+        write(&dir, "other/o.model.yaml", &model("o", "o"));
+        let library = Library::resolve(
+            &LibraryRequest {
+                flags: vec![],
+                root_file: None,
+                also: vec!["other/*.model.yaml".to_string()],
+            },
+            &dir,
+        )
+        .unwrap();
+        let origins: Vec<_> = library.entries.iter().map(|e| e.origin.clone()).collect();
+        assert_eq!(origins, vec![Origin::ProjectFile, Origin::CommandLine]);
+        assert_eq!(library.files().len(), 2);
     }
 }

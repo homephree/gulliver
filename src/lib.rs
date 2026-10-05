@@ -306,6 +306,7 @@ pub fn run_library_list(flags: &[String]) -> Result<String, DiagnosticDocument> 
         &model::library::LibraryRequest {
             flags: flags.to_vec(),
             root_file: None,
+            also: Vec::new(),
         },
         &cwd,
     )?;
