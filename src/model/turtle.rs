@@ -529,7 +529,7 @@ mod tests {
             }],
         }];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
-        assert!(diagnostics.len() >= 1);
+        assert!(!diagnostics.is_empty());
         source.classes.push(ClassSource {
             name: "worse name".to_string(),
             extends: vec![],
