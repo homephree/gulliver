@@ -634,6 +634,8 @@ pub fn html_page(mermaid_text: &str, served: Option<&ServedPage>) -> String {
         ),
         None => (String::new(), String::new()),
     };
+    // mermaid.js refuses diagrams over 50,000 characters or 500 edges by default,
+    // which a real model passes easily — hence the raised limits below.
     // The diagram only appears once mermaid.js has downloaded and drawn it,
     // which can take a moment (it comes from a CDN). Until then show a
     // status line rather than a blank page or the raw Mermaid source, and
@@ -643,7 +645,7 @@ pub fn html_page(mermaid_text: &str, served: Option<&ServedPage>) -> String {
     } else {
         "try {\n\
          \x20 const { default: mermaid } = await import(\"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs\");\n\
-         \x20 mermaid.initialize({ startOnLoad: false });\n\
+         \x20 mermaid.initialize({ startOnLoad: false, maxTextSize: 5000000, maxEdges: 20000 });\n\
          \x20 await mermaid.run({ nodes: [diagram] });\n\
          \x20 diagram.style.visibility = \"visible\";\n\
          \x20 status.remove();\n\
