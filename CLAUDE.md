@@ -198,7 +198,8 @@ src/
   loader.rs             # load_document<T>(path) -> Result<T, LoadError>; picks decoder by extension
   diagnostic.rs          # Diagnostic, DiagnosticDocument — every command's failure shape
   docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
-  command.rs              # Command + COMMANDS: check/describe/view described once, and executed
+  command.rs              # COMMANDS: every command described once (CLI, REPL and MCP all read it); parse_line; execute
+  target.rs               # a command's argument: file, glob or @id → an opened Workspace + its ids
   repl.rs                 # text front end: line → Command (help/completion from COMMANDS); rustyline
   live.rs                 # view --live/--serve: file watching + the localhost SSE server (std only)
   mcp.rs                  # MCP front end: tool list/calls from COMMANDS
@@ -261,11 +262,13 @@ gulliver model my-model.model.ttl --schema archlang   # --schema <id>: the one t
 gulliver library list [--library <entry>]...    # entries, and every id found with the files behind it
 gulliver convert schema archlang.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
+gulliver schema @uaf-1-3                        # any command takes a file, a glob, or @id (found on the library path)
+gulliver view @uaf-1-3 -t OperationalPerformer  # schemas can be viewed too; short flags: -o -t -f -d -l
 gulliver view health-care.yaml                  # draws it + its imports (Phase 8) — see `gulliver doc view`
 gulliver view health-care.yaml --own --type ApplicationComponent --format mermaid --no-type
 gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)
 gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
-gulliver repl                                   # interactive prompt for check/describe/view — see `gulliver doc interactive`
+gulliver repl                                   # interactive prompt: the same commands as the CLI — see `gulliver doc interactive`
 gulliver mcp                                    # MCP stdio server
 gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, profiles, view, interactive
 ```
@@ -337,14 +340,12 @@ of 18 commands) in service of a workflow nobody actually used.
   `lib.rs` — called by `main.rs`'s CLI commands *and* by
   `command::Command::execute` — are thin wrappers over a fresh, one-shot
   `Workspace` each time.
-- **`command::COMMANDS`** — `check`/`describe`/`view` described once each
-  (MCP tool name, REPL words, usage, prose, argument types, each taking a
-  `path`); `Command::execute` is the one dispatcher, with no receiver —
-  there's no state to hold between calls. The REPL parses a line into a
-  `Command`, the MCP server deserializes a tool call into one, and REPL
-  `help`, tab completion (command names and paths only now — see
-  `repl.rs`) and the MCP tool list are all generated from the same table.
-  clap (`main.rs`) stays the model for the CLI's own one-shot commands.
+- **`target`** — what a command's argument names (`Target`: file, glob, or
+  `@id`/`schema:@id`/`model:@id`) and `open`, which opens a `Workspace` over it
+  and says which ids it resolved to.
+- **`command::COMMANDS`** — see "One command set, three front ends" above;
+  `Command::execute` is the one dispatcher, with no receiver — there's no state
+  to hold between calls.
 
 ## Conventions
 
@@ -376,9 +377,9 @@ identity is set locally to `homephree <github@homephree.org>`.
 6. Change set definition — done ("a model is a change set with nothing
    retracted", `retract:`, self-declared `schemas:`/`imports:` labels)
 7. Interactive mode — done, then simplified: `gulliver repl`/`gulliver
-   mcp` are stateless `check`/`describe`/`view` readers, not a session
-   that builds a change set (which is just a model file, authored
-   directly — see the "Since Roadmap item 7" note above)
+   mcp` are the same stateless commands as the CLI (one table), not a
+   session that builds a change set (which is just a model file, authored
+   directly — see "One command set, three front ends" above)
 8. Views — done (`gulliver view`, Phase 8; see `dev_log/PHASE-8.md`)
 9. Library and id-based imports — done (`dev_log/PHASE-9.md`): models and
    schemas import an *id* under a local name (`[label:@id]`); a library path

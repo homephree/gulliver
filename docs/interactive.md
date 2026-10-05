@@ -1,24 +1,34 @@
 # The REPL and MCP server
 
-`gulliver repl` and `gulliver mcp` are two front ends for the same three
-read-only commands. Neither builds or edits anything: **a change set is just
-a model file** (its own `imports:` and `retract:` do all the composing — see
-`gulliver doc yaml-model`), so you author the YAML directly, by hand or with
-an agent, and point these at it.
+There is **one command set**. The CLI (`gulliver <command> …`), the REPL prompt
+and the MCP server are three front ends for it: a command and its flags are
+spelled the same in all three, defined once in `command::COMMANDS`, so they
+cannot drift apart. `gulliver --help` lists the commands and `gulliver <command>
+--help` (or `help <command>` at the prompt) shows a command's flags, short
+forms included.
 
-| command | what it does |
-|---|---|
-| `check <path>` | load and check a schema or model file |
-| `describe <path>` | show a file's own declared content, unchecked |
-| `view <path> [flags]` | draw a model — see `gulliver doc view` |
+Nothing here builds or edits anything: **a change set is just a model file**
+(its own `imports:` and `retract:` do all the composing — see `gulliver doc
+yaml-model`), so you author the YAML directly, by hand or with an agent, and
+point these at it.
 
-`check` and `describe` work out whether `<path>` is a schema or a model
-themselves: the filename says it (`*.schema.*` is a schema, `*.model.*` a
-model — Turtle too); a file with neither infix is a schema if its YAML/JSON
-parses as one, else a model. `--library <entry>` (repeatable) says where the
-ids it names are found (`gulliver doc library`), and `--schema <id>`
-(repeatable) names schemas for a hand-authored Turtle model, as with
-`gulliver model`.
+| command | what it does | over MCP |
+|---|---|---|
+| `check <target>…` | load and check a schema or model | `check` |
+| `schema <target>…` / `model <target>…` | the same, saying which kind (CLI spelling) | — |
+| `describe <path>` | show a file's own declared content, unchecked | `describe` |
+| `view <target> [flags]` | draw a model or a schema — see `gulliver doc view` | `view` |
+| `convert schema\|model <path>` | print the compiled Turtle | `convert` |
+| `library list` | the library path's entries and every id found | `library_list` |
+| `doc [topic]` | built-in documentation | `doc` |
+
+A **target** is a file, a glob, or `@id` (see `gulliver doc library`).
+`check` works out whether it is a schema or a model: the filename says it
+(`*.schema.*` is a schema, `*.model.*` a model — Turtle too); a file with
+neither infix is a schema if its YAML/JSON parses as one, else a model. An id
+that is both needs `schema:@id` / `model:@id`. `--library <entry>`
+(repeatable) says where ids are found, and `--schema <id>` (repeatable) names
+schemas for a hand-authored Turtle model.
 
 Every call is independent — there is no session and nothing carries over
 between commands.
@@ -46,8 +56,10 @@ which stops the live view and returns you to the prompt.
 ## `gulliver mcp`
 
 An [MCP](https://modelcontextprotocol.io) server over stdio, exposing the
-same three commands as tools (`check`, `describe`, `view`). It is part of
-every build. Register it with a client
+same commands as tools (`check`, `describe`, `view`, `convert`,
+`library_list`, `doc`). It is part of every build. `check`'s `path` may be a
+string or a list; the CLI-only spellings `schema`/`model` and flags that write
+files or run until interrupted (`save_to`, `live`, `serve`) are not offered. Register it with a client
 by telling it how to start the process, e.g. for Claude Desktop:
 
 ```json

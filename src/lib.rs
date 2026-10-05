@@ -155,50 +155,40 @@ impl From<(model::Model, Vec<model::Schema>)> for ModelCheckSummary {
 /// `prefixes`/`default`), independent of whether the result would actually
 /// validate.
 pub fn run_convert_schema_command(path: &Path) -> Result<String, DiagnosticDocument> {
-    if let Some(done) = convert_ids(path, model::files::Kind::Schema) {
-        return done;
-    }
-    require_convertible_extension(path)?;
-    Workspace::open(Some((path, model::files::Kind::Schema)), &[])?.convert_schema(path)
+    run_convert_target(path, model::files::Kind::Schema, &[])
 }
 
 /// The model-side equivalent of `run_convert_schema_command` — `gulliver
 /// convert model <path>`. Needs no `--schema` **flag** at all: `type:`
-/// resolution still goes through the model's own `prefixes`/`default`
-/// exactly as `model_compile::compile_to_turtle` always has — the one
-/// change is where those two now come from. Since a model's `schemas:`
-/// replaced the old, directly-authored `prefixes:`/`default:` (see
-/// "yaml-model.md"), converting now does read each schema file `schemas:`
-/// names — just their header (`id`/`prefixes`/`default`), never compiling
-/// or checking them — so it's a narrower dependency than `model check`'s,
-/// not none at all.
+/// resolution goes through the namespaces of the schemas the model names
+/// (read from their headers, never compiled or checked).
 pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocument> {
-    if let Some(done) = convert_ids(path, model::files::Kind::Model) {
-        return done;
-    }
-    require_convertible_extension(path)?;
-    Workspace::open(Some((path, model::files::Kind::Model)), &[])?.convert_model(path)
+    run_convert_target(path, model::files::Kind::Model, &[])
 }
 
-/// `convert @id` / `convert 'glob'`: every part of every id named, one after
-/// another. `None` when the argument is an ordinary file.
-fn convert_ids(
+/// `convert` of a file, a glob or an `@id` (each part in turn, with `library`
+/// saying where to find them).
+pub fn run_convert_target(
     path: &Path,
     kind: model::files::Kind,
-) -> Option<Result<String, DiagnosticDocument>> {
+    library: &[String],
+) -> Result<String, DiagnosticDocument> {
     let arg = path.to_string_lossy();
     if let target::Target::File(_) = target::Target::parse(&arg) {
-        return None;
+        require_convertible_extension(path)?;
+        let mut workspace = Workspace::open(Some((path, kind)), library)?;
+        return match kind {
+            model::files::Kind::Schema => workspace.convert_schema(path),
+            model::files::Kind::Model => workspace.convert_model(path),
+        };
     }
-    Some((|| {
-        let mut out = String::new();
-        for mut opened in target::open_all(&[arg.to_string()], Some(kind), &[])? {
-            for (kind, id) in opened.subjects.clone() {
-                out.push_str(&opened.workspace.convert_id(kind, &id)?);
-            }
+    let mut out = String::new();
+    for mut opened in target::open_all(&[arg.to_string()], Some(kind), library)? {
+        for (kind, id) in opened.subjects.clone() {
+            out.push_str(&opened.workspace.convert_id(kind, &id)?);
         }
-        Ok(out)
-    })())
+    }
+    Ok(out)
 }
 
 /// The REPL/MCP `check <target>` command: works out whether the target is a
@@ -263,12 +253,17 @@ pub fn run_check_targets(
 /// model's own declared content as YAML (a `.ttl` file's raw text, as-is). An
 /// id or glob describes each of its parts in turn, headed by its file.
 pub fn run_describe_command(path: &Path) -> Result<String, DiagnosticDocument> {
+    run_describe_target(path, &[])
+}
+
+/// `describe` with a library, for an `@id` or glob target.
+pub fn run_describe_target(path: &Path, library: &[String]) -> Result<String, DiagnosticDocument> {
     let arg = path.to_string_lossy();
     if let target::Target::File(_) = target::Target::parse(&arg) {
         return describe_file(path);
     }
     let mut out = String::new();
-    for opened in target::open_all(&[arg.into_owned()], None, &[])? {
+    for opened in target::open_all(&[arg.into_owned()], None, library)? {
         for (kind, id) in &opened.subjects {
             for part in opened.workspace.part_paths(*kind, id) {
                 out.push_str(&format!("# part: {}\n", part.display()));

@@ -33,9 +33,11 @@ struct GulliverServer;
 
 impl GulliverServer {
     fn call(&self, request: CallToolRequestParam) -> Result<CallToolResult, McpError> {
-        let spec = command::by_tool(&request.name).ok_or_else(|| {
-            McpError::invalid_params(format!("unknown tool {:?}", request.name), None)
-        })?;
+        let spec = command::by_tool(&request.name)
+            .filter(|spec| spec.mcp)
+            .ok_or_else(|| {
+                McpError::invalid_params(format!("unknown tool {:?}", request.name), None)
+            })?;
         let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
         let command = (spec.from_json)(arguments).map_err(|e| McpError::invalid_params(e, None))?;
         if let command::Command::View(view) = &command
@@ -59,10 +61,11 @@ impl ServerHandler for GulliverServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Check, inventory, or draw a schema or model file: check <path>, \
-                 describe <path>, view <path>. There is no change set to build here — author \
-                 the file directly (by hand or as an agent), then point these at it. See \
-                 `gulliver doc yaml-model` for what each field means."
+                "Check, inspect or draw schemas and models: check, describe, view, convert, \
+                 library_list, doc. A target is a file, a glob, or `@id` (an id found on the \
+                 library path — see library_list and the `library` doc topic). There is no \
+                 change set to build here — author the file directly (by hand or as an \
+                 agent), then point these at it. Call doc for what each field means."
                     .into(),
             ),
             capabilities: ServerCapabilities::builder().enable_tools().build(),
@@ -78,6 +81,7 @@ impl ServerHandler for GulliverServer {
         ready(Ok(ListToolsResult {
             tools: command::COMMANDS
                 .iter()
+                .filter(|spec| spec.mcp)
                 .map(|spec| Tool::new(spec.tool, spec.description, (spec.schema)()))
                 .collect(),
             next_cursor: None,

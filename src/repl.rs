@@ -12,16 +12,9 @@
 //! dependency table) — the MCP front end in `mcp.rs` has the other,
 //! `rmcp`/`tokio`, gated behind its own Cargo feature.
 //!
-//! Grammar (one command per line):
-//!
-//! ```text
-//! check <path> [--library <entry>]... [--schema <id>]...
-//! describe <path>
-//! view <path> [--own] [--library <entry>]... [--schema <id>]... [--type <type>]... [--focus <id>]...
-//!      [--depth <n>] [--label-property <name>] [--format text|dot|mermaid]
-//! help
-//! quit / exit
-//! ```
+//! Grammar: one command per line — whatever `command::COMMANDS` defines (the
+//! CLI accepts exactly the same words and flags), plus `help` and `quit`/`exit`.
+//! `help` lists them.
 //!
 //! Every line but `help`/`quit` is looked up in `command::COMMANDS`,
 //! parsed into a `command::Command` and executed — the same commands, prose
@@ -230,7 +223,7 @@ fn command_word_candidates(words_before: &[&str], partial: &str) -> Vec<String> 
 /// path position just offers filesystem completions that match nothing,
 /// which is harmless.
 fn wants_path_completion(words_before: &[&str]) -> bool {
-    matches!(words_before, ["check"] | ["describe"] | ["view"])
+    command::lookup(words_before).is_some_and(|(spec, rest)| spec.takes_path && rest.is_empty())
 }
 
 /// The command `words_before` names, once its required path has already
@@ -436,7 +429,7 @@ mod tests {
             HelpLookup::Entry(entry) => {
                 assert_eq!(
                     entry.usage,
-                    "check <path> [--library <entry>]... [--schema <id>]... [--explain]"
+                    "check <target>... [--library <entry>]... [--schema <id>]... [--explain]"
                 )
             }
             _ => panic!("expected an exact entry match for `check`"),
@@ -483,7 +476,10 @@ mod tests {
         let candidates = command_word_candidates(completion_target(&["help"]), "");
         assert_eq!(
             candidates,
-            vec!["check", "describe", "help", "quit", "view"]
+            vec![
+                "check", "convert", "describe", "doc", "help", "library", "model", "quit",
+                "schema", "view"
+            ]
         );
     }
 
@@ -526,7 +522,7 @@ mod tests {
 
     #[test]
     fn flag_name_candidates_is_empty_for_a_flagless_command() {
-        let spec = command_spec_past_path(&["describe", "x.yaml"]).unwrap();
+        let spec = command_spec_past_path(&["doc", "library"]).unwrap();
         assert!(flag_name_candidates(spec, "").is_empty());
     }
 

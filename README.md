@@ -29,13 +29,13 @@ gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it,
 
 | command | |
 |---|---|
-| `gulliver schema <path>` | load and check a schema |
-| `gulliver model <path>` | load and check a model (and everything it imports) |
+| `gulliver schema <target>…` | load and check a schema — a file, a glob, or `@id` |
+| `gulliver model <target>…` | load and check a model (and everything it imports) |
 | `gulliver view <path>` | draw a model as YAML, Graphviz, Mermaid or HTML; `--live`/`--serve` keep it current while you edit |
 | `gulliver library list` | the library path's entries and every id found, with the files behind each |
 | `gulliver convert schema\|model <path>` | print the compiled Turtle |
-| `gulliver repl` | an interactive prompt for `check`, `describe` and `view` |
-| `gulliver mcp` | the same three as an MCP server |
+| `gulliver repl` | an interactive prompt: the same commands, typed one at a time |
+| `gulliver mcp` | the same commands as an MCP server |
 | `gulliver doc [topic]` | built-in documentation |
 
 `gulliver doc` is the user manual: how to write a schema or a model in

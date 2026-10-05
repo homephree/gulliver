@@ -1,22 +1,24 @@
-//! Every REPL/MCP command, described once.
+//! Every command, described once.
 //!
-//! There are exactly three: `check <path>`, `describe <path>`, and
-//! `view <path>` — each a thin, stateless wrapper over the matching
-//! `run_*_command` function in `lib.rs`, the same ones the CLI's one-shot
-//! `gulliver schema`/`model`/`view` already call. There is no session, no
-//! in-progress change set, and nothing here mutates a file: a change set
-//! *is* a model file (its own `imports:`/`retract:` already do everything
-//! composition needs — see "yaml-model.md"), authored directly (by hand or
-//! by an agent), not built up one REPL command at a time. REPL/MCP's job is
-//! only to check, inventory, and view whatever file you point it at.
+//! `COMMANDS` is the one definition of what gulliver can do: each row says a
+//! command's words, usage, prose, flags (with short forms), how a typed line
+//! and how an MCP tool call become a `Command`, and whether MCP offers it.
+//! Three front ends read it and nothing else:
 //!
-//! `Command` is the one representation both front ends produce: the REPL
-//! parses a typed line into one (`CommandSpec::from_words`), the MCP server
-//! deserializes a tool call's JSON into one (`CommandSpec::from_json`), and
-//! `Command::execute` runs it — one dispatcher, one set of argument types,
-//! one piece of prose per command (`COMMANDS`), shared by REPL `help`, tab
-//! completion, and the MCP tool list.
+//! * the **CLI** (`main.rs`) looks its first word up here and hands the rest of
+//!   the line to the same parser the REPL uses — `gulliver view x -t A` and
+//!   `view x -t A` at the prompt are one code path;
+//! * the **REPL** (`repl.rs`) parses a typed line, and generates `help` and tab
+//!   completion from the table;
+//! * the **MCP server** (`mcp.rs`) turns the rows marked `mcp` into tools and a
+//!   call's JSON into a `Command`.
+//!
+//! Add a command or a flag here and it appears in all three; there is nothing
+//! else to keep in step. Every command is a stateless wrapper over a `run_*`
+//! function in `lib.rs`: nothing here mutates a file or holds a session. A
+//! change set *is* a model file (see "yaml-model.md"), authored directly.
 
+use crate::model::files::Kind;
 use crate::render_yaml;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -29,35 +31,60 @@ pub enum Command {
     Check(CheckArgs),
     Describe(DescribeArgs),
     View(ViewArgs),
+    Convert(ConvertArgs),
+    LibraryList(LibraryListArgs),
+    Doc(DocArgs),
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CheckArgs {
-    pub path: String,
-    /// Where to find the schemas and models `path` names by id — files,
-    /// directories (their `*.schema.*`/`*.model.*` files) or globs. The
-    /// directory of `path` is always searched too.
+    /// What to check: a schema or model file, a glob of files, or `@id` (every
+    /// part of that schema or model on the library path). Several may be
+    /// given; each id is checked once.
+    #[serde(alias = "path", deserialize_with = "one_or_many")]
+    #[schemars(with = "Vec<String>")]
+    pub paths: Vec<String>,
+    /// Where to find the schemas and models the targets name by id — files,
+    /// directories (their `*.schema.*`/`*.model.*` files) or globs. A file
+    /// target's own directory is always searched too.
     #[serde(default)]
     pub library: Vec<String>,
-    /// Schema ids to check against, in addition to those the file names
-    /// itself. Only matters for a hand-authored `.ttl`/`.turtle` model,
-    /// which has no `schemas:` field of its own to declare this in.
+    /// Schema ids to check against, in addition to those the model names
+    /// itself. Only matters for a hand-authored `.ttl`/`.turtle` model, which
+    /// has no `schemas:` field of its own to declare this in.
     #[serde(default)]
     pub schemas: Vec<String>,
-    /// Instead of checking a model, report what the library resolved to:
-    /// the files behind each id, name collisions, and what each `retract:`
-    /// removed.
+    /// Instead of checking a model, report what the library resolved to: the
+    /// files behind each id, name collisions, and what each `retract:` removed.
     #[serde(default)]
     pub explain: bool,
+    /// `"schema"` or `"model"` — say which when the targets don't (an id that
+    /// exists as both). Omitted, the kind is worked out from the target.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// CLI only: `gulliver model --check` (the default action; accepted for symmetry).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub check: bool,
+    /// CLI only: `gulliver model --test <fixture>` (a stub).
+    #[serde(default)]
+    #[schemars(skip)]
+    pub test: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct DescribeArgs {
+    /// A schema or model file, a glob, or `@id` (each part is shown in turn).
     pub path: String,
+    /// Where to find an `@id` or glob's files — see `check`'s `library`.
+    #[serde(default)]
+    pub library: Vec<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct ViewArgs {
+    /// A model or schema file, or `@id`. A schema is drawn as classes, their
+    /// `extends`, and relationship types between them.
     pub path: String,
     /// Same meaning as `check`'s own `library`.
     #[serde(default)]
@@ -66,14 +93,13 @@ pub struct ViewArgs {
     /// hand-authored `.ttl`/`.turtle` model.
     #[serde(default)]
     pub schemas: Vec<String>,
-    /// Draws only `path`'s own graph, none of what it imports — by
-    /// default, `view` draws it unioned with its whole resolved import
-    /// closure, since "what does this actually contain" is the more
-    /// useful default for a file you haven't built a session around.
+    /// Draws only the target's own parts, none of what it imports — by
+    /// default, `view` draws it unioned with its whole resolved import closure.
     #[serde(default)]
     pub own: bool,
     /// Keep only elements of this type (or a stereotype/subclass of it) —
-    /// repeatable. A relationship survives only if both its endpoints do.
+    /// repeatable. A relationship survives only if both its endpoints do. For
+    /// a schema: a class and its descendants.
     #[serde(default)]
     pub types: Vec<String>,
     /// BFS start point(s) — repeatable. Omitted draws everything the
@@ -94,32 +120,58 @@ pub struct ViewArgs {
     /// Omit the `«Type»` line above each node's name (diagram formats).
     #[serde(default)]
     pub no_type: bool,
-    /// REPL only: write the rendering here instead of printing it. Not
-    /// offered over MCP (nothing there writes files on a caller's behalf).
+    /// Not offered over MCP: write the rendering here instead of printing it.
     #[serde(default)]
     #[schemars(skip)]
     pub save_to: Option<String>,
-    /// REPL only: keep running, redoing the view whenever `path` or
-    /// anything it loads changes. Not offered over MCP (it runs until interrupted).
+    /// Not offered over MCP: keep running, redoing the view whenever anything
+    /// it loads changes.
     #[serde(default)]
     #[schemars(skip)]
     pub live: bool,
-    /// REPL only: implies `live`, and serves a self-refreshing page on
-    /// localhost. Not offered over MCP.
+    /// Not offered over MCP: implies `live`, and serves a self-refreshing page
+    /// on localhost.
     #[serde(default)]
     #[schemars(skip)]
     pub serve: bool,
-    /// REPL only: port for `serve` (default: any free port).
+    /// Not offered over MCP: port for `serve` (default: any free port).
     #[serde(default)]
     #[schemars(skip)]
     pub port: Option<u16>,
-    /// REPL only: with `serve`, don't open the browser.
+    /// Not offered over MCP: with `serve`, don't open the browser.
     #[serde(default)]
     #[schemars(skip)]
     pub no_open: bool,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ConvertArgs {
+    /// `"schema"` or `"model"`.
+    pub kind: String,
+    /// A file, glob or `@id`; an id converts each of its parts in turn.
+    pub path: String,
+    /// Where to find an `@id` or glob's files — see `check`'s `library`.
+    #[serde(default)]
+    pub library: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct LibraryListArgs {
+    /// Library entries (a file, a directory, or a glob). Omitted, the nearest
+    /// `gulliver.yaml`'s `library:`, else `GULLIVER_LIBRARY`.
+    #[serde(default)]
+    pub library: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DocArgs {
+    /// A topic slug (`library`, `yaml-model`, …). Omitted, lists the topics.
+    #[serde(default)]
+    pub topic: Option<String>,
+}
+
 /// Why a typed line didn't parse into a command.
+#[derive(Debug)]
 pub enum ArgError {
     /// The wrong number or shape of arguments — show the command's usage.
     Usage,
@@ -127,11 +179,11 @@ pub enum ArgError {
     Invalid(String),
 }
 
-/// One flag a command accepts — enough to print it in `help` and to
-/// drive REPL tab completion (both the flag name itself, and, for
-/// `Enum`, its value).
+/// One flag a command accepts — enough to parse it, print it in `help`, and
+/// drive tab completion (the flag name itself and, for `Enum`, its value).
 pub struct FlagSpec {
     pub name: &'static str,
+    pub short: Option<char>,
     pub description: &'static str,
     pub value: FlagValue,
 }
@@ -147,15 +199,17 @@ pub enum FlagValue {
     Text,
 }
 
-/// One command, described once: its MCP tool name, its REPL words, the
-/// prose both front ends show, its flags, and how each front end's input
-/// becomes a `Command`.
+/// One command, described once.
 pub struct CommandSpec {
     pub tool: &'static str,
     pub words: &'static [&'static str],
     pub usage: &'static str,
     pub description: &'static str,
     pub flags: &'static [FlagSpec],
+    /// Whether the first argument is a path (drives tab completion).
+    pub takes_path: bool,
+    /// Whether the MCP server offers it as a tool.
+    pub mcp: bool,
     /// Parses the typed arguments after `words`.
     pub from_words: fn(&[&str]) -> Result<Command, ArgError>,
     /// Parses a tool call's JSON arguments.
@@ -172,6 +226,8 @@ macro_rules! spec {
         args: $args:ty,
         description: $description:literal,
         flags: $flags:expr,
+        takes_path: $takes_path:literal,
+        mcp: $mcp:literal,
         from_words: $from_words:expr,
         from_json: $from_json:expr $(,)?
     ) => {
@@ -181,6 +237,8 @@ macro_rules! spec {
             usage: $usage,
             description: $description,
             flags: $flags,
+            takes_path: $takes_path,
+            mcp: $mcp,
             from_words: $from_words,
             from_json: $from_json,
             schema: rmcp::handler::server::tool::cached_schema_for_type::<$args>,
@@ -188,168 +246,319 @@ macro_rules! spec {
     };
 }
 
-const LIBRARY_FLAG: FlagSpec = FlagSpec {
-    name: "--library",
-    description: "Where to find the schemas and models the file names by id — a file, a \
-                  directory (its `*.schema.*`/`*.model.*` files) or a glob (`*`, `?`, `**`). \
-                  Repeatable. The file's own directory is always searched too.",
-    value: FlagValue::Path,
-};
+const fn flag(
+    name: &'static str,
+    short: Option<char>,
+    value: FlagValue,
+    description: &'static str,
+) -> FlagSpec {
+    FlagSpec {
+        name,
+        short,
+        description,
+        value,
+    }
+}
 
-const SCHEMA_FLAG: FlagSpec = FlagSpec {
-    name: "--schema",
-    description: "A schema id to check against, in addition to whatever the file names \
-                  itself. Repeatable. Only matters for a hand-authored `.ttl`/`.turtle` model, \
-                  which has no `schemas:` field of its own to declare this in.",
-    value: FlagValue::Text,
-};
+const LIBRARY_FLAG: FlagSpec = flag(
+    "--library",
+    None,
+    FlagValue::Path,
+    "Where to find the schemas and models the target names by id — a file, a directory (its \
+     `*.schema.*`/`*.model.*` files) or a glob (`*`, `?`, `**`). Repeatable. A file target's \
+     own directory is always searched too.",
+);
 
-const EXPLAIN_FLAG: FlagSpec = FlagSpec {
-    name: "--explain",
-    description: "Instead of checking a model, report what the library resolved to: the files \
-                  behind each id, name collisions, and what each `retract:` removed.",
-    value: FlagValue::None,
-};
+const SCHEMA_FLAG: FlagSpec = flag(
+    "--schema",
+    None,
+    FlagValue::Text,
+    "A schema id to check against, in addition to whatever the target names itself. \
+     Repeatable. Only matters for a hand-authored `.ttl`/`.turtle` model, which has no \
+     `schemas:` field of its own to declare this in.",
+);
+
+const EXPLAIN_FLAG: FlagSpec = flag(
+    "--explain",
+    None,
+    FlagValue::None,
+    "Instead of checking a model, report what the library resolved to: the files behind each \
+     id, name collisions, and what each `retract:` removed.",
+);
+
+const CHECK_SWITCH: FlagSpec = flag(
+    "--check",
+    None,
+    FlagValue::None,
+    "Check it. This is the default action; present for symmetry.",
+);
 
 const CHECK_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, SCHEMA_FLAG, EXPLAIN_FLAG];
+const SCHEMA_FLAGS: &[FlagSpec] = &[CHECK_SWITCH, LIBRARY_FLAG];
+const MODEL_FLAGS: &[FlagSpec] = &[
+    CHECK_SWITCH,
+    flag(
+        "--test",
+        None,
+        FlagValue::Text,
+        "Run test fixtures against the model (a stub) — takes the fixture file's path.",
+    ),
+    LIBRARY_FLAG,
+    SCHEMA_FLAG,
+    EXPLAIN_FLAG,
+];
+const LIBRARY_ONLY: &[FlagSpec] = &[LIBRARY_FLAG];
 
 const VIEW_FLAGS: &[FlagSpec] = &[
-    FlagSpec {
-        name: "--own",
-        description: "Draw only `path`'s own graph — by default, `view` draws it unioned with \
-                      its whole resolved import closure.",
-        value: FlagValue::None,
-    },
+    flag(
+        "--own",
+        Some('o'),
+        FlagValue::None,
+        "Draw only the target's own parts — by default, `view` draws it unioned with its whole \
+         resolved import closure.",
+    ),
+    LIBRARY_FLAG,
     SCHEMA_FLAG,
-    FlagSpec {
-        name: "--type",
-        description: "Keep only elements of this type (or a stereotype/subclass of it) — \
-                      repeatable. A relationship survives only if both its endpoints do.",
-        value: FlagValue::Text,
-    },
-    FlagSpec {
-        name: "--focus",
-        description: "BFS start point(s) — repeatable. Omitted draws everything the scope/type \
-                      filters leave.",
-        value: FlagValue::Text,
-    },
-    FlagSpec {
-        name: "--depth",
-        description: "Hop limit from `--focus`; only meaningful alongside it.",
-        value: FlagValue::Text,
-    },
-    FlagSpec {
-        name: "--label-property",
-        description: "A property whose value becomes each node's label, falling back to its \
-                      own id when absent or unset.",
-        value: FlagValue::Text,
-    },
-    FlagSpec {
-        name: "--format",
-        description: "\"text\" (YAML, default), \"dot\" (Graphviz), \"mermaid\", or \"html\" \
-                      (a plain page embedding the Mermaid diagram, rendered by mermaid.js).",
-        value: FlagValue::Enum(crate::ViewFormat::NAMES),
-    },
-    FlagSpec {
-        name: "--no-type",
-        description: "Omit the `«Type»` line above each node's name in the diagram formats \
-                      (the `text` format always lists types).",
-        value: FlagValue::None,
-    },
-    FlagSpec {
-        name: "--save-to",
-        description: "Write the rendering to this file (atomically) instead of printing it.",
-        value: FlagValue::Path,
-    },
-    FlagSpec {
-        name: "--live",
-        description: "Keep running: watch `path` and everything it loads (imports, schemas) \
-                      and redo the view whenever any of them changes — to stdout, or to \
-                      `--save-to`. Ctrl-C stops it and returns you to the prompt. \
-                      The saved file is static; use `--serve` for a page that refreshes itself.",
-        value: FlagValue::None,
-    },
-    FlagSpec {
-        name: "--serve",
-        description: "Implies `--live`, and serves the diagram as a self-refreshing page on \
-                      localhost (loopback only), opening it in your browser. Edit the model \
-                      or anything it imports and the page updates. Ctrl-C stops it.",
-        value: FlagValue::None,
-    },
-    FlagSpec {
-        name: "--port",
-        description: "Port for `--serve` (default: any free port).",
-        value: FlagValue::Text,
-    },
-    FlagSpec {
-        name: "--no-open",
-        description: "With `--serve`, don't open the browser — just print the URL.",
-        value: FlagValue::None,
-    },
+    flag(
+        "--type",
+        Some('t'),
+        FlagValue::Text,
+        "Keep only elements of this type (or a stereotype/subclass of it) — repeatable. A \
+         relationship survives only if both its endpoints do. For a schema: a class and its \
+         descendants.",
+    ),
+    flag(
+        "--focus",
+        Some('f'),
+        FlagValue::Text,
+        "BFS start point(s) — repeatable. Omitted draws everything the scope/type filters leave.",
+    ),
+    flag(
+        "--depth",
+        Some('d'),
+        FlagValue::Text,
+        "Hop limit from `--focus`; only meaningful alongside it.",
+    ),
+    flag(
+        "--label-property",
+        Some('l'),
+        FlagValue::Text,
+        "A property whose value becomes each node's label, falling back to its own id when \
+         absent or unset.",
+    ),
+    flag(
+        "--format",
+        None,
+        FlagValue::Enum(crate::ViewFormat::NAMES),
+        "\"text\" (YAML, default), \"dot\" (Graphviz), \"mermaid\", or \"html\" (a plain page \
+         embedding the Mermaid diagram, rendered by mermaid.js).",
+    ),
+    flag(
+        "--no-type",
+        None,
+        FlagValue::None,
+        "Omit the `«Type»` line above each node's name in the diagram formats (the `text` \
+         format always lists types).",
+    ),
+    flag(
+        "--save-to",
+        None,
+        FlagValue::Path,
+        "Write the rendering to this file (atomically) instead of printing it. A static file — \
+         it never refreshes itself.",
+    ),
+    flag(
+        "--live",
+        None,
+        FlagValue::None,
+        "Keep running: watch the target and everything it loads (imports, schemas) and redo \
+         the view whenever any of them changes — to stdout, or to `--save-to`. Ctrl-C stops \
+         it. The saved file is static; use `--serve` for a page that refreshes itself.",
+    ),
+    flag(
+        "--serve",
+        None,
+        FlagValue::None,
+        "Implies `--live`, and serves the diagram as a self-refreshing page on localhost \
+         (loopback only), opening it in your browser. Edit the model or anything it imports \
+         and the page updates. Ctrl-C stops it.",
+    ),
+    flag(
+        "--port",
+        None,
+        FlagValue::Text,
+        "Port for `--serve` (default: any free port).",
+    ),
+    flag(
+        "--no-open",
+        None,
+        FlagValue::None,
+        "With `--serve`, don't open the browser — just print the URL.",
+    ),
 ];
 
 pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "check",
         words: ["check"],
-        usage: "check <path> [--library <entry>]... [--schema <id>]... [--explain]",
+        usage: "check <target>... [--library <entry>]... [--schema <id>]... [--explain]",
         args: CheckArgs,
-        description: "Loads and checks a schema or model file — auto-detecting which it is — \
-                      the same check `gulliver schema`/`gulliver model` run from the CLI. \
-                      --library (repeatable) says where the ids it names are found; --schema \
-                      <id> (repeatable) only matters for a hand-authored `.ttl`/`.turtle` \
-                      model, which has no `schemas:` field of its own to declare this in.",
+        description: "Loads and checks a schema or model — auto-detecting which it is. A target \
+                      is a file, a glob of files, or `@id` (every part of that id on the \
+                      library path; `schema:@x`/`model:@x` when an id is both); several may be \
+                      given, each id is checked once. --library (repeatable) says where ids \
+                      are found; --schema <id> only matters for a hand-authored \
+                      `.ttl`/`.turtle` model, which has no `schemas:` field of its own. \
+                      --explain reports what the library resolved to instead of checking.",
         flags: CHECK_FLAGS,
-        from_words: |args| {
-            if args.is_empty() {
-                return Err(ArgError::Usage);
-            }
-            parse_path_and_schemas(args)
-                .map(|(path, library, schemas, explain)| {
-                    Command::Check(CheckArgs {
-                        path,
-                        library,
-                        schemas,
-                        explain,
-                    })
-                })
-                .map_err(ArgError::Invalid)
-        },
+        takes_path: true,
+        mcp: true,
+        from_words: |args| check_from_words(args, CHECK_FLAGS, None),
+        from_json: |value| json(value).map(Command::Check),
+    },
+    spec! {
+        tool: "schema",
+        words: ["schema"],
+        usage: "schema <target>... [--library <entry>]... [--check]",
+        args: CheckArgs,
+        description: "Checks a schema (the CLI's spelling of `check` for a schema): a file, a \
+                      glob, or `@id`; several may be given. The schemas it imports by id are \
+                      found on the library path.",
+        flags: SCHEMA_FLAGS,
+        takes_path: true,
+        mcp: false,
+        from_words: |args| check_from_words(args, SCHEMA_FLAGS, Some(Kind::Schema)),
+        from_json: |value| json(value).map(Command::Check),
+    },
+    spec! {
+        tool: "model",
+        words: ["model"],
+        usage: "model <target>... [--library <entry>]... [--schema <id>]... [--explain] [--check] [--test <fixture>]",
+        args: CheckArgs,
+        description: "Checks a model (the CLI's spelling of `check` for a model): a file, a \
+                      glob, or `@id`; several may be given. --explain reports what the library \
+                      resolved to instead of checking; --schema <id> is for a hand-authored \
+                      `.ttl`/`.turtle` model; --test is a stub.",
+        flags: MODEL_FLAGS,
+        takes_path: true,
+        mcp: false,
+        from_words: |args| check_from_words(args, MODEL_FLAGS, Some(Kind::Model)),
         from_json: |value| json(value).map(Command::Check),
     },
     spec! {
         tool: "describe",
         words: ["describe"],
-        usage: "describe <path>",
+        usage: "describe <path> [--library <entry>]...",
         args: DescribeArgs,
-        description: "Shows a schema's or model's own declared content as YAML (a `.ttl` \
-                      file's raw text, as-is) — auto-detecting which kind `path` is — without \
-                      checking it, and without resolving a model's own `imports:`.",
-        flags: &[],
-        from_words: |args| one(args).map(|path| Command::Describe(DescribeArgs { path })),
+        description: "Shows a schema's or model's own declared content as YAML (a `.ttl` file's \
+                      raw text, as-is) — auto-detecting which kind it is — without checking \
+                      it, and without resolving a model's own `imports:`. `@id` or a glob \
+                      shows each part in turn.",
+        flags: LIBRARY_ONLY,
+        takes_path: true,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(LIBRARY_ONLY, args)?;
+            let [path] = parsed.positionals.as_slice() else {
+                return Err(ArgError::Usage);
+            };
+            Ok(Command::Describe(DescribeArgs {
+                path: path.clone(),
+                library: parsed.values("--library"),
+            }))
+        },
         from_json: |value| json(value).map(Command::Describe),
     },
     spec! {
         tool: "view",
         words: ["view"],
-        usage: "view <path> [--own] [--library <entry>]... [--schema <id>]... [--type <type>]... [--focus <id>]... \
+        usage: "view <target> [--own] [--library <entry>]... [--schema <id>]... [--type <type>]... [--focus <id>]... \
                 [--depth <n>] [--label-property <name>] [--format text|dot|mermaid|html] \
                 [--no-type] [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
-        description: "Draws a model file — by default unioned with its whole resolved import \
-                      closure, since \"what does this actually contain\" is the useful default \
-                      for a file you haven't built a session around. --own narrows to just \
-                      `path`'s own graph. --type keeps only elements of that type (or a \
-                      stereotype/subclass of it) and the relationships between kept elements; \
-                      --focus/--depth then restricts to the reachable neighborhood.",
+        description: "Draws a model — by default unioned with its whole resolved import closure \
+                      — or a schema (classes, their `extends`, and the relationship types \
+                      between them). The target is a file or `@id`. --own narrows to just the \
+                      target's own parts. --type keeps only elements of that type (or a \
+                      stereotype/subclass of it; for a schema, a class and its descendants) \
+                      and the relationships between kept elements; --focus/--depth then \
+                      restricts to the reachable neighborhood.",
         flags: VIEW_FLAGS,
+        takes_path: true,
+        mcp: true,
+        from_words: |args| view_from_words(args).map(Command::View),
+        from_json: |value| json(value).map(Command::View),
+    },
+    spec! {
+        tool: "convert",
+        words: ["convert"],
+        usage: "convert schema|model <path> [--library <entry>]...",
+        args: ConvertArgs,
+        description: "Compiles a schema or model to Turtle text, without ingesting or \
+                      validating it — the RDF + SHACL that checking reads. `@id` or a glob \
+                      converts each part in turn.",
+        flags: LIBRARY_ONLY,
+        takes_path: false,
+        mcp: true,
         from_words: |args| {
-            if args.is_empty() {
+            let parsed = parse_line(LIBRARY_ONLY, args)?;
+            let [kind, path] = parsed.positionals.as_slice() else {
+                return Err(ArgError::Usage);
+            };
+            if !matches!(kind.as_str(), "schema" | "model") {
                 return Err(ArgError::Usage);
             }
-            parse_view_args(args).map(Command::View).map_err(ArgError::Invalid)
+            Ok(Command::Convert(ConvertArgs {
+                kind: kind.clone(),
+                path: path.clone(),
+                library: parsed.values("--library"),
+            }))
         },
-        from_json: |value| json(value).map(Command::View),
+        from_json: |value| json(value).map(Command::Convert),
+    },
+    spec! {
+        tool: "library_list",
+        words: ["library", "list"],
+        usage: "library list [--library <entry>]...",
+        args: LibraryListArgs,
+        description: "Lists the library path's entries (and where each came from), then every \
+                      schema and model id found with the files that make it up — which is how \
+                      a stale or missing file becomes visible.",
+        flags: LIBRARY_ONLY,
+        takes_path: false,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(LIBRARY_ONLY, args)?;
+            if !parsed.positionals.is_empty() {
+                return Err(ArgError::Usage);
+            }
+            Ok(Command::LibraryList(LibraryListArgs {
+                library: parsed.values("--library"),
+            }))
+        },
+        from_json: |value| json(value).map(Command::LibraryList),
+    },
+    spec! {
+        tool: "doc",
+        words: ["doc"],
+        usage: "doc [topic]",
+        args: DocArgs,
+        description: "Prints a built-in documentation topic (how to write a schema or a model, \
+                      the library path, profiles, views, …); with no topic, lists them.",
+        flags: &[],
+        takes_path: false,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(&[], args)?;
+            match parsed.positionals.as_slice() {
+                [] => Ok(Command::Doc(DocArgs { topic: None })),
+                [topic] => Ok(Command::Doc(DocArgs {
+                    topic: Some(topic.clone()),
+                })),
+                _ => Err(ArgError::Usage),
+            }
+        },
+        from_json: |value| json(value).map(Command::Doc),
     },
 ];
 
@@ -368,12 +577,48 @@ pub fn by_tool(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|spec| spec.tool == name)
 }
 
-/// What a command produced — success and failure alike, since both front
-/// ends present them the same way and differ only in how they flag which.
+/// `usage`, `description` and the flag table — what `help <command>` and
+/// `gulliver <command> --help` print.
+pub fn help_text(spec: &CommandSpec) -> String {
+    let mut out = format!("{}\n{}\n", spec.usage, spec.description);
+    if !spec.flags.is_empty() {
+        out.push_str("\nFlags:\n");
+        for flag in spec.flags {
+            let names = match flag.short {
+                Some(short) => format!("-{short}, {}", flag.name),
+                None => flag.name.to_string(),
+            };
+            out.push_str(&format!("  {names:<22} {}\n", flag.description));
+        }
+    }
+    out
+}
+
+/// One line per command — what `gulliver --help` and bare `help` list.
+pub fn command_list() -> String {
+    COMMANDS
+        .iter()
+        .map(|spec| format!("  {:<14} {}\n", spec.words.join(" "), first_sentence(spec)))
+        .collect()
+}
+
+/// The description up to its first clause break — enough for a one-line list.
+fn first_sentence(spec: &CommandSpec) -> &str {
+    let text = spec.description;
+    let end = [". ", " — ", ": "]
+        .iter()
+        .filter_map(|delimiter| text.find(delimiter))
+        .min()
+        .unwrap_or(text.len());
+    text[..end].trim_end_matches('.')
+}
+
+/// What a command produced — success and failure alike, since every front
+/// end presents them the same way and differs only in how it flags which.
 pub struct Output(String);
 
 impl Output {
-    /// What the REPL prints.
+    /// What the REPL and CLI print.
     pub fn render(&self) -> String {
         self.0.clone()
     }
@@ -387,25 +632,56 @@ impl Output {
 /// `Ok` for success, `Err` for failure — each carrying what to show.
 pub type Outcome = Result<Output, Output>;
 
+fn kind_of_word(word: &str) -> Result<Kind, crate::diagnostic::DiagnosticDocument> {
+    match word {
+        "schema" => Ok(Kind::Schema),
+        "model" => Ok(Kind::Model),
+        other => Err(crate::diagnostic::DiagnosticDocument::from_iter([
+            crate::diagnostic::Diagnostic::new(format!(
+                "kind {other:?} should be \"schema\" or \"model\""
+            )),
+        ])),
+    }
+}
+
 impl Command {
     pub fn execute(self) -> Outcome {
+        let failed = |d: crate::diagnostic::DiagnosticDocument| Output(render_yaml(&d));
         match self {
-            Command::Check(CheckArgs {
-                path,
-                library,
-                schemas,
-                explain,
-            }) => if explain {
-                crate::run_explain_command(Path::new(&path), &library, &schemas)
-            } else {
-                crate::run_check_command(Path::new(&path), &library, &schemas)
+            Command::Check(args) => {
+                let run = || {
+                    let hint = args.kind.as_deref().map(kind_of_word).transpose()?;
+                    let mut out = String::new();
+                    if let Some(fixture) = &args.test {
+                        out.push_str(&format!(
+                            "(stub) would run tests {fixture} against model: {}\n",
+                            args.paths.join(" ")
+                        ));
+                    }
+                    // `--check` is the default action — skipped only when
+                    // `--test` was given on its own.
+                    if args.explain {
+                        out.push_str(&crate::run_explain_targets(
+                            &args.paths,
+                            &args.library,
+                            &args.schemas,
+                        )?);
+                    } else if args.check || args.test.is_none() {
+                        out.push_str(&crate::run_check_targets(
+                            &args.paths,
+                            hint,
+                            &args.library,
+                            &args.schemas,
+                        )?);
+                    }
+                    Ok(out)
+                };
+                run().map(Output).map_err(failed)
             }
-            .map(Output)
-            .map_err(|d| Output(render_yaml(&d))),
-            Command::Describe(DescribeArgs { path }) => {
-                crate::run_describe_command(Path::new(&path))
+            Command::Describe(DescribeArgs { path, library }) => {
+                crate::run_describe_target(Path::new(&path), &library)
                     .map(Output)
-                    .map_err(|d| Output(render_yaml(&d)))
+                    .map_err(failed)
             }
             Command::View(ViewArgs {
                 path,
@@ -443,7 +719,21 @@ impl Command {
                 },
             )
             .map(Output)
-            .map_err(|d| Output(render_yaml(&d))),
+            .map_err(failed),
+            Command::Convert(ConvertArgs {
+                kind,
+                path,
+                library,
+            }) => kind_of_word(&kind)
+                .and_then(|kind| crate::run_convert_target(Path::new(&path), kind, &library))
+                .map(Output)
+                .map_err(failed),
+            Command::LibraryList(LibraryListArgs { library }) => crate::run_library_list(&library)
+                .map(Output)
+                .map_err(failed),
+            Command::Doc(DocArgs { topic }) => crate::run_doc_command(topic.as_deref())
+                .map(Output)
+                .map_err(failed),
         }
     }
 }
@@ -452,122 +742,166 @@ fn json<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
-fn one(args: &[&str]) -> Result<String, ArgError> {
-    match args {
-        [value] => Ok(value.to_string()),
-        _ => Err(ArgError::Usage),
+/// Accepts `"x"` or `["x", "y"]`.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(one) => vec![one],
+        OneOrMany::Many(many) => many,
+    })
+}
+
+// ---------------------------------------------------------------------
+// The one line parser
+// ---------------------------------------------------------------------
+
+/// A typed line's positional arguments and flags, matched against a command's
+/// `FlagSpec`s — long (`--type`, `--type=A`) or short (`-t A`) alike.
+pub struct Parsed {
+    pub positionals: Vec<String>,
+    flags: Vec<(&'static str, Option<String>)>,
+}
+
+impl Parsed {
+    pub fn has(&self, name: &str) -> bool {
+        self.flags.iter().any(|(flag, _)| *flag == name)
+    }
+
+    /// Every value given for a repeatable flag, in order.
+    pub fn values(&self, name: &str) -> Vec<String> {
+        self.flags
+            .iter()
+            .filter(|(flag, _)| *flag == name)
+            .filter_map(|(_, value)| value.clone())
+            .collect()
+    }
+
+    /// The last value given for a flag.
+    pub fn value(&self, name: &str) -> Option<String> {
+        self.values(name).pop()
     }
 }
 
-/// Parses `<path> [--library <entry>]... [--schema <id>]...` for `check`.
-#[allow(clippy::type_complexity)]
-fn parse_path_and_schemas(
-    rest: &[&str],
-) -> Result<(String, Vec<String>, Vec<String>, bool), String> {
-    let [path, flags @ ..] = rest else {
-        return Err("requires a path".to_string());
-    };
-    let mut library = Vec::new();
-    let mut schemas = Vec::new();
-    let mut explain = false;
-    let mut i = 0;
-    while i < flags.len() {
-        match flags[i] {
-            "--library" => library.push(next_arg(flags, &mut i, "--library")?),
-            "--schema" => schemas.push(next_arg(flags, &mut i, "--schema")?),
-            "--explain" => {
-                explain = true;
-                i += 1;
-            }
-            other => return Err(format!("unrecognized argument: {other}")),
-        }
-    }
-    Ok((path.to_string(), library, schemas, explain))
-}
-
-/// Parses `view`'s flags — see its `usage` string in `COMMANDS`.
-fn parse_view_args(rest: &[&str]) -> Result<ViewArgs, String> {
-    let [path, flags @ ..] = rest else {
-        return Err("requires a path".to_string());
-    };
-    let mut args = ViewArgs {
-        path: path.to_string(),
-        library: Vec::new(),
-        schemas: Vec::new(),
-        own: false,
-        types: Vec::new(),
-        focus: Vec::new(),
-        depth: None,
-        label_property: None,
-        format: crate::ViewFormat::default(),
-        save_to: None,
-        live: false,
-        serve: false,
-        port: None,
-        no_open: false,
-        no_type: false,
+/// Splits `rest` into positionals and the flags `specs` declares. A word
+/// starting with `-` (other than a lone `-`) must be a declared flag.
+pub fn parse_line(specs: &'static [FlagSpec], rest: &[&str]) -> Result<Parsed, ArgError> {
+    let mut parsed = Parsed {
+        positionals: Vec::new(),
+        flags: Vec::new(),
     };
     let mut i = 0;
-    while i < flags.len() {
-        match flags[i] {
-            "--library" => args.library.push(next_arg(flags, &mut i, "--library")?),
-            "--schema" => args.schemas.push(next_arg(flags, &mut i, "--schema")?),
-            "--own" => {
-                args.own = true;
-                i += 1;
+    while i < rest.len() {
+        let word = rest[i];
+        i += 1;
+        if word.len() < 2 || !word.starts_with('-') {
+            parsed.positionals.push(word.to_string());
+            continue;
+        }
+        let (token, inline) = match word.split_once('=') {
+            Some((token, value)) if word.starts_with("--") => (token, Some(value.to_string())),
+            _ => (word, None),
+        };
+        let spec = specs
+            .iter()
+            .find(|spec| {
+                spec.name == token
+                    || token
+                        .strip_prefix('-')
+                        .is_some_and(|s| s.chars().count() == 1 && spec.short == s.chars().next())
+            })
+            .ok_or_else(|| ArgError::Invalid(format!("unrecognized argument: {word}")))?;
+        match spec.value {
+            FlagValue::None => {
+                if inline.is_some() {
+                    return Err(ArgError::Invalid(format!("{} takes no value", spec.name)));
+                }
+                parsed.flags.push((spec.name, None));
             }
-            "--type" => args.types.push(next_arg(flags, &mut i, "--type")?),
-            "--focus" => args.focus.push(next_arg(flags, &mut i, "--focus")?),
-            "--depth" => {
-                let value = next_arg(flags, &mut i, "--depth")?;
-                args.depth = Some(
-                    value
-                        .parse()
-                        .map_err(|_| format!("--depth {value:?} is not a number"))?,
-                );
+            _ => {
+                let value = match inline {
+                    Some(value) => value,
+                    None => {
+                        let value = rest.get(i).ok_or_else(|| {
+                            ArgError::Invalid(format!("{} needs a value", spec.name))
+                        })?;
+                        i += 1;
+                        value.to_string()
+                    }
+                };
+                parsed.flags.push((spec.name, Some(value)));
             }
-            "--label-property" => {
-                args.label_property = Some(next_arg(flags, &mut i, "--label-property")?)
-            }
-            "--format" => args.format = next_arg(flags, &mut i, "--format")?.parse()?,
-            "--save-to" => args.save_to = Some(next_arg(flags, &mut i, "--save-to")?),
-            "--live" => {
-                args.live = true;
-                i += 1;
-            }
-            "--serve" => {
-                args.serve = true;
-                i += 1;
-            }
-            "--no-type" => {
-                args.no_type = true;
-                i += 1;
-            }
-            "--no-open" => {
-                args.no_open = true;
-                i += 1;
-            }
-            "--port" => {
-                let value = next_arg(flags, &mut i, "--port")?;
-                args.port = Some(
-                    value
-                        .parse()
-                        .map_err(|_| format!("--port {value:?} is not a port number"))?,
-                );
-            }
-            other => return Err(format!("unrecognized argument: {other}")),
         }
     }
-    Ok(args)
+    Ok(parsed)
 }
 
-/// Reads the value following a `--flag` token, advancing `i` past both.
-fn next_arg(rest: &[&str], i: &mut usize, flag: &str) -> Result<String, String> {
-    let value = rest
-        .get(*i + 1)
-        .ok_or_else(|| format!("{flag} needs a value"))?;
-    *i += 2;
-    Ok(value.to_string())
+fn check_from_words(
+    args: &[&str],
+    flags: &'static [FlagSpec],
+    kind: Option<Kind>,
+) -> Result<Command, ArgError> {
+    let parsed = parse_line(flags, args)?;
+    if parsed.positionals.is_empty() {
+        return Err(ArgError::Usage);
+    }
+    Ok(Command::Check(CheckArgs {
+        paths: parsed.positionals.clone(),
+        library: parsed.values("--library"),
+        schemas: parsed.values("--schema"),
+        explain: parsed.has("--explain"),
+        kind: kind.map(|k| k.word().to_string()),
+        check: parsed.has("--check"),
+        test: parsed.value("--test"),
+    }))
+}
+
+fn view_from_words(args: &[&str]) -> Result<ViewArgs, ArgError> {
+    let parsed = parse_line(VIEW_FLAGS, args)?;
+    let [path] = parsed.positionals.as_slice() else {
+        return Err(ArgError::Usage);
+    };
+    let number = |name: &str| -> Result<Option<usize>, ArgError> {
+        parsed
+            .value(name)
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_| ArgError::Invalid(format!("{name} {value:?} is not a number")))
+            })
+            .transpose()
+    };
+    Ok(ViewArgs {
+        path: path.clone(),
+        library: parsed.values("--library"),
+        schemas: parsed.values("--schema"),
+        own: parsed.has("--own"),
+        types: parsed.values("--type"),
+        focus: parsed.values("--focus"),
+        depth: number("--depth")?,
+        label_property: parsed.value("--label-property"),
+        format: match parsed.value("--format") {
+            Some(name) => name.parse().map_err(ArgError::Invalid)?,
+            None => crate::ViewFormat::default(),
+        },
+        no_type: parsed.has("--no-type"),
+        save_to: parsed.value("--save-to"),
+        live: parsed.has("--live"),
+        serve: parsed.has("--serve"),
+        port: parsed
+            .value("--port")
+            .map(|value| {
+                value.parse().map_err(|_| {
+                    ArgError::Invalid(format!("--port {value:?} is not a port number"))
+                })
+            })
+            .transpose()?,
+        no_open: parsed.has("--no-open"),
+    })
 }
 
 #[cfg(test)]
@@ -585,21 +919,25 @@ mod tests {
     }
 
     #[test]
-    fn every_flag_has_a_name_and_a_description_and_flag_names_are_unique_per_command() {
+    fn every_flag_has_a_name_and_a_description_and_flag_names_and_shorts_are_unique() {
         for spec in COMMANDS {
             let names: HashSet<&str> = spec.flags.iter().map(|flag| flag.name).collect();
             assert_eq!(
                 names.len(),
                 spec.flags.len(),
-                "{:?} has duplicate flag names",
+                "{:?} repeats a flag",
+                spec.tool
+            );
+            let shorts: Vec<char> = spec.flags.iter().filter_map(|flag| flag.short).collect();
+            let unique: HashSet<&char> = shorts.iter().collect();
+            assert_eq!(
+                unique.len(),
+                shorts.len(),
+                "{:?} repeats a short flag",
                 spec.tool
             );
             for flag in spec.flags {
-                assert!(
-                    flag.name.starts_with("--"),
-                    "{:?} doesn't look like a flag",
-                    flag.name
-                );
+                assert!(flag.name.starts_with("--"), "{:?} isn't a flag", flag.name);
                 assert!(
                     !flag.description.is_empty(),
                     "{} has no description",
@@ -613,8 +951,13 @@ mod tests {
     fn every_command_parses_from_a_minimal_typed_line() {
         let examples: &[&[&str]] = &[
             &["check", "x.yaml"],
+            &["schema", "x.schema.yaml"],
+            &["model", "x.model.yaml"],
             &["describe", "x.yaml"],
             &["view", "x.yaml"],
+            &["convert", "schema", "x.yaml"],
+            &["library", "list"],
+            &["doc"],
         ];
         assert_eq!(examples.len(), COMMANDS.len());
         for words in examples {
@@ -624,13 +967,16 @@ mod tests {
     }
 
     #[test]
-    fn every_command_parses_from_minimal_json() {
+    fn every_mcp_command_parses_from_minimal_json() {
         let examples = [
             ("check", json!({"path": "x.yaml"})),
             ("describe", json!({"path": "x.yaml"})),
             ("view", json!({"path": "x.yaml"})),
+            ("convert", json!({"kind": "model", "path": "x.yaml"})),
+            ("library_list", json!({})),
+            ("doc", json!({})),
         ];
-        assert_eq!(examples.len(), COMMANDS.len());
+        assert_eq!(examples.len(), COMMANDS.iter().filter(|s| s.mcp).count());
         for (tool, args) in examples {
             let spec = by_tool(tool).expect("every example names a tool");
             assert!((spec.from_json)(args).is_ok(), "{tool} should parse");
@@ -638,11 +984,27 @@ mod tests {
     }
 
     #[test]
+    fn check_takes_a_path_or_a_list_of_paths_in_json() {
+        let one: CheckArgs = serde_json::from_value(json!({"path": "a"})).unwrap();
+        assert_eq!(one.paths, vec!["a"]);
+        let many: CheckArgs = serde_json::from_value(json!({"paths": ["a", "@b"]})).unwrap();
+        assert_eq!(many.paths, vec!["a", "@b"]);
+    }
+
+    #[test]
     fn wrong_arity_is_a_usage_error() {
-        let (spec, rest) = lookup(&["check"]).unwrap();
-        assert!(matches!((spec.from_words)(rest), Err(ArgError::Usage)));
-        let (spec, rest) = lookup(&["describe"]).unwrap();
-        assert!(matches!((spec.from_words)(rest), Err(ArgError::Usage)));
+        for words in [
+            &["check"][..],
+            &["describe"],
+            &["view"],
+            &["convert", "model"],
+        ] {
+            let (spec, rest) = lookup(words).unwrap();
+            assert!(
+                matches!((spec.from_words)(rest), Err(ArgError::Usage)),
+                "{words:?}"
+            );
+        }
     }
 
     #[test]
@@ -650,14 +1012,25 @@ mod tests {
         let (spec, rest) = lookup(&["view", "x.yaml", "--own"]).unwrap();
         assert_eq!(spec.tool, "view");
         assert_eq!(rest, &["x.yaml", "--own"]);
+        let (spec, _) = lookup(&["library", "list"]).unwrap();
+        assert_eq!(spec.tool, "library_list");
         assert!(lookup(&["bogus"]).is_none());
     }
 
     #[test]
-    fn parse_view_args_collects_repeated_flags() {
-        let args = parse_view_args(&[
-            "x.yaml", "--type", "A", "--type", "B", "--focus", "e1", "--depth", "2", "--format",
+    fn view_args_collect_repeated_flags_long_short_and_inline() {
+        let args = view_from_words(&[
+            "x.yaml",
+            "--type",
+            "A",
+            "-t",
+            "B",
+            "--focus=e1",
+            "-d",
+            "2",
+            "--format",
             "dot",
+            "-o",
         ])
         .unwrap();
         assert_eq!(args.path, "x.yaml");
@@ -665,22 +1038,50 @@ mod tests {
         assert_eq!(args.focus, vec!["e1".to_string()]);
         assert_eq!(args.depth, Some(2));
         assert_eq!(args.format, crate::ViewFormat::Dot);
+        assert!(args.own);
     }
 
     #[test]
-    fn parse_path_and_schemas_collects_repeated_schema_flags() {
-        let (path, library, schemas, _) = parse_path_and_schemas(&[
-            "x.ttl",
-            "--library",
-            "lib",
-            "--schema",
-            "a",
-            "--schema",
-            "b",
-        ])
-        .unwrap();
-        assert_eq!(library, vec!["lib".to_string()]);
-        assert_eq!(path, "x.ttl");
-        assert_eq!(schemas, vec!["a".to_string(), "b".to_string()]);
+    fn unknown_flags_and_missing_values_are_reported() {
+        let Err(ArgError::Invalid(message)) = view_from_words(&["x", "--bogus"]) else {
+            panic!("expected an invalid-argument error");
+        };
+        assert!(message.contains("--bogus"));
+        let Err(ArgError::Invalid(message)) = view_from_words(&["x", "--type"]) else {
+            panic!("expected a missing-value error");
+        };
+        assert!(message.contains("needs a value"));
+        let Err(ArgError::Invalid(message)) = view_from_words(&["x", "--depth", "many"]) else {
+            panic!("expected a bad-number error");
+        };
+        assert!(message.contains("not a number"));
+    }
+
+    #[test]
+    fn check_collects_targets_and_flags_and_schema_model_set_the_kind() {
+        let Ok(Command::Check(args)) = check_from_words(
+            &["a", "@b", "--library", "lib", "--schema", "s", "--explain"],
+            CHECK_FLAGS,
+            None,
+        ) else {
+            panic!("should parse");
+        };
+        assert_eq!(args.paths, vec!["a", "@b"]);
+        assert_eq!(args.library, vec!["lib"]);
+        assert_eq!(args.schemas, vec!["s"]);
+        assert!(args.explain && args.kind.is_none());
+        let Ok(Command::Check(args)) = check_from_words(&["a"], MODEL_FLAGS, Some(Kind::Model))
+        else {
+            panic!("should parse");
+        };
+        assert_eq!(args.kind.as_deref(), Some("model"));
+    }
+
+    #[test]
+    fn help_text_shows_short_flags() {
+        let (spec, _) = lookup(&["view"]).unwrap();
+        let help = help_text(spec);
+        assert!(help.contains("-t, --type"), "{help}");
+        assert!(command_list().contains("library list"));
     }
 }

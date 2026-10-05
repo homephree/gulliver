@@ -1,0 +1,121 @@
+//! The binary's CLI is the shared command table (`command::COMMANDS`) behind a
+//! thin clap shell — these run the real executable to prove the wiring: the
+//! same words and flags the REPL accepts, ids and short flags, exit codes.
+
+mod common;
+use common::{fixture_str, scratch, write_in};
+use std::process::{Command, Output};
+
+fn gulliver(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_gulliver"))
+        .args(args)
+        // Don't inherit a library from the environment of whoever runs the tests.
+        .env_remove("GULLIVER_LIBRARY")
+        .current_dir(scratch())
+        .output()
+        .expect("the binary runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn help_lists_every_command_from_the_table() {
+    let out = stdout(&gulliver(&["--help"]));
+    for word in [
+        "check",
+        "schema",
+        "model",
+        "describe",
+        "view",
+        "convert",
+        "library list",
+        "doc",
+    ] {
+        assert!(out.contains(word), "{word} missing from:\n{out}");
+    }
+}
+
+#[test]
+fn a_commands_help_shows_its_flags_with_short_forms() {
+    let out = stdout(&gulliver(&["view", "--help"]));
+    assert!(
+        out.contains("-t, --type") && out.contains("--format"),
+        "{out}"
+    );
+}
+
+#[test]
+fn schema_and_model_take_ids_and_set_the_exit_code() {
+    let lib = fixture_str("");
+    let ok = gulliver(&["schema", "@archlang-lite", "--library", &lib]);
+    assert!(ok.status.success());
+    assert!(stdout(&ok).contains("id: archlang-lite"));
+
+    let ok = gulliver(&["model", "@hospital-baseline", "--library", &lib]);
+    assert!(ok.status.success(), "{}", stdout(&ok));
+    assert!(stdout(&ok).contains("element_count: 3"));
+
+    let missing = gulliver(&["model", "@no-such-model", "--library", &lib]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stdout(&missing).contains("no file on the library path"));
+}
+
+#[test]
+fn flags_are_parsed_by_the_same_parser_as_the_repl_short_forms_included() {
+    let dir = scratch();
+    let schema = write_in(
+        &dir,
+        "s.schema.yaml",
+        "id: s\nclasses:\n  - name: A\n  - name: B\n    extends: A\n  - name: C\n",
+    );
+    let drawn = stdout(&gulliver(&[
+        "view",
+        schema.to_str().unwrap(),
+        "-t",
+        "A",
+        "--format=mermaid",
+        "--no-type",
+    ]));
+    assert!(
+        drawn.contains("\"A\"") && drawn.contains("\"B\""),
+        "{drawn}"
+    );
+    assert!(
+        !drawn.contains("\"C\""),
+        "-t keeps A and its descendants only: {drawn}"
+    );
+}
+
+#[test]
+fn a_bad_flag_is_a_usage_error_with_exit_code_two() {
+    let out = gulliver(&["view", "x.model.yaml", "--bogus"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("--bogus") && err.contains("usage: view"),
+        "{err}"
+    );
+    assert_eq!(gulliver(&["nonsense"]).status.code(), Some(2));
+}
+
+#[test]
+fn library_list_doc_and_convert_work_from_the_cli_too() {
+    let lib = fixture_str("");
+    assert!(
+        stdout(&gulliver(&["library", "list", "--library", &lib])).contains("id: archlang-lite")
+    );
+    assert!(stdout(&gulliver(&["doc", "library"])).contains("library path"));
+    let turtle = stdout(&gulliver(&[
+        "convert",
+        "schema",
+        "@archlang-lite",
+        "--library",
+        &lib,
+    ]));
+    assert!(
+        turtle.contains("# part:") && turtle.contains("rdfs:Class"),
+        "{turtle}"
+    );
+}
