@@ -333,6 +333,9 @@ pub struct ViewOptions {
     /// A viewpoint id (`*.viewpoint.yaml` on the library): keep only what it
     /// selects. Applies to a model view.
     pub viewpoint: Option<String>,
+    /// Instead of drawing, list the viewpoints on the library that apply to the
+    /// model, and what each would draw of it.
+    pub list_viewpoints: bool,
     /// Omit the `«Type»` line above each node's name in the diagram
     /// formats (the YAML `text` format always lists types).
     pub no_type: bool,
@@ -406,6 +409,20 @@ pub(crate) fn render_view_once(
         )));
     };
     let (kind, id) = (*kind, id.clone());
+    if options.list_viewpoints {
+        if kind != model::files::Kind::Model {
+            return Err(single(
+                "viewpoints apply to a model: name a model to list them for",
+            ));
+        }
+        let listed = opened
+            .workspace
+            .applicable_viewpoints(&id, &options.schemas)?;
+        return Ok(ViewRender {
+            output: render_yaml(&listed),
+            loaded: opened.workspace.loaded_paths(),
+        });
+    }
     let graph = match kind {
         model::files::Kind::Model => opened.workspace.view_model_id(
             &id,

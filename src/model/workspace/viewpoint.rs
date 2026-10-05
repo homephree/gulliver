@@ -20,8 +20,21 @@ pub struct ViewpointSummary {
     pub relationships: Option<usize>,
 }
 
+/// A viewpoint that applies to a model, and what it would draw of it.
+#[derive(Debug, Serialize)]
+pub struct ApplicableViewpoint {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub nodes: usize,
+    pub edges: usize,
+}
+
 struct Merged {
     title: Option<String>,
+    description: Option<String>,
     schemas: Vec<Entry>,
     types: Vec<String>,
     packages: Vec<String>,
@@ -130,6 +143,58 @@ impl Workspace {
         ))
     }
 
+    /// The viewpoints on the library that apply to model `root` — every schema
+    /// one is written against is one the model uses — with what each would draw
+    /// of it. Sorted by id; ones that would draw nothing are still listed, with
+    /// zeroes, so an empty view is no surprise.
+    pub fn applicable_viewpoints(
+        &mut self,
+        root: &str,
+        extra_schemas: &[String],
+    ) -> Result<Vec<ApplicableViewpoint>, DiagnosticDocument> {
+        self.load_models_from(root, extra_schemas)?;
+        let used: HashSet<String> = self
+            .schemas
+            .iter()
+            .map(|schema| schema.header.id.clone())
+            .collect();
+        let candidates: Vec<String> = self
+            .index
+            .ids()
+            .filter(|(kind, _, _)| *kind == Kind::Viewpoint)
+            .map(|(_, id, _)| id.to_string())
+            .collect();
+        let graphs = self.resolved_graphs(root)?;
+        let mut out = Vec::new();
+        for id in candidates {
+            let Ok(merged) = self.merged_viewpoint(&id) else {
+                continue;
+            };
+            if merged.schemas.is_empty() || !merged.schemas.iter().all(|e| used.contains(&e.id)) {
+                continue;
+            }
+            let Ok((filter, _)) = self.viewpoint_filter(&id) else {
+                continue;
+            };
+            let drawn = self.extract_view(
+                GraphView::union(graphs.clone()),
+                &view::Selection {
+                    viewpoint: Some(filter),
+                    ..view::Selection::default()
+                },
+            );
+            out.push(ApplicableViewpoint {
+                id,
+                title: merged.title,
+                description: merged.description,
+                nodes: drawn.nodes.len(),
+                edges: drawn.edges.len(),
+            });
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
     /// `gulliver check <viewpoint>`.
     pub fn check_viewpoint_id(&mut self, id: &str) -> Result<ViewpointSummary, DiagnosticDocument> {
         self.viewpoint_filter(id).map(|(_, summary)| summary)
@@ -141,6 +206,7 @@ impl Workspace {
         let mut schemas: Vec<(PathBuf, Entry)> = Vec::new();
         let mut merged = Merged {
             title: None,
+            description: None,
             schemas: Vec::new(),
             types: Vec::new(),
             packages: Vec::new(),
@@ -150,6 +216,10 @@ impl Workspace {
         for path in &paths {
             let source: Arc<ViewpointSource> = self.files.viewpoint(path)?;
             merged.title = merged.title.take().or_else(|| source.title.clone());
+            merged.description = merged
+                .description
+                .take()
+                .or_else(|| source.description.clone());
             merged.label_property = merged
                 .label_property
                 .take()

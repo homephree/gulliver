@@ -34,7 +34,7 @@ use std::sync::Arc;
 mod explain;
 mod viewpoint;
 pub use explain::Explanation;
-pub use viewpoint::ViewpointSummary;
+pub use viewpoint::{ApplicableViewpoint, ViewpointSummary};
 
 pub const DERIVED_NAMESPACE_BASE: &str = "https://humphries.tech";
 

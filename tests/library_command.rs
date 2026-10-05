@@ -826,3 +826,62 @@ fn a_viewpoint_that_names_something_undeclared_is_reported_by_check() {
         "{ok}"
     );
 }
+
+#[test]
+fn view_can_list_the_viewpoints_that_apply_to_a_model_and_library_list_says_what_each_is_for() {
+    let (model, library) = viewpoint_world();
+    let dir = model.parent().unwrap().to_path_buf();
+    write_in(
+        &dir,
+        "vp-actors.viewpoint.yaml",
+        "id: vp-actors\ntitle: Actors\nschemas: [default:@sch]\ntypes: [Actor]\n",
+    );
+    write_in(
+        &dir,
+        "vp-places.viewpoint.yaml",
+        "id: vp-places\ntitle: Places\nschemas: [default:@sch]\ntypes: [Place]\nrelationships: [near]\n",
+    );
+    // Written against a schema the model does not use: not applicable.
+    write_in(
+        &dir,
+        "other.schema.yaml",
+        "id: other\nclasses:\n  - name: Z\n",
+    );
+    write_in(
+        &dir,
+        "vp-elsewhere.viewpoint.yaml",
+        "id: vp-elsewhere\nschemas: [default:@other]\ntypes: [Z]\n",
+    );
+    let library: Vec<String> = library.into_iter().chain([dir_str(&dir)]).collect();
+    let listed = run_view_command(
+        &model,
+        &ViewOptions {
+            library: library.clone(),
+            list_viewpoints: true,
+            ..ViewOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        listed.contains("id: vp-actors") && listed.contains("id: vp-places"),
+        "{listed}"
+    );
+    assert!(
+        !listed.contains("vp-elsewhere"),
+        "not written against a schema the model uses: {listed}"
+    );
+    assert!(
+        listed.contains("title: Actors") && listed.contains("nodes: 2"),
+        "{listed}"
+    );
+
+    let catalogue = gulliver::run_library_list(&library).unwrap();
+    assert!(
+        catalogue.contains("kind: viewpoint") && catalogue.contains("title: Places"),
+        "{catalogue}"
+    );
+    assert!(
+        catalogue.contains("- sch"),
+        "a viewpoint lists the schema it is written against: {catalogue}"
+    );
+}

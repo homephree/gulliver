@@ -12,6 +12,21 @@ gulliver view @chft-target --viewpoint uaf-op-cn --format mermaid
 keeps only the operational performers and the exchanges between them, whatever
 else the model holds. `--type` and `--focus` still narrow the result further.
 
+## Finding the right one
+
+Not sure which viewpoint fits? Ask the model:
+
+```
+gulliver view @chft-target --viewpoints
+```
+
+lists every viewpoint on the library that applies to it — written against schemas the
+model uses — with its `title`, `description`, and how many nodes and edges it would draw
+of *this* model (zeroes are shown, so an empty view is no surprise). Pick an id and
+use it: `gulliver view @chft-target --viewpoint uaf-op-cn`. `gulliver library list`
+shows every viewpoint's title and the schema it is written against, and every model's
+schemas, which is how to see what could apply to what.
+
 ## The file
 
 A viewpoint is a `*.viewpoint.yaml` (or `.yml`/`.json`) file on the library

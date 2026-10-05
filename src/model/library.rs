@@ -471,6 +471,13 @@ pub struct ListedId {
     pub kind: &'static str,
     pub id: String,
     pub namespace: Option<String>,
+    /// A viewpoint's title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The schema ids a model or viewpoint is written against — which is how you
+    /// tell what applies to what.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub schemas: Vec<String>,
     pub files: Vec<PathBuf>,
 }
 
@@ -492,11 +499,40 @@ pub fn list(request: &LibraryRequest, cwd: &Path) -> Result<LibraryListing, Diag
             .collect(),
         ids: index
             .ids()
-            .map(|(kind, id, parts)| ListedId {
-                kind: kind.word(),
-                id: id.to_string(),
-                namespace: parts.iter().find_map(|p| p.namespace.clone()),
-                files: parts.iter().map(|p| p.path.clone()).collect(),
+            .map(|(kind, id, parts)| {
+                let mut title = None;
+                let mut schemas: Vec<String> = Vec::new();
+                for part in parts {
+                    let entries: Vec<String> = match kind {
+                        Kind::Viewpoint => match files.viewpoint(&part.path) {
+                            Ok(source) => {
+                                title = title.take().or_else(|| source.title.clone());
+                                source.schemas.clone()
+                            }
+                            Err(_) => Vec::new(),
+                        },
+                        Kind::Model => match files.model(&part.path).as_deref() {
+                            Ok(ModelFile::Yaml(source)) => source.schemas.clone(),
+                            _ => Vec::new(),
+                        },
+                        Kind::Schema => Vec::new(),
+                    };
+                    for entry in entries {
+                        if let Ok(entry) = crate::model::entry::parse_entry(&entry)
+                            && !schemas.contains(&entry.id)
+                        {
+                            schemas.push(entry.id);
+                        }
+                    }
+                }
+                ListedId {
+                    kind: kind.word(),
+                    id: id.to_string(),
+                    namespace: parts.iter().find_map(|p| p.namespace.clone()),
+                    title,
+                    schemas,
+                    files: parts.iter().map(|p| p.path.clone()).collect(),
+                }
             })
             .collect(),
     })
