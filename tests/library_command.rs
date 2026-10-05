@@ -526,3 +526,58 @@ fn explain_flags_a_retraction_that_removed_another_parts_content() {
         "{report}"
     );
 }
+
+// ---------------------------------------------------------------------
+// Schemas spread over parts, multiple inheritance
+// ---------------------------------------------------------------------
+
+#[test]
+fn schema_parts_can_reference_each_others_classes_and_inherit_from_several() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "s/part-a.schema.yaml",
+        "id: multi\nclasses:\n  - name: Thing\n  - name: Named\n    properties:\n      - name: label\n        range: string\n        required: true\n",
+    );
+    let b = write_in(
+        &dir,
+        "s/part-b.schema.yaml",
+        // `Thing` and `Named` live in the other part; both are parents here.
+        "id: multi\nclasses:\n  - name: Widget\n    package: \"Things::Structure\"\n    extends: [Thing, Named]\n",
+    );
+    let model_path = write_in(
+        &dir,
+        "m/m.model.yaml",
+        "id: m\nschemas: [default:@multi]\nelements:\n  - id: w\n    type: Widget\n    properties:\n      label: [\"hello\"]\n",
+    );
+    let library = vec![dir_str(&dir.join("s"))];
+    let schema = gulliver::run_schema_command(&b, &library).expect("parts reference each other");
+    assert_eq!(schema.element_types.len(), 3, "{schema:?}");
+    // A `Widget` carries `Named`'s required property: the second parent counts.
+    let summary = run_model_check_command(&model_path, &library, &[]).unwrap();
+    assert_eq!(summary.element_count, 1);
+    let missing = write_in(
+        &dir,
+        "m2/m2.model.yaml",
+        "id: m2\nschemas: [default:@multi]\nelements:\n  - id: w\n    type: Widget\n",
+    );
+    let error = run_model_check_command(&missing, &library, &[]).unwrap_err();
+    assert!(
+        error
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("at least 1")),
+        "{error:?}"
+    );
+    // And a view filtered on the second parent keeps the Widget.
+    let drawn = run_view_command(
+        &model_path,
+        &ViewOptions {
+            library,
+            types: vec!["Named".to_string()],
+            ..ViewOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(drawn.contains("#w"), "{drawn}");
+}

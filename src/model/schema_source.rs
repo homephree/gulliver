@@ -58,8 +58,20 @@ pub struct SchemaSource {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ClassSource {
     pub name: String,
-    #[serde(default)]
-    pub extends: Option<String>,
+    /// The class(es) this one specialises: a single name, or a list for
+    /// multiple inheritance (`extends: [A, B]`). Each may be qualified
+    /// (`label:Name`). Compiles to one `rdfs:subClassOf` per parent.
+    #[serde(
+        default,
+        deserialize_with = "one_or_many",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub extends: Vec<String>,
+    /// Where this class sits in its source's own organisation — free text,
+    /// conventionally `Domain::View` (UAF's `Operational::Structure`).
+    /// Compiled to `gul:package`, which `view` templates can select on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
     #[serde(default)]
     pub properties: Vec<PropertySource>,
 }
@@ -91,4 +103,18 @@ pub struct RelationshipSource {
 pub struct EnumSource {
     pub name: String,
     pub values: Vec<String>,
+}
+
+/// Accepts `field: Name` or `field: [Name, Other]`.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(one) => vec![one],
+        OneOrMany::Many(many) => many,
+    })
 }

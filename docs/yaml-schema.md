@@ -106,7 +106,8 @@ bare — you only ever declare new vocabulary in your own namespace.
 ```yaml
 classes:
   - name: ApplicationComponent
-    extends: Capability      # optional — single inheritance only
+    extends: Capability      # optional — one parent, or a list: [Capability, Named]
+    package: "Domain::View"  # optional — where it sits in its source (see below)
     properties:               # optional, defaults to []
       - name: label
         range: string
@@ -119,12 +120,19 @@ classes:
   unique — not just among other classes, but across *all* class,
   relationship, and enum names in the file; reusing a name across kinds is
   rejected the same as reusing it within one kind.
-- **`extends`** — optional, names one other class (single inheritance only —
-  no list). A *bare* name must be declared in this same file — extending an
-  undeclared local class is rejected, as is any inheritance cycle (direct or
-  through a longer chain), reported with the full path. A *qualified* name
-  (`other:Name`) is accepted without being checked here at all (see
-  "What gets checked" below).
+- **`extends`** — optional: one parent class, or a list for multiple
+  inheritance (`extends: [ResourcePerformer, Asset]`). An instance of the
+  class is also an instance of every ancestor, so it is checked against all of
+  their shapes and `view --type` on any ancestor keeps it. A name may be bare
+  (a class of this schema — in any of its parts) or qualified
+  (`other:Name`, in an imported schema). An undeclared parent and any
+  inheritance cycle (direct or through a longer chain, reported with the full
+  path) are rejected by the schema check (see "What gets checked" below).
+- **`package`** — optional free text, recording where the class sits in the
+  organisation of whatever it was modelled from. By convention
+  `Domain::View` — UAF's `Operational::Structure`. It is compiled to
+  `gul:package` on the class, so tooling (view templates) can select classes
+  by package. It has no effect on checking.
 - **`properties`** — each entry has:
   - **`name`** — a valid identifier (same rule as above).
   - **`range`** — one of the built-in scalars `"string"`, `"integer"`,
@@ -186,14 +194,19 @@ authoring mistake it is:
 - every declared name (class/relationship/enum/property) is a valid
   identifier, and no name is reused across classes, relationships, and
   enums combined;
-- every *bare* reference (`extends`, `range`, a `source`/`target` entry)
-  resolves to something declared in this same file.
+- every reference (`extends`, `range`, a `source`/`target` entry) is a
+  well-formed name.
 
-A *qualified* reference (`other:Name`) is accepted without any existence
-check at compile time — there's nothing in this file alone that could
-confirm or deny it. It's still validated, just later and elsewhere: once
-the triples are in the store, the reference is resolved against this
-schema's **import closure**. So `arch:ApplicationInterface` resolves when
+Whether a reference names anything that *exists* is not decided at compile
+time — there's nothing in this one file that could confirm or deny it, since
+a schema may be spread over several files (parts of one id: see
+`gulliver doc library`) and a name may be declared in another part, or in an
+import. It's validated later, once the triples are in the store: a bare
+name against the whole schema (all its parts), a qualified one
+(`other:Name`) against this schema's **import closure**. (One limit: a bare
+`range:` naming an *enum* compiles to a value list only if the enum is
+declared in the same file, so an enum used from several parts is declared
+in each of them — identical declarations union.) So `arch:ApplicationInterface` resolves when
 `archlang-epr` is imported and found on the library path, and is reported
 as an undeclared class when it isn't declared there — which is the same
 diagnostic a typo'd local name gets, from the same check.

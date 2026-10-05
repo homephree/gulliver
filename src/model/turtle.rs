@@ -1,19 +1,22 @@
 //! Compiles a `SchemaSource` (YAML-facing) into Turtle text: RDFS vocabulary
-//! plus SHACL shapes, per "dev_log/RDF wrapping design.md". Cross-references
-//! (`extends`, relationship endpoints, property ranges) and duplicate names
-//! are checked here, before any Turtle is emitted, because RDF is a set and
-//! silently dedupes triples — a duplicate *declaration* can only be caught
-//! before it becomes RDF.
+//! plus SHACL shapes, per "dev_log/RDF wrapping design.md". Identifier-safety
+//! and duplicate names are checked here, before any Turtle is emitted,
+//! because RDF is a set and silently dedupes triples — a duplicate
+//! *declaration* can only be caught before it becomes RDF.
 //!
-//! References may be qualified (`prefix:LocalName`) against any entry in
-//! `SchemaSource::prefixes`, or bare (`LocalName`, implying `default`). Only
-//! a *local* reference (its prefix is `default`) can actually be checked
-//! here — this file's own declarations are all we have. A foreign-prefixed
-//! reference (or one naming a prefix not declared at all) is emitted as-is
-//! and deferred to `checks::check_schema` — cross-schema composition isn't
-//! built yet (Roadmap item 5), so nothing *could* validate it further right
-//! now, but the shape is there for when it lands. Consistent with the "one
-//! validation path, not two" principle in `CLAUDE.md`.
+//! Cross-references (`extends`, relationship endpoints, property ranges) may
+//! be qualified (`label:LocalName`) against any entry in
+//! `SchemaSource::prefixes`, or bare (`LocalName`, the file's own schema).
+//! Whether a reference names anything that exists is **not** decided here: a
+//! schema may be spread over several files (parts of one id), and a name may
+//! be declared in another part or in an import, so this file's own
+//! declarations can neither confirm nor deny it. It is emitted as written (or
+//! as an unmatchable placeholder, for an undeclared label) and
+//! `checks::check_schema` reports it — the "one validation path, not two"
+//! principle in `CLAUDE.md`. One consequence: a bare `range:` naming an enum
+//! compiles to `sh:in` only if the enum is declared in *this* file; an enum
+//! used from another part must be declared here too (identical declarations in
+//! several parts union).
 
 use crate::diagnostic::Diagnostic;
 use crate::model::schema_source::SchemaSource;
@@ -91,14 +94,10 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
     }
 
     for class in &source.classes {
-        if let Some(parent) = &class.extends {
-            check_local_class_reference(
-                parent,
-                &source.default,
-                &class_names,
-                &mut diagnostics,
-                || format!("class {:?} extends {parent:?}, which", class.name),
-            );
+        for parent in &class.extends {
+            check_class_reference(parent, &source.default, &mut diagnostics, || {
+                format!("class {:?} extends {parent:?}, which", class.name)
+            });
         }
         for property in &class.properties {
             if !is_valid_local_name(&property.name) {
@@ -115,16 +114,10 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
                         "property {:?} on class {:?} has range {:?}, which is not a valid reference",
                         property.name, class.name, property.range
                     )));
-                } else if prefix == source.default
-                    && !class_names.contains(local)
-                    && !enum_values.contains_key(local)
-                {
-                    diagnostics.push(Diagnostic::new(format!(
-                        "property {:?} on class {:?} has unresolved range {:?}",
-                        property.name, class.name, property.range
-                    )));
                 }
-                // A foreign or undeclared prefix is deferred — see the module doc comment.
+                // Whether the name exists is `check_schema`'s question, not ours:
+                // it may be declared in another part of this schema, or in an
+                // import — see the module doc comment.
             }
         }
     }
@@ -143,18 +136,12 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
             )));
         }
         for endpoint in relationship.source.iter().chain(relationship.target.iter()) {
-            check_local_class_reference(
-                endpoint,
-                &source.default,
-                &class_names,
-                &mut diagnostics,
-                || {
-                    format!(
-                        "relationship {:?} references {endpoint:?}, which",
-                        relationship.name
-                    )
-                },
-            );
+            check_class_reference(endpoint, &source.default, &mut diagnostics, || {
+                format!(
+                    "relationship {:?} references {endpoint:?}, which",
+                    relationship.name
+                )
+            });
         }
     }
 
@@ -165,15 +152,13 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
     Ok(emit_turtle(source, &enum_values))
 }
 
-/// Validates one reference (an `extends` target or a relationship endpoint)
-/// — identifier-safety always, and local existence (in `class_names`) only
-/// when it's a *local* reference (its prefix is `default`). A foreign or
-/// undeclared-prefix reference is left unchecked here — see the module doc
-/// comment on why that's deferred rather than rejected.
-fn check_local_class_reference(
+/// Validates one reference (an `extends` target or a relationship endpoint) is
+/// safe to embed — identifier-safety only. Whether it names a declared class is
+/// left to `checks::check_schema`: a schema may be spread over several files
+/// (parts of one id), so nothing in this file alone can confirm or deny it.
+fn check_class_reference(
     reference: &str,
     default: &str,
-    class_names: &HashSet<&str>,
     diagnostics: &mut Vec<Diagnostic>,
     describe: impl FnOnce() -> String,
 ) {
@@ -181,11 +166,6 @@ fn check_local_class_reference(
     if !is_valid_label(prefix) || !is_valid_local_name(local) {
         diagnostics.push(Diagnostic::new(format!(
             "{} is not a valid reference",
-            describe()
-        )));
-    } else if prefix == default && !class_names.contains(local) {
-        diagnostics.push(Diagnostic::new(format!(
-            "{} is not a declared class",
             describe()
         )));
     }
@@ -216,9 +196,17 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
     for class in &source.classes {
         let this_class = curie(default, &class.name);
         writeln!(out, "{this_class} a rdfs:Class .").unwrap();
-        if let Some(parent) = &class.extends {
+        for parent in &class.extends {
             let parent_ref = reference_turtle(parent, &source.prefixes, default);
             writeln!(out, "{this_class} rdfs:subClassOf {parent_ref} .").unwrap();
+        }
+        if let Some(package) = &class.package {
+            writeln!(
+                out,
+                "{this_class} gul:package {} .",
+                turtle_string_literal(package)
+            )
+            .unwrap();
         }
         write!(
             out,
@@ -403,12 +391,14 @@ mod tests {
         source.classes = vec![
             ClassSource {
                 name: "Capability".to_string(),
-                extends: None,
+                extends: vec![],
+                package: None,
                 properties: vec![],
             },
             ClassSource {
                 name: "BusinessActor".to_string(),
-                extends: None,
+                extends: vec![],
+                package: None,
                 properties: vec![PropertySource {
                     name: "name".to_string(),
                     range: "string".to_string(),
@@ -437,12 +427,14 @@ mod tests {
         source.classes = vec![
             ClassSource {
                 name: "Capability".to_string(),
-                extends: None,
+                extends: vec![],
+                package: None,
                 properties: vec![],
             },
             ClassSource {
                 name: "Capability".to_string(),
-                extends: None,
+                extends: vec![],
+                package: None,
                 properties: vec![],
             },
         ];
@@ -451,60 +443,74 @@ mod tests {
     }
 
     #[test]
-    fn rejects_undeclared_extends_target() {
+    fn an_undeclared_extends_target_compiles_and_is_left_to_check_schema() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
             name: "ApplicationComponent".to_string(),
-            extends: Some("Nonexistent".to_string()),
+            extends: vec!["Nonexistent".to_string()],
+            package: None,
             properties: vec![],
         }];
-        let diagnostics = compile_to_turtle(&source).unwrap_err();
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message.contains("not a declared class"))
-        );
+        let turtle = compile_to_turtle(&source).expect("it may live in another part");
+        assert!(turtle.contains("sch:ApplicationComponent rdfs:subClassOf sch:Nonexistent ."));
     }
 
     #[test]
-    fn rejects_undeclared_relationship_endpoint() {
+    fn extends_may_name_several_parents_and_a_package_is_recorded() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
-            name: "Capability".to_string(),
-            extends: None,
+            name: "Both".to_string(),
+            extends: vec!["A".to_string(), "B".to_string()],
+            package: Some("Operational::Structure".to_string()),
             properties: vec![],
         }];
+        let turtle = compile_to_turtle(&source).unwrap();
+        assert!(turtle.contains("sch:Both rdfs:subClassOf sch:A ."));
+        assert!(turtle.contains("sch:Both rdfs:subClassOf sch:B ."));
+        assert!(turtle.contains("sch:Both gul:package \"Operational::Structure\" ."));
+    }
+
+    #[test]
+    fn extends_accepts_one_name_or_a_list_in_yaml() {
+        #[derive(serde::Deserialize)]
+        struct Wrapper {
+            classes: Vec<ClassSource>,
+        }
+        let one: Wrapper =
+            serde_json::from_str(r#"{"classes":[{"name":"A","extends":"B"}]}"#).unwrap();
+        assert_eq!(one.classes[0].extends, vec!["B"]);
+        let many: Wrapper =
+            serde_json::from_str(r#"{"classes":[{"name":"A","extends":["B","C"]}]}"#).unwrap();
+        assert_eq!(many.classes[0].extends, vec!["B", "C"]);
+        let none: Wrapper = serde_json::from_str(r#"{"classes":[{"name":"A"}]}"#).unwrap();
+        assert!(none.classes[0].extends.is_empty());
+    }
+
+    #[test]
+    fn an_undeclared_relationship_endpoint_compiles_and_is_left_to_check_schema() {
+        let mut source = base_source();
         source.relationships = vec![RelationshipSource {
             name: "serving".to_string(),
             source: vec!["Nonexistent".to_string()],
             target: vec!["Capability".to_string()],
         }];
-        let diagnostics = compile_to_turtle(&source).unwrap_err();
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message.contains("not a declared class"))
-        );
+        assert!(compile_to_turtle(&source).is_ok());
     }
 
     #[test]
-    fn rejects_unresolved_property_range() {
+    fn an_unsafe_reference_is_still_rejected() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
-            name: "Capability".to_string(),
-            extends: None,
-            properties: vec![PropertySource {
-                name: "status".to_string(),
-                range: "Nonexistent".to_string(),
-                required: false,
-                multivalued: false,
-            }],
+            name: "A".to_string(),
+            extends: vec!["not valid".to_string()],
+            package: None,
+            properties: vec![],
         }];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.message.contains("unresolved range"))
+                .any(|d| d.message.contains("not a valid reference"))
         );
     }
 
@@ -512,17 +518,25 @@ mod tests {
     fn accumulates_multiple_diagnostics() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
-            name: "ApplicationComponent".to_string(),
-            extends: Some("Nonexistent".to_string()),
+            name: "bad name".to_string(),
+            extends: vec![],
+            package: None,
             properties: vec![PropertySource {
-                name: "status".to_string(),
-                range: "AlsoNonexistent".to_string(),
+                name: "also bad".to_string(),
+                range: "string".to_string(),
                 required: false,
                 multivalued: false,
             }],
         }];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
-        assert_eq!(diagnostics.len(), 2);
+        assert!(diagnostics.len() >= 1);
+        source.classes.push(ClassSource {
+            name: "worse name".to_string(),
+            extends: vec![],
+            package: None,
+            properties: vec![],
+        });
+        assert!(compile_to_turtle(&source).unwrap_err().len() >= 2);
     }
 
     #[test]
@@ -545,7 +559,8 @@ mod tests {
             .insert("fhir".to_string(), "https://example.org/fhir#".to_string());
         source.classes = vec![ClassSource {
             name: "LocalRecord".to_string(),
-            extends: Some("fhir:Patient".to_string()),
+            extends: vec!["fhir:Patient".to_string()],
+            package: None,
             properties: vec![],
         }];
         let turtle = compile_to_turtle(&source).expect("a foreign reference should still compile");
@@ -557,7 +572,8 @@ mod tests {
         let mut source = base_source();
         source.classes = vec![ClassSource {
             name: "LocalRecord".to_string(),
-            extends: Some("ghost:Patient".to_string()),
+            extends: vec!["ghost:Patient".to_string()],
+            package: None,
             properties: vec![],
         }];
         let turtle = compile_to_turtle(&source).expect("should still compile");
