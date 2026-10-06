@@ -507,7 +507,7 @@ mod tests {
     #[test]
     fn a_value_description_for_a_value_the_enum_lacks_is_reported() {
         let mut source = base_source();
-        source.enums = vec![EnumSource {
+        source.enums = vec![crate::model::schema_source::EnumSource {
             name: "Level".to_string(),
             values: vec!["low".to_string(), "high".to_string()],
             value_descriptions: [("mid".to_string(), "between".to_string())].into(),
