@@ -160,8 +160,9 @@ base is `https://humphries.tech` unless the project file says otherwise:
 # gulliver.yaml
 library: ["schemas/**/*.schema.*", "models/**/*.model.*"]
 namespace_base: "https://github.com/homephree/laputa"   # → <base>/<kind>/<id>#
-``` A
-published vocabulary should state its `namespace:` explicitly — renaming an
+```
+
+A published vocabulary should state its `namespace:` explicitly — renaming an
 id changes every derived IRI.
 
 ## Retraction and collisions
