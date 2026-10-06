@@ -195,6 +195,43 @@ impl Workspace {
         Ok(out)
     }
 
+    /// The viewpoints that apply to **schema** `root`: every schema they name is
+    /// `root` or in its import closure. Counts are classes and the edges between
+    /// them (`extends` and relationship types), as `view` of the schema draws.
+    pub fn applicable_viewpoints_of_schema(
+        &mut self,
+        root: &str,
+    ) -> Result<Vec<ApplicableViewpoint>, DiagnosticDocument> {
+        self.load_schemas_from(&[root.to_string()], "the command line")?;
+        let used: HashSet<String> = self.schema_closure(root).into_iter().collect();
+        let candidates: Vec<String> = self
+            .index
+            .ids()
+            .filter(|(kind, _, _)| *kind == Kind::Viewpoint)
+            .map(|(_, id, _)| id.to_string())
+            .collect();
+        let mut out = Vec::new();
+        for id in candidates {
+            let Ok(merged) = self.merged_viewpoint(&id) else {
+                continue;
+            };
+            if merged.schemas.is_empty() || !merged.schemas.iter().all(|e| used.contains(&e.id)) {
+                continue;
+            }
+            let drawn =
+                self.view_schema_id(root, false, view::RawSelection::default(), Some(&id))?;
+            out.push(ApplicableViewpoint {
+                id,
+                title: merged.title,
+                description: merged.description,
+                nodes: drawn.nodes.len(),
+                edges: drawn.edges.len(),
+            });
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
     /// `gulliver check <viewpoint>`.
     pub fn check_viewpoint_id(&mut self, id: &str) -> Result<ViewpointSummary, DiagnosticDocument> {
         self.viewpoint_filter(id).map(|(_, summary)| summary)

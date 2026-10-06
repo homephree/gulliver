@@ -294,7 +294,8 @@ impl Workspace {
             .collect()
     }
 
-    /// `gulliver view` of a **schema** (by id): its classes as nodes, `extends`
+    /// `gulliver view` of a **schema** (by id; `--viewpoint` keeps the classes and
+    /// relationship types that viewpoint selects): its classes as nodes, `extends`
     /// as edges from a class to each parent, and every relationship type as an
     /// edge from each permitted source class to each permitted target class.
     /// By default the id's own parts and the schemas it imports; `own` narrows
@@ -306,6 +307,7 @@ impl Workspace {
         root: &str,
         own: bool,
         raw: view::RawSelection,
+        viewpoint: Option<&str>,
     ) -> Result<view::ViewGraph, DiagnosticDocument> {
         let root = root.to_string();
         self.load_schemas_from(std::slice::from_ref(&root), "the command line")?;
@@ -319,7 +321,7 @@ impl Workspace {
                 ))
             })
         };
-        let selection = view::Selection {
+        let mut selection = view::Selection {
             type_iris: raw.types.iter().map(resolve).collect::<Result<_, _>>()?,
             focus_iris: raw.focus.iter().map(resolve).collect::<Result<_, _>>()?,
             depth: raw.depth,
@@ -327,6 +329,9 @@ impl Workspace {
             detail_properties: Vec::new(),
             viewpoint: None,
         };
+        if let Some(id) = viewpoint {
+            selection.viewpoint = Some(self.viewpoint_filter(id)?.0);
+        }
         let graphs: Vec<NamedNode> = if own {
             self.part_graphs(Kind::Schema, &root)
         } else {

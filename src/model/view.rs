@@ -303,6 +303,14 @@ pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) 
         classes.remove(relationship);
     }
     relationships.sort();
+    if let Some(filter) = &selection.viewpoint {
+        if let Some(allowed) = &filter.relationships {
+            relationships.retain(|relationship| allowed.contains(relationship));
+        }
+        if let Some(types) = &filter.types {
+            classes.retain(|class| types.contains(class));
+        }
+    }
 
     let packages: HashMap<String, String> = schema
         .pairs_for_predicate(store, GUL_PACKAGE)

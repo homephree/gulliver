@@ -33,7 +33,8 @@ outwards; `--own` leaves out the schemas it imports. (`--label-property` and
 
 ## Viewpoints
 
-`--viewpoints` lists the viewpoints that apply to a model, with what each would draw.
+`--viewpoints` lists the viewpoints that apply to a model (or a schema), with what each
+would draw.
 `--viewpoint <id>` keeps only what a saved viewpoint selects — UAF's Operational
 Connectivity, say — so a standard view is one flag, not a list of `--type`s. See
 `gulliver doc viewpoints`.

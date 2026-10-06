@@ -423,14 +423,17 @@ pub(crate) fn render_view_once(
     };
     let (kind, id) = (*kind, id.clone());
     if options.list_viewpoints {
-        if kind != model::files::Kind::Model {
-            return Err(single(
-                "viewpoints apply to a model: name a model to list them for",
-            ));
-        }
-        let listed = opened
-            .workspace
-            .applicable_viewpoints(&id, &options.schemas)?;
+        let listed = match kind {
+            model::files::Kind::Model => opened
+                .workspace
+                .applicable_viewpoints(&id, &options.schemas)?,
+            model::files::Kind::Schema => opened.workspace.applicable_viewpoints_of_schema(&id)?,
+            model::files::Kind::Viewpoint => {
+                return Err(single(
+                    "viewpoints apply to a model or a schema: name one to list them for",
+                ));
+            }
+        };
         return Ok(ViewRender {
             output: render_yaml(&listed),
             loaded: opened.workspace.loaded_paths(),
@@ -445,12 +448,9 @@ pub(crate) fn render_view_once(
             options.viewpoint.as_deref(),
         )?,
         model::files::Kind::Schema => {
-            if options.viewpoint.is_some() {
-                return Err(single(
-                    "a viewpoint selects from a model; a schema view takes --type/--focus",
-                ));
-            }
-            opened.workspace.view_schema_id(&id, options.own, raw)?
+            opened
+                .workspace
+                .view_schema_id(&id, options.own, raw, options.viewpoint.as_deref())?
         }
         model::files::Kind::Viewpoint => {
             return Err(single(format!(

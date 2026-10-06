@@ -895,3 +895,37 @@ fn list_ids_prints_one_kind_and_id_per_line_sorted() {
     let ids = gulliver::run_library_list(&[dir_str(&dir)], true).unwrap();
     assert_eq!(ids, "model a\nmodel b\nschema s\n");
 }
+
+#[test]
+fn a_viewpoint_can_draw_and_be_listed_for_a_schema() {
+    let (model, library) = viewpoint_world();
+    let dir = model.parent().unwrap().to_path_buf();
+    write_in(
+        &dir,
+        "vp-actors.viewpoint.yaml",
+        "id: vp-actors\ntitle: Actors\nschemas: [default:@sch]\ntypes: [Thing]\nrelationships: [serves]\n",
+    );
+    let library: Vec<String> = library.into_iter().chain([dir_str(&dir)]).collect();
+    let options = |viewpoint: Option<&str>, list_viewpoints| ViewOptions {
+        library: library.clone(),
+        viewpoint: viewpoint.map(str::to_string),
+        list_viewpoints,
+        ..ViewOptions::default()
+    };
+    // Classes: `Thing` and its descendant `Actor`, not `Place`; edges: `serves`, not `near`.
+    let drawn = run_view_command(Path::new("@sch"), &options(Some("vp-actors"), false)).unwrap();
+    assert!(
+        drawn.contains("#Thing") && drawn.contains("#Actor"),
+        "{drawn}"
+    );
+    assert!(
+        !drawn.contains("#Place") && !drawn.contains("near"),
+        "{drawn}"
+    );
+    assert!(drawn.contains("serves"), "{drawn}");
+    let listed = run_view_command(Path::new("@sch"), &options(None, true)).unwrap();
+    assert!(
+        listed.contains("id: vp-actors") && listed.contains("title: Actors"),
+        "{listed}"
+    );
+}

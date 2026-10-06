@@ -27,6 +27,12 @@ use it: `gulliver view @chft-target --viewpoint uaf-op-cn`. `gulliver list`
 shows every viewpoint's title and the schema it is written against, and every model's
 schemas, which is how to see what could apply to what.
 
+A viewpoint also works on a **schema**: `gulliver view @uaf-1-3 --viewpoint uaf-op-cn`
+draws the classes the viewpoint selects (and their `extends` edges) and the relationship
+types it lists, and `gulliver view @uaf-1-3 --viewpoints` lists those whose `schemas` are
+the schema or something it imports. That is how to show what a viewpoint *means* before
+any model uses it.
+
 ## The file
 
 A viewpoint is a `*.viewpoint.yaml` (or `.yml`/`.json`) file on the library
