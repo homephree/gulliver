@@ -12,12 +12,14 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewpointSource {
     pub id: String,
     /// A short human name — the UAF view's own, say ("Operational Structure").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// What the view is for.
+    /// What the view is for — documentation for someone new to the framework.
+    /// May run to several lines; nothing parses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The schemas whose classes the names below refer to: `default:@id`

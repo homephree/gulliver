@@ -203,6 +203,10 @@ elements:
       name: ["Integrated longitudinal care record"]
 ```
 
+- **Only these fields.** An element has `id`, `type` and `properties`, nothing
+  else; an unknown field (a `source:` or `target:` on an element, a misspelt
+  `properties`) is rejected with the field named, not ignored. Relationships
+  go under `relationships:`, never `elements:`.
 - **`id`** — this element's identifier. More permissive than a schema name:
   letters, digits, `_`, and `-` are all fine after the first character (e.g.
   `cap-integrated-record`) — only a leading `-` is rejected. It must be
@@ -250,6 +254,7 @@ relationships:
     target: ambulance-clinician
 ```
 
+- **Only these fields**, as for elements: `id`, `type`, `source`, `target`.
 - **`id`** — same identifier rule and uniqueness scope as an element's `id`.
 - **`type`** — a relationship-type name, bare or qualified, resolved exactly
   the same way as an element's `type`.

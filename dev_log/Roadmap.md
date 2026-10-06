@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of Phase 8. `CLAUDE.md` carries the same list in brief.
+Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
 
 1. Initial hello-world CLI — done (`PHASE-1.md`)
 2. Read a simple schema — done (`PHASE-2.md`)
@@ -22,10 +22,20 @@ Status as of Phase 8. `CLAUDE.md` carries the same list in brief.
 9. Library and id-based imports — done (`PHASE-9.md`): a library path (with
    wildcards), imports that name an *id* under a local name, an id as the
    union of its parts, with `--explain` retraction/collision reports
-10. Fitness tests — `--test` flag exists, a stub
+   d. viewpoints — done (`Viewpoints.md`): saved selections, found by id, on
+      models and schemas
+10. Fitness tests — `--test` flag exists, a stub. Planned as rule sets
+    (`*.rules.*`, found by id) and a `test` command (`PHASE-10.md`, 10a)
 11. `merge` — not designed; likely just a model that imports two others
 12. `remove` — done, as `retract:` (item 5/6)
 13. Start planning the simulation phase
+14. Impact analysis — directed, relationship-filtered traversal for `view`,
+    and an `impact` report (`PHASE-10.md`, 10b). Gap and coverage analysis are
+    rules (item 10), not a separate tool
+15. Diff — what differs between two states of a model or schema, reported and
+    drawn (`PHASE-10.md`, 10c)
+16. Matrix output — `view --format matrix|csv` with rows and columns of chosen
+    kinds, and a viewpoint form for it (`PHASE-10.md`, 10d)
 
 Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a

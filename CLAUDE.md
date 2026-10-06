@@ -30,7 +30,10 @@ design/history document is in `dev_log/` — see "Documentation layout" below.)
 - `dev_log/PHASE-5.md` — model composition: `imports:`, `retract:`, labels (done)
 - `dev_log/PHASE-8.md` — views: scope, selection, formats, `--live`/`--serve`
   (done; its 8b was superseded by dropping the session)
-- `dev_log/PHASE-9.md` — library path and id-based imports (designed, not built)
+- `dev_log/PHASE-9.md` — library path and id-based imports (done)
+- `dev_log/Viewpoints.md` — viewpoints: saved view selections, found by id (done)
+- `dev_log/PHASE-10.md` — analysis tools: rule sets, impact, diff, matrices
+  (planned, not built)
 - `dev_log/graph_wrapper_design.md`, `dev_log/RDF_and_ARROW.md` — earlier
   design notes on the graph wrapper and a possible Arrow/simulation path
 
@@ -123,6 +126,11 @@ authoritative for intent; this file is authoritative for how we build.
   matching nothing is an error. Collisions (one name declared twice)
   never erase: declarations union, and contradictions surface as ordinary
   check violations.
+- **Unknown fields are errors.** Schema, model and viewpoint entries reject a
+  field they do not define (`deny_unknown_fields`), naming it. A silently
+  dropped field once made every relationship written under `elements:` vanish
+  while all checks passed; do not loosen this, and give any new struct the
+  same attribute.
 - **Cycles are allowed.** Many architecture relationships are legitimately
   cyclic. Every traversal carries a `visited: HashSet<..>` and stops on repeats.
   Only prohibit cycles in passes that genuinely require acyclicity (schema
@@ -268,14 +276,17 @@ gulliver list [--ids] [--library <entry>]...    # entries, and every id found wi
 gulliver convert schema archlang.schema.yaml   # prints compiled Turtle, no ingestion/checks
 gulliver convert model health-care.yaml         # same idea, for a model
 gulliver schema @uaf-1-3                        # any command takes a file, a glob, or @id (found on the library path)
-gulliver view @uaf-1-3 -t OperationalPerformer  # schemas can be viewed too; short flags: -o -t -f -d -l
+gulliver view @uaf-1-3 -t OperationalPerformer  # schemas can be viewed too (example schema); short flags: -o -t -f -d -l
 gulliver view health-care.yaml                  # draws it + its imports (Phase 8) — see `gulliver doc view`
 gulliver view health-care.yaml --own --type ApplicationComponent --format mermaid --no-type
+gulliver view @m --viewpoints                   # the viewpoints that apply to a model (or a schema), with what each would draw
+gulliver view @m --viewpoint ops-structure      # keep only what a saved viewpoint selects — see `gulliver doc viewpoints`
+gulliver view @m --format text --detail-property description   # list that property's values under each node
 gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)
 gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
 gulliver repl                                   # interactive prompt: the same commands as the CLI — see `gulliver doc interactive`
 gulliver mcp                                    # MCP stdio server
-gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, profiles, view, interactive
+gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, viewpoints, profiles, view, interactive
 ```
 
 Neither `schema` nor `model` is subcommand-nested any more: each is
@@ -392,10 +403,14 @@ identity is set locally to `homephree <github@homephree.org>`.
    parts; scenarios are a different library path, not a different id.
    `--explain` reports the library's resolution (ids, collisions,
    retractions); cross-part conflict diagnostics name the files.
-10. Fitness tests — a stub (`--test`)
+10. Fitness tests — a stub (`--test`); planned as rule sets and a `test`
+    command (`dev_log/PHASE-10.md`)
 11. `merge` — not designed; likely just a model that imports two others
 12. `remove` — done, as `retract:`
 13. Begin the simulation phase
+14. Impact analysis (`view --via/--direction`, `impact`) — planned, `PHASE-10.md`
+15. Diff between two states of a model or schema — planned, `PHASE-10.md`
+16. Matrix output (`view --format matrix|csv`) — planned, `PHASE-10.md`
 
 **Next:** real resources — the full ArchiMate-like and FHIR
 schemas, the profiles mapping them, and example hospital models — in a separate
