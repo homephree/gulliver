@@ -176,6 +176,9 @@ relationships:
 enums:
   - name: Status
     values: [Active, Deprecated]
+    description: "Whether the thing is in use."       # optional prose
+    value_descriptions:                                # optional prose per value
+      Deprecated: "Still allowed, but scheduled for removal."
 ```
 
 - **`name`** — same identifier and uniqueness rule as classes and
@@ -183,6 +186,9 @@ enums:
 - **`values`** — a plain list of strings, the permitted values. Reference
   this enum from a property by using its name as that property's `range`
   (e.g. `range: Status`). Compiles to a SHACL `sh:in` constraint.
+- **`description`**, **`value_descriptions`** — optional documentation, printed
+  back by `gulliver describe` and never checked, except that a
+  `value_descriptions` key must be one of the `values`.
 
 ## What gets checked, and when
 

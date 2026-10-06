@@ -119,6 +119,10 @@ pub struct RelationshipSource {
 pub struct EnumSource {
     pub name: String,
     pub values: Vec<String>,
+    /// Optional prose for individual values, keyed by value — documentation
+    /// only, like `description`; a key that names no value is ignored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub value_descriptions: BTreeMap<String, String>,
     /// What this is, in prose — documentation only; compiled to `rdfs:comment`
     /// (`sh:description` on a property) and never checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]

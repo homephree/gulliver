@@ -83,6 +83,14 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
             )));
             continue;
         }
+        for described in e.value_descriptions.keys() {
+            if !e.values.contains(described) {
+                diagnostics.push(Diagnostic::new(format!(
+                    "enum {:?} describes {described:?}, which is not one of its values",
+                    e.name
+                )));
+            }
+        }
         if class_names.contains(e.name.as_str())
             || relationship_names.contains(e.name.as_str())
             || enum_values
@@ -493,6 +501,24 @@ mod tests {
         assert!(
             turtle.contains("sh:description \"what it is called\""),
             "{turtle}"
+        );
+    }
+
+    #[test]
+    fn a_value_description_for_a_value_the_enum_lacks_is_reported() {
+        let mut source = base_source();
+        source.enums = vec![EnumSource {
+            name: "Level".to_string(),
+            values: vec!["low".to_string(), "high".to_string()],
+            value_descriptions: [("mid".to_string(), "between".to_string())].into(),
+            description: None,
+        }];
+        let diagnostics = compile_to_turtle(&source).unwrap_err();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("not one of its values")),
+            "{diagnostics:?}"
         );
     }
 
