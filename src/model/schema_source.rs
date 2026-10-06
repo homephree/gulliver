@@ -56,6 +56,7 @@ pub struct SchemaSource {
 /// One `classes:` entry — an element type as authored, pre-inheritance-
 /// resolution.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClassSource {
     pub name: String,
     /// The class(es) this one specialises: a single name, or a list for
@@ -82,6 +83,7 @@ pub struct ClassSource {
 
 /// One property on a `ClassSource`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PropertySource {
     pub name: String,
     /// `"string"`, `"integer"`, `"boolean"`, or the name of a class/enum
@@ -100,6 +102,7 @@ pub struct PropertySource {
 /// One `relationships:` entry — a named relationship type with its permitted
 /// source and target element types.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RelationshipSource {
     pub name: String,
     pub source: Vec<String>,
@@ -112,6 +115,7 @@ pub struct RelationshipSource {
 
 /// One `enums:` entry — a named set of permissible values.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnumSource {
     pub name: String,
     pub values: Vec<String>,

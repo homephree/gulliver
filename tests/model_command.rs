@@ -248,3 +248,22 @@ fn missing_model_file_is_reported_as_a_diagnostic_not_a_panic() {
     .expect_err("missing file should fail cleanly");
     assert_eq!(diagnostics.diagnostics.len(), 1);
 }
+
+#[test]
+fn a_relationship_written_under_elements_is_rejected_not_silently_dropped() {
+    let dir = scratch();
+    let model = write_in(
+        &dir,
+        "m.model.yaml",
+        "id: m\nschemas: [default:@archlang-lite]\nelements:\n  - id: a\n    type: BusinessActor\n  - id: r\n    type: Serving\n    source: a\n    target: a\n",
+    );
+    let diagnostics = gulliver::run_model_check_command(&model, &fx(), &[])
+        .expect_err("`source` is not an element field");
+    assert!(
+        diagnostics
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("unknown field `source`")),
+        "{diagnostics:?}"
+    );
+}

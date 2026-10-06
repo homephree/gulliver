@@ -102,6 +102,7 @@ pub struct ModelSource {
 /// One `elements:` entry — an instance of a class declared under one of
 /// this file's `prefixes`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ElementSource {
     pub id: String,
     /// A class name, optionally qualified (`prefix:LocalName`); bare names
@@ -119,6 +120,7 @@ pub struct ElementSource {
 /// under one of this file's `prefixes`, connecting two elements declared
 /// elsewhere in *this* model file (not the schema).
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RelationshipSource {
     pub id: String,
     #[serde(rename = "type")]
