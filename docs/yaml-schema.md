@@ -133,6 +133,10 @@ classes:
   `Domain::View` — UAF's `Operational::Structure`. It is compiled to
   `gul:package` on the class, so tooling (view templates) can select classes
   by package. It has no effect on checking.
+- **`description`** — optional prose saying what the class is. It is allowed on
+  classes, properties, relationships and enums alike, compiles to
+  `rdfs:comment` (`sh:description` on a property) and never affects checking.
+  `gulliver describe` prints it back.
 - **`properties`** — each entry has:
   - **`name`** — a valid identifier (same rule as above).
   - **`range`** — one of the built-in scalars `"string"`, `"integer"`,

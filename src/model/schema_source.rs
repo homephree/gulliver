@@ -72,6 +72,10 @@ pub struct ClassSource {
     /// Compiled to `gul:package`, which `view` templates can select on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
+    /// What this is, in prose — documentation only; compiled to `rdfs:comment`
+    /// (`sh:description` on a property) and never checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default)]
     pub properties: Vec<PropertySource>,
 }
@@ -87,6 +91,10 @@ pub struct PropertySource {
     pub required: bool,
     #[serde(default)]
     pub multivalued: bool,
+    /// What this is, in prose — documentation only; compiled to `rdfs:comment`
+    /// (`sh:description` on a property) and never checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// One `relationships:` entry — a named relationship type with its permitted
@@ -96,6 +104,10 @@ pub struct RelationshipSource {
     pub name: String,
     pub source: Vec<String>,
     pub target: Vec<String>,
+    /// What this is, in prose — documentation only; compiled to `rdfs:comment`
+    /// (`sh:description` on a property) and never checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// One `enums:` entry — a named set of permissible values.
@@ -103,6 +115,10 @@ pub struct RelationshipSource {
 pub struct EnumSource {
     pub name: String,
     pub values: Vec<String>,
+    /// What this is, in prose — documentation only; compiled to `rdfs:comment`
+    /// (`sh:description` on a property) and never checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// Accepts `field: Name` or `field: [Name, Other]`.

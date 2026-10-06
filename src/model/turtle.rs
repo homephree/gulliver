@@ -208,6 +208,14 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
             )
             .unwrap();
         }
+        if let Some(description) = &class.description {
+            writeln!(
+                out,
+                "{this_class} rdfs:comment {} .",
+                turtle_string_literal(description)
+            )
+            .unwrap();
+        }
         write!(
             out,
             "{this_class}Shape a sh:NodeShape ;\n    sh:targetClass {this_class}"
@@ -227,6 +235,14 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
             if !property.multivalued {
                 write!(out, " ; sh:maxCount 1").unwrap();
             }
+            if let Some(description) = &property.description {
+                write!(
+                    out,
+                    " ; sh:description {}",
+                    turtle_string_literal(description)
+                )
+                .unwrap();
+            }
             write!(out, " ]").unwrap();
         }
         writeln!(out, " .\n").unwrap();
@@ -235,6 +251,14 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
     for relationship in &source.relationships {
         let this_rel = curie(default, &relationship.name);
         writeln!(out, "{this_rel} a rdfs:Class, gul:RelationshipType .").unwrap();
+        if let Some(description) = &relationship.description {
+            writeln!(
+                out,
+                "{this_rel} rdfs:comment {} .",
+                turtle_string_literal(description)
+            )
+            .unwrap();
+        }
         writeln!(
             out,
             "{this_rel}Shape a sh:NodeShape ;\n    sh:targetClass {this_rel} ;\n    sh:property [ sh:path gul:source ; sh:or ( {} ) ] ;\n    sh:property [ sh:path gul:target ; sh:or ( {} ) ] .\n",
@@ -393,17 +417,20 @@ mod tests {
                 name: "Capability".to_string(),
                 extends: vec![],
                 package: None,
+                description: None,
                 properties: vec![],
             },
             ClassSource {
                 name: "BusinessActor".to_string(),
                 extends: vec![],
                 package: None,
+                description: None,
                 properties: vec![PropertySource {
                     name: "name".to_string(),
                     range: "string".to_string(),
                     required: true,
                     multivalued: false,
+                    description: None,
                 }],
             },
         ];
@@ -411,6 +438,7 @@ mod tests {
             name: "serving".to_string(),
             source: vec!["BusinessActor".to_string()],
             target: vec!["Capability".to_string()],
+            description: None,
         }];
 
         let turtle = compile_to_turtle(&source).expect("should compile");
@@ -429,17 +457,43 @@ mod tests {
                 name: "Capability".to_string(),
                 extends: vec![],
                 package: None,
+                description: None,
                 properties: vec![],
             },
             ClassSource {
                 name: "Capability".to_string(),
                 extends: vec![],
                 package: None,
+                description: None,
                 properties: vec![],
             },
         ];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
         assert!(diagnostics.iter().any(|d| d.message.contains("duplicate")));
+    }
+
+    #[test]
+    fn a_description_compiles_to_a_comment_and_changes_nothing_else() {
+        let mut source = base_source();
+        source.classes = vec![ClassSource {
+            name: "Thing".to_string(),
+            extends: vec![],
+            package: None,
+            description: Some("A \"thing\".\nTwo lines.".to_string()),
+            properties: vec![PropertySource {
+                name: "label".to_string(),
+                range: "string".to_string(),
+                required: false,
+                multivalued: false,
+                description: Some("what it is called".to_string()),
+            }],
+        }];
+        let turtle = compile_to_turtle(&source).expect("should compile");
+        assert!(turtle.contains("rdfs:comment"), "{turtle}");
+        assert!(
+            turtle.contains("sh:description \"what it is called\""),
+            "{turtle}"
+        );
     }
 
     #[test]
@@ -449,6 +503,7 @@ mod tests {
             name: "ApplicationComponent".to_string(),
             extends: vec!["Nonexistent".to_string()],
             package: None,
+            description: None,
             properties: vec![],
         }];
         let turtle = compile_to_turtle(&source).expect("it may live in another part");
@@ -462,6 +517,7 @@ mod tests {
             name: "Both".to_string(),
             extends: vec!["A".to_string(), "B".to_string()],
             package: Some("Operational::Structure".to_string()),
+            description: None,
             properties: vec![],
         }];
         let turtle = compile_to_turtle(&source).unwrap();
@@ -493,6 +549,7 @@ mod tests {
             name: "serving".to_string(),
             source: vec!["Nonexistent".to_string()],
             target: vec!["Capability".to_string()],
+            description: None,
         }];
         assert!(compile_to_turtle(&source).is_ok());
     }
@@ -504,6 +561,7 @@ mod tests {
             name: "A".to_string(),
             extends: vec!["not valid".to_string()],
             package: None,
+            description: None,
             properties: vec![],
         }];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
@@ -521,11 +579,13 @@ mod tests {
             name: "bad name".to_string(),
             extends: vec![],
             package: None,
+            description: None,
             properties: vec![PropertySource {
                 name: "also bad".to_string(),
                 range: "string".to_string(),
                 required: false,
                 multivalued: false,
+                description: None,
             }],
         }];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
@@ -534,6 +594,7 @@ mod tests {
             name: "worse name".to_string(),
             extends: vec![],
             package: None,
+            description: None,
             properties: vec![],
         });
         assert!(compile_to_turtle(&source).unwrap_err().len() >= 2);
@@ -561,6 +622,7 @@ mod tests {
             name: "LocalRecord".to_string(),
             extends: vec!["fhir:Patient".to_string()],
             package: None,
+            description: None,
             properties: vec![],
         }];
         let turtle = compile_to_turtle(&source).expect("a foreign reference should still compile");
@@ -574,6 +636,7 @@ mod tests {
             name: "LocalRecord".to_string(),
             extends: vec!["ghost:Patient".to_string()],
             package: None,
+            description: None,
             properties: vec![],
         }];
         let turtle = compile_to_turtle(&source).expect("should still compile");
