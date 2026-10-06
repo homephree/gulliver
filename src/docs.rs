@@ -45,6 +45,11 @@ pub const TOPICS: &[DocTopic] = &[
         body: include_str!("../docs/viewpoints.md"),
     },
     DocTopic {
+        slug: "query",
+        title: "Querying a model or schema with SPARQL",
+        body: include_str!("../docs/query.md"),
+    },
+    DocTopic {
         slug: "profiles",
         title: "Profiles and stereotypes",
         body: include_str!("../docs/profiles.md"),

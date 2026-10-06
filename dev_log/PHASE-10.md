@@ -1,6 +1,7 @@
 # Phase 10 — Analysis tools: rules, impact, diff, matrices
 
-**Roadmap items 10 (rewritten), 14, 15, 16.** A plan, not yet built. Written
+**Roadmap items 10 (rewritten), 14, 15, 16.** A plan. **`query` (10-0 below) is
+built; the rest is not.** Written
 after using Gulliver on a large real model held in the separate resource
 repository: the tool could *draw* and *check conformance* well, but could not
 answer the questions an architect asks next — "is this complete?", "what does
@@ -8,6 +9,52 @@ changing this touch?", "how do these two states differ?", "which things map to
 which?". This phase adds those, in domain-neutral form. Nothing here names a
 particular framework, organisation or sector, and nothing below should: the
 examples use the neutral fixture vocabulary (`archlang`).
+
+## 10-0. `gulliver query` — built
+
+SPARQL is the common substrate for this phase: oxigraph already embeds it, the
+store is RDF, absence checks ("has no X") are one `FILTER NOT EXISTS`, and agents
+write it well. `gulliver query <target> (--sparql <text> | --file <path>)` runs a
+SELECT or ASK over a target's resolved view (`docs/query.md` is the user-facing
+account; `model/workspace/query.rs` the code). Decisions made while building it:
+
+- **Prefixes are the id mechanism.** Each `schemas:`/`imports:` label of the
+  target is a SPARQL prefix for that id's namespace, `:` is the target's own, and
+  only `gul:`, `rdf:`, `rdfs:`, `xsd:`, `sh:` are built in. Nothing about a
+  particular schema is known to the tool. A schema target is its own `default:`.
+- **The dataset is the view, not the store.** Own parts + imports − retractions
+  (`--own` for the first only) + the schemas used. The default graph is a **merged,
+  de-duplicated copy** built per query and dropped after, because a union of
+  part graphs double-counts a triple two parts both assert (compatible collisions
+  are legal) — found by a test, not by design. Part graphs stay available as named
+  graphs for provenance (`GRAPH ?g`); an id that retracts has one resolved graph.
+- **`--edges`** derives direct `?source <RelationshipType> ?target` triples into
+  that same merged graph, so a relationship can be followed with a property path.
+  Opt-in, so a bare `?s ?p ?o` stays honest. This is most of **10b** (impact):
+  directed, relationship-filtered reachability is a path query.
+- **Read-only by construction:** SELECT and ASK only; no `FROM`/`FROM NAMED`; no
+  `SERVICE` (the HTTP client is compiled out).
+- **Parse errors are rewritten** to line, column, the quoted line, and — for an
+  unknown prefix — the prefixes available. The parser's own message lists every
+  acceptable token.
+- **Known limit, documented:** a misspelt local name after a valid prefix returns
+  no rows without complaint. Catching that is `check` of a rule set (10a), which
+  can verify every term against the schemas.
+
+`CONSTRUCT`/`DESCRIBE` are refused until something needs a graph out.
+
+## Revisions this makes to 10a/10b
+
+- **10a rules compile to SPARQL.** The fixed forms (`has`, `has_property`,
+  `forbid`) become sugar over one evaluation path, and `--explain` can print the
+  query a form became. A rule's contract is SHACL-SPARQL-shaped so rules stay
+  portable: it binds `?this` (the violating element), with optional `?message` and
+  `?value`; `for:` pre-binds `?this` over a class's instances; `where:` is just the
+  pattern and the tool wraps the `SELECT`; a full `sparql:` field remains for
+  anything else. The earlier "no SPARQL" stance (below) is superseded.
+- **Rule ids** are addressed `ruleset-id#rule-id`; reports show that.
+- **10b** needs only the report command (`impact`) and a path-reporting helper;
+  `view --via/--direction` is probably unnecessary now.
 
 ## Principles carried over
 

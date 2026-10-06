@@ -165,7 +165,9 @@ compile but bring ~300 transitive deps and their own separate RDF store,
 requiring a serialize/re-parse round trip against our `oxigraph::Store`. So
 `checks::check_schema`/`check_model` hand-evaluate, via `quads_for_pattern`
 (no live SPARQL text), exactly the SHACL constructs `turtle.rs`/
-`model_compile.rs` actually emit — not general SHACL. Revisit only if the
+`model_compile.rs` actually emit — not general SHACL. (`gulliver query` is the
+one place live SPARQL text runs, over a merged copy of a target's resolved view; it
+reads and reports, and never decides conformance.) Revisit only if the
 Rust SHACL ecosystem matures. `arrow` for simulation is still added only
 when that phase arrives.
 
@@ -222,6 +224,7 @@ src/
     entry.rs               # parse `label:@id` / `@id` entries
     viewpoint.rs           # ViewpointSource: a saved `view` selection (*.viewpoint.yaml)
     workspace.rs           # Workspace: open library, load ids (graph per part), resolved views, check, view
+    workspace/query.rs     # `query`: SPARQL SELECT/ASK over an id's resolved view (prefixes from its labels)
     view.rs                # ViewGraph: query-selected diagram extraction (Phase 8, dev_log/PHASE-8.md)
     schema_source.rs        # SchemaSource: YAML-facing schema shape
     turtle.rs                # SchemaSource -> Turtle+SHACL, with pre-ingest checks
@@ -282,11 +285,12 @@ gulliver view health-care.yaml --own --type ApplicationComponent --format mermai
 gulliver view @m --viewpoints                   # the viewpoints that apply to a model (or a schema), with what each would draw
 gulliver view @m --viewpoint ops-structure      # keep only what a saved viewpoint selects — see `gulliver doc viewpoints`
 gulliver view @m --format text --detail-property description   # list that property's values under each node
+gulliver query @m --sparql 'SELECT ?e WHERE { ?e a default:Capability }'   # SPARQL over the resolved view; --file, --own, --edges, --format yaml|csv|table — see `gulliver doc query`
 gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)
 gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
 gulliver repl                                   # interactive prompt: the same commands as the CLI — see `gulliver doc interactive`
 gulliver mcp                                    # MCP stdio server
-gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, viewpoints, profiles, view, interactive
+gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, viewpoints, query, profiles, view, interactive
 ```
 
 Neither `schema` nor `model` is subcommand-nested any more: each is

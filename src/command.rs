@@ -31,6 +31,7 @@ pub enum Command {
     Check(CheckArgs),
     Describe(DescribeArgs),
     View(ViewArgs),
+    Query(QueryArgs),
     Convert(ConvertArgs),
     List(ListArgs),
     Doc(DocArgs),
@@ -154,6 +155,36 @@ pub struct ViewArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub no_open: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct QueryArgs {
+    /// The model or schema to query: a file, or `@id` (see `view`'s `path`).
+    pub path: String,
+    /// The SPARQL SELECT or ASK to run. Give this or `file`, not both. The
+    /// target's `schemas:`/`imports:` labels are prefixes, `:` is its own
+    /// namespace, and `gul:`, `rdf:`, `rdfs:`, `xsd:`, `sh:` are built in.
+    #[serde(default)]
+    pub sparql: Option<String>,
+    /// A file holding the query.
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub library: Vec<String>,
+    /// Only matters for a hand-authored `.ttl`/`.turtle` model, as `view`'s.
+    #[serde(default)]
+    pub schemas: Vec<String>,
+    /// Query only the target's own parts, none of what it imports.
+    #[serde(default)]
+    pub own: bool,
+    /// Also offer direct triples `?source <RelationshipType> ?target`, one per
+    /// relationship, so a relationship can be followed with a property path.
+    #[serde(default)]
+    pub edges: bool,
+    /// "yaml" (default), "csv", or "table" (IRIs written with the target's
+    /// prefixes).
+    #[serde(default)]
+    pub format: crate::QueryFormat,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -330,6 +361,42 @@ const LIST_FLAGS: &[FlagSpec] = &[
         FlagValue::None,
         "Only the ids, one `kind id` per line, sorted — no files, titles or library entries.",
     ),
+    LIBRARY_FLAG,
+];
+
+const QUERY_FLAGS: &[FlagSpec] = &[
+    flag(
+        "--sparql",
+        None,
+        FlagValue::Text,
+        "The SPARQL SELECT or ASK to run (quote it). Give this or --file.",
+    ),
+    flag(
+        "--file",
+        None,
+        FlagValue::Path,
+        "A file holding the query. Give this or --sparql.",
+    ),
+    flag(
+        "--own",
+        None,
+        FlagValue::None,
+        "Query only the target's own parts, none of what it imports.",
+    ),
+    flag(
+        "--edges",
+        None,
+        FlagValue::None,
+        "Also offer direct triples `?source <RelationshipType> ?target`, one per relationship, \
+         so a relationship can be followed with a property path.",
+    ),
+    flag(
+        "--format",
+        None,
+        FlagValue::Enum(crate::QueryFormat::NAMES),
+        "\"yaml\" (default), \"csv\", or \"table\" (IRIs written with the target's prefixes).",
+    ),
+    SCHEMA_FLAG,
     LIBRARY_FLAG,
 ];
 
@@ -535,6 +602,43 @@ pub const COMMANDS: &[CommandSpec] = &[
         mcp: true,
         from_words: |args| view_from_words(args).map(Command::View),
         from_json: |value| json(value).map(Command::View),
+    },
+    spec! {
+        tool: "query",
+        words: ["query"],
+        usage: "query <target> (--sparql <text> | --file <path>) [--own] [--edges] [--format yaml|csv|table] [--library <entry>]... [--schema <id>]...",
+        args: QueryArgs,
+        description: "Runs a SPARQL SELECT or ASK over a model — its own parts and everything it \
+                      imports, with retractions applied, plus the schemas it uses — or over a \
+                      schema. The target is a file or `@id`. The target's `schemas:`/`imports:` \
+                      labels are the query's prefixes and `:` is its own namespace, so no IRIs \
+                      are written out; `gul:`, `rdf:`, `rdfs:`, `xsd:` and `sh:` are built in. \
+                      A relationship is a node with `gul:source` and `gul:target`; --edges adds \
+                      direct `?source <RelationshipType> ?target` triples for property paths. \
+                      Read-only, and only SELECT and ASK.",
+        flags: QUERY_FLAGS,
+        takes_path: true,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(QUERY_FLAGS, args)?;
+            let [path] = parsed.positionals.as_slice() else {
+                return Err(ArgError::Usage);
+            };
+            Ok(Command::Query(QueryArgs {
+                path: path.clone(),
+                sparql: parsed.value("--sparql"),
+                file: parsed.value("--file"),
+                library: parsed.values("--library"),
+                schemas: parsed.values("--schema"),
+                own: parsed.has("--own"),
+                edges: parsed.has("--edges"),
+                format: match parsed.value("--format") {
+                    Some(name) => name.parse().map_err(ArgError::Invalid)?,
+                    None => crate::QueryFormat::default(),
+                },
+            }))
+        },
+        from_json: |value| json(value).map(Command::Query),
     },
     spec! {
         tool: "convert",
@@ -770,6 +874,29 @@ impl Command {
                     port,
                     open: !no_open,
                     no_type,
+                },
+            )
+            .map(Output)
+            .map_err(failed),
+            Command::Query(QueryArgs {
+                path,
+                sparql,
+                file,
+                library,
+                schemas,
+                own,
+                edges,
+                format,
+            }) => crate::run_query_command(
+                Path::new(&path),
+                &crate::QueryOptions {
+                    library,
+                    schemas,
+                    own,
+                    edges,
+                    sparql,
+                    file,
+                    format,
                 },
             )
             .map(Output)
@@ -1012,6 +1139,7 @@ mod tests {
             &["model", "x.model.yaml"],
             &["describe", "x.yaml"],
             &["view", "x.yaml"],
+            &["query", "x.yaml", "--sparql", "ASK {}"],
             &["convert", "schema", "x.yaml"],
             &["list"],
             &["doc"],
@@ -1029,6 +1157,7 @@ mod tests {
             ("check", json!({"path": "x.yaml"})),
             ("describe", json!({"path": "x.yaml"})),
             ("view", json!({"path": "x.yaml"})),
+            ("query", json!({"path": "x.yaml", "sparql": "ASK {}"})),
             ("convert", json!({"kind": "model", "path": "x.yaml"})),
             ("list", json!({})),
             ("doc", json!({})),

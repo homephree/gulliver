@@ -464,6 +464,107 @@ pub(crate) fn render_view_once(
     })
 }
 
+/// What `gulliver query` is given besides its target.
+#[derive(Debug, Clone, Default)]
+pub struct QueryOptions {
+    pub library: Vec<String>,
+    /// Only matters for a hand-authored Turtle model (as `view`'s).
+    pub schemas: Vec<String>,
+    /// Only the target's own parts, none of what it imports.
+    pub own: bool,
+    /// Add the derived relationship-edge graph.
+    pub edges: bool,
+    /// The query text… (exactly one of `sparql` and `file`)
+    pub sparql: Option<String>,
+    /// …or a file holding it.
+    pub file: Option<String>,
+    pub format: QueryFormat,
+}
+
+/// How `query` shows its result.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, rmcp::schemars::JsonSchema,
+)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "lowercase")]
+pub enum QueryFormat {
+    /// `variables`, `count` and `rows` as YAML, IRIs in full.
+    #[default]
+    Yaml,
+    /// CSV with a header row, IRIs in full.
+    Csv,
+    /// An aligned text table, IRIs written with the target's prefixes.
+    Table,
+}
+
+impl QueryFormat {
+    /// The spellings accepted on the command line.
+    pub const NAMES: &'static [&'static str] = &["yaml", "csv", "table"];
+}
+
+impl std::str::FromStr for QueryFormat {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        match name {
+            "yaml" => Ok(QueryFormat::Yaml),
+            "csv" => Ok(QueryFormat::Csv),
+            "table" => Ok(QueryFormat::Table),
+            other => Err(format!(
+                "unknown query format {other:?} — expected one of: {}",
+                QueryFormat::NAMES.join(", ")
+            )),
+        }
+    }
+}
+
+/// Runs a SPARQL SELECT or ASK over the model or schema `path` names and renders
+/// the answer. See `docs/query.md`.
+pub fn run_query_command(
+    path: &Path,
+    options: &QueryOptions,
+) -> Result<String, DiagnosticDocument> {
+    let sparql = match (&options.sparql, &options.file) {
+        (Some(_), Some(_)) => {
+            return Err(single(
+                "give the query as --sparql <text> or --file <path>, not both",
+            ));
+        }
+        (Some(text), None) => text.clone(),
+        (None, Some(file)) => std::fs::read_to_string(file)
+            .map_err(|e| single(format!("could not read the query file {file}: {e}")))?,
+        (None, None) => {
+            return Err(single(
+                "no query: give --sparql <text> or --file <path> (see `gulliver doc query`)",
+            ));
+        }
+    };
+    let arg = path.to_string_lossy().into_owned();
+    let mut opened = target::open(&arg, None, &options.library)?;
+    let [(kind, id)] = opened.subjects.as_slice() else {
+        return Err(single(format!(
+            "{arg:?} names {} ids — query asks one at a time",
+            opened.subjects.len()
+        )));
+    };
+    let (kind, id) = (*kind, id.clone());
+    let answer = opened.workspace.query_id(
+        kind,
+        &id,
+        &options.schemas,
+        &model::workspace::QueryRequest {
+            sparql,
+            own: options.own,
+            edges: options.edges,
+        },
+    )?;
+    Ok(match options.format {
+        QueryFormat::Yaml => answer.to_yaml(),
+        QueryFormat::Csv => answer.to_csv(),
+        QueryFormat::Table => answer.to_table(),
+    })
+}
+
 /// Writes `text` to a sibling temp file, then renames it into place — the
 /// target is always either the old or the new content, never half of one.
 pub(crate) fn write_atomically(target: &Path, text: &str) -> Result<(), DiagnosticDocument> {

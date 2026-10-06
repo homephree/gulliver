@@ -32,8 +32,10 @@ use std::sync::Arc;
 /// later become a project setting. An absolute IRI ending in `#`, so label
 /// resolution stays pure concatenation.
 mod explain;
+mod query;
 mod viewpoint;
 pub use explain::Explanation;
+pub use query::{Cell, QueryAnswer, QueryOutcome, QueryRequest};
 pub use viewpoint::{ApplicableViewpoint, ViewpointSummary};
 
 pub const DERIVED_NAMESPACE_BASE: &str = "https://humphries.tech";

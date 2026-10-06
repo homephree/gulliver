@@ -36,6 +36,7 @@ gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it,
 | `gulliver convert schema\|model <path>` | print the compiled Turtle |
 | `gulliver repl` | an interactive prompt: the same commands, typed one at a time |
 | `gulliver mcp` | the same commands as an MCP server |
+| `gulliver query <target> --sparql …` | run a SPARQL SELECT or ASK over a model or schema, with its own labels as prefixes (`gulliver doc query`) |
 | `gulliver doc [topic]` | built-in documentation |
 
 `gulliver doc` is the user manual: how to write a schema or a model in
