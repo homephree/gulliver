@@ -67,7 +67,10 @@ viewpoints`) — likewise `.yml`, `.json`, and for schemas and models `.ttl`,
 `.turtle`. A
 directory entry quietly skips files with neither infix; a file or glob entry
 that selects one is an error naming it (you asked for it by name). A
-selected file that does not parse is an error naming it.
+selected file that does not parse is an error naming it. A glob or directory
+that selects **nothing** is harmless — list `profiles/**/*.schema.*` before there
+are any profiles; `gulliver list` shows the entry with no files — but a path that
+does not exist at all is an error (that is a typo).
 
 Because parts union, entries never shadow one another, and their order
 carries no meaning for results.

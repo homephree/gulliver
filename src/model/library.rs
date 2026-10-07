@@ -165,8 +165,10 @@ fn find_project_file(cwd: &Path) -> Result<Option<(PathBuf, ProjectFile)>, Diagn
 /// Expands one entry. A directory selects the kind-infixed files directly in
 /// it; a glob selects what it matches; a file is itself. Anything an entry
 /// *explicitly* selects must carry a kind infix — you asked for it by name,
-/// so a file we can't classify is an error naming it — and an entry that
-/// selects nothing is an error too.
+/// so a file we can't classify is an error naming it. A glob or directory that
+/// selects nothing is harmless (a library may list `profiles/**` before it has
+/// any); `gulliver list` shows it with no files. A path that does not exist at
+/// all is still an error: that is a typo.
 fn expand(expression: &str, base: &Path) -> Result<Vec<PathBuf>, DiagnosticDocument> {
     let path = absolute(Path::new(expression), base);
     let has_glob = expression.contains(['*', '?']);
@@ -181,12 +183,6 @@ fn expand(expression: &str, base: &Path) -> Result<Vec<PathBuf>, DiagnosticDocum
             "library entry {expression:?} does not exist"
         )));
     };
-    if files.is_empty() {
-        return Err(single(format!(
-            "library entry {expression:?} selects no schema or model files (a file must be \
-             named `*.schema.<ext>` or `*.model.<ext>`)"
-        )));
-    }
     if has_glob || path.is_file() {
         for file in &files {
             if kind_of(file).is_none() {
@@ -622,15 +618,23 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_that_selects_nothing_or_an_unclassifiable_file_is_an_error() {
+    fn a_missing_path_or_an_unclassifiable_file_is_an_error_but_an_empty_glob_is_not() {
         let dir = temp_dir();
         write(&dir, "plain.yaml", "id: p\n");
         let missing = expand("nope", &dir).unwrap_err();
         assert!(missing.diagnostics[0].message.contains("does not exist"));
         let unclassified = expand("plain.yaml", &dir).unwrap_err();
         assert!(unclassified.diagnostics[0].message.contains("plain.yaml"));
-        let empty = expand("*.model.yaml", &dir).unwrap_err();
-        assert!(empty.diagnostics[0].message.contains("selects no"));
+        // A glob or directory that selects nothing is harmless.
+        assert!(expand("*.model.yaml", &dir).unwrap().is_empty());
+        assert!(
+            expand("no-such-dir/**/*.schema.*", &dir)
+                .unwrap()
+                .is_empty()
+        );
+        let empty_dir = dir.join("empty");
+        std::fs::create_dir_all(&empty_dir).unwrap();
+        assert!(expand("empty", &dir).unwrap().is_empty());
     }
 
     #[test]

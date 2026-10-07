@@ -929,3 +929,35 @@ fn a_viewpoint_can_draw_and_be_listed_for_a_schema() {
         "{listed}"
     );
 }
+
+#[test]
+fn a_library_entry_that_selects_nothing_is_harmless_but_a_missing_path_is_not() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "lib/m.model.yaml",
+        "id: m\nelements:\n  - id: a\n    type: Thing\n",
+    );
+    write_in(
+        &dir,
+        "lib/s.schema.yaml",
+        "id: s\nclasses:\n  - name: Thing\n",
+    );
+    let lib = dir_str(&dir.join("lib"));
+    let empty_glob = dir_str(&dir.join("profiles/**/*.schema.*"));
+    // The empty glob is listed with no files, and the rest of the library works.
+    let listing =
+        gulliver::run_library_list(&[lib.clone(), empty_glob.clone()], true).expect("harmless");
+    assert!(
+        listing.contains("model m") && listing.contains("schema s"),
+        "{listing}"
+    );
+    let full = gulliver::run_library_list(&[lib.clone(), empty_glob], false).unwrap();
+    assert!(full.contains("files: 0"), "{full}");
+    // A path that does not exist at all is still a typo.
+    let missing = gulliver::run_library_list(&[lib, dir_str(&dir.join("nope"))], true).unwrap_err();
+    assert!(
+        missing.diagnostics[0].message.contains("does not exist"),
+        "{missing:?}"
+    );
+}
