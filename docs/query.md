@@ -12,7 +12,8 @@ gulliver query @my-schema --sparql 'SELECT ?c WHERE { ?c rdfs:subClassOf default
 
 The target is a file or `@id`, as everywhere (one id at a time). Give the query
 as `--sparql <text>` or `--file <path>`, not both. Over MCP it is the `query`
-tool; at the `repl` prompt quote the text: `query @m --sparql "ASK { … }"`.
+tool; at the `repl` prompt quote the text with `'…'` or `"…"` — the other kind of quote
+inside it is literal: `query @m --sparql 'SELECT ?e WHERE { ?e default:name "x" }'`.
 
 ## What the query sees
 

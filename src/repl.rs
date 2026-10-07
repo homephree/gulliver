@@ -268,24 +268,26 @@ fn dispatch(tokens: &[String]) {
     }
 }
 
-/// Splits one REPL line into whitespace-separated tokens, honoring
-/// double-quoted sections — e.g. a `--label-property` value with a space
-/// in it. Command names and paths never need quoting, so this is the
-/// only tokenization rule the REPL has — no shell-lexer dependency pulled
-/// in for it.
+/// Splits one REPL line into whitespace-separated tokens, honoring quoted
+/// sections — a `--label-property` value with a space in it, or a whole SPARQL
+/// query. Either `"…"` or `'…'` quotes a section, and the other kind of quote
+/// inside it is literal (`'SELECT ?x WHERE { ?x default:name "a" }'`). Command
+/// names and paths never need quoting, so this is the only tokenization rule the
+/// REPL has — no shell-lexer dependency pulled in for it.
 fn tokenize(line: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
-    let mut in_quotes = false;
+    let mut quote: Option<char> = None;
     for c in line.chars() {
-        match c {
-            '"' => in_quotes = !in_quotes,
-            c if c.is_whitespace() && !in_quotes => {
+        match (c, quote) {
+            ('"' | '\'', None) => quote = Some(c),
+            (c, Some(open)) if c == open => quote = None,
+            (c, None) if c.is_whitespace() => {
                 if !current.is_empty() {
                     tokens.push(std::mem::take(&mut current));
                 }
             }
-            c => current.push(c),
+            (c, _) => current.push(c),
         }
     }
     if !current.is_empty() {
@@ -401,6 +403,25 @@ mod tests {
         assert_eq!(
             tokenize("view x.yaml --type Capability"),
             vec!["view", "x.yaml", "--type", "Capability"]
+        );
+    }
+
+    #[test]
+    fn tokenize_accepts_single_quotes_and_leaves_the_other_kind_literal() {
+        assert_eq!(
+            tokenize(r#"query @m --sparql 'SELECT ?x WHERE { ?x a "A B" }' --format table"#),
+            vec![
+                "query",
+                "@m",
+                "--sparql",
+                r#"SELECT ?x WHERE { ?x a "A B" }"#,
+                "--format",
+                "table"
+            ]
+        );
+        assert_eq!(
+            tokenize(r#"--sparql "ASK { ?s ?p 'it is' }""#),
+            vec!["--sparql", "ASK { ?s ?p 'it is' }"]
         );
     }
 

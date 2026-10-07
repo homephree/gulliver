@@ -51,6 +51,9 @@ file paths, each command's flags (`view hospital.yaml --f<TAB>`), and
 `--format`'s choices. `help <command>` lists a command's flags with a line on
 each.
 
+Quote a value containing spaces — a SPARQL query, say — with `'…'` or `"…"`; the other
+kind of quote inside it is taken literally.
+
 `--live` / `--serve` work here too and keep running until you press Ctrl-C,
 which stops the live view and returns you to the prompt.
 
