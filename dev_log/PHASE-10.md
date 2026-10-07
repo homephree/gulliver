@@ -37,9 +37,11 @@ account; `model/workspace/query.rs` the code). Decisions made while building it:
 - **Parse errors are rewritten** to line, column, the quoted line, and — for an
   unknown prefix — the prefixes available. The parser's own message lists every
   acceptable token.
-- **Known limit, documented:** a misspelt local name after a valid prefix returns
-  no rows without complaint. Catching that is `check` of a rule set (10a), which
-  can verify every term against the schemas.
+- **A name that occurs nowhere is warned about**, with a "did you mean" taken from
+  another prefix or a close spelling (`unknown_term_warnings`). It checks names
+  against the *data* (is it in the merged view?), not the schema's declarations,
+  so a declared-but-unused class does not warn. A rule set's `check` (10a) can
+  still verify terms against the schemas themselves.
 
 `CONSTRUCT`/`DESCRIBE` are refused until something needs a graph out.
 

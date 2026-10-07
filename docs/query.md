@@ -80,10 +80,15 @@ written using the prefixes above, for reading.
 - **SELECT and ASK only.** CONSTRUCT and DESCRIBE are refused; nothing here
   writes. There is no `FROM`/`FROM NAMED` (the dataset is the target's view) and
   no `SERVICE` (no network).
-- **A query that matches nothing is not an error.** A misspelt class or property
-  after a valid prefix (`default:Capabilty`) just returns no rows. Check a
-  suspicious empty answer against the schema (`gulliver describe`, or a schema
-  query for `?c a rdfs:Class`).
+- **A query that matches nothing is not an error — but a name that occurs nowhere
+  is warned about.** Each prefixed name that stands for something in the target's
+  own vocabulary (its schemas, imports, own namespace — or a prefix you declare
+  yourself) and appears nowhere in its data gets a warning: in YAML a `warnings:`
+  list, in the table lines `warning: …`, for CSV on stderr. If the same local name
+  exists under another prefix, or a similar one under the same, the warning says
+  so — `:name` for `default:name`, `default:Capabilty` for `default:Capability`.
+  The built-in prefixes (`rdf:`, `xsd:`, `gul:`…) are not checked, and neither are
+  names inside strings or comments. A warning does not change the result.
 - **Absence is closed-world.** `FILTER NOT EXISTS { … }` means "not in this
   view". That is the right reading for completeness questions, but it is the
   view's reading, not a claim about the world.

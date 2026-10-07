@@ -249,3 +249,66 @@ fn parts_asserting_the_same_triple_do_not_double_count_and_graph_names_the_parts
         "{graphs}"
     );
 }
+
+#[test]
+fn a_name_that_occurs_nowhere_is_warned_about_with_a_hint() {
+    // `:name` is an element called `name` in the target's own namespace — there is
+    // none; the property is `default:name`.
+    let out = query(
+        "@hospital-baseline",
+        "SELECT ?e ?n WHERE { ?e :name ?n }",
+        |_| {},
+    );
+    assert!(out.contains("count: 0"), "{out}");
+    assert!(out.contains("warnings:"), "{out}");
+    assert!(out.contains(":name"), "{out}");
+    assert!(out.contains("did you mean default:name"), "{out}");
+    // A near miss under the right prefix gets a similar name.
+    let near = query(
+        "@hospital-baseline",
+        "SELECT ?e WHERE { ?e a default:Capabilty }",
+        |_| {},
+    );
+    assert!(near.contains("default:Capabilty"), "{near}");
+    assert!(near.contains("did you mean default:Capability"), "{near}");
+}
+
+#[test]
+fn names_that_exist_and_built_in_ones_are_not_warned_about() {
+    let out = query(
+        "@hospital-baseline",
+        "# default:Nonsense in a comment, and \"default:Nonsense in a string\"\n\
+         SELECT ?e WHERE { ?e a default:Capability ; default:name ?n . FILTER(?n != \"x:y\") \
+         FILTER(xsd:string(?n) != \"\") }",
+        |_| {},
+    );
+    assert!(!out.contains("warnings"), "{out}");
+    assert!(out.contains("count: 1"), "{out}");
+}
+
+#[test]
+fn a_prefix_the_query_declares_itself_is_checked_too_and_table_prints_warning_lines() {
+    let out = query(
+        "@hospital-baseline",
+        "PREFIX arch: <https://gulliver.dev/schema/archlang-lite#>\nSELECT ?e WHERE { ?e a arch:Nothing }",
+        |o| o.format = QueryFormat::Table,
+    );
+    assert!(out.contains("warning: arch:Nothing"), "{out}");
+}
+
+#[test]
+fn the_edge_graph_and_imports_are_known_names_too() {
+    // An imported element, reached by its label, is a known name.
+    let out = query(
+        "@hospital-minus-clinician",
+        "ASK { base:summary-service a ?t }",
+        |_| {},
+    );
+    assert!(!out.contains("warnings"), "{out}");
+    let missing = query(
+        "@hospital-minus-clinician",
+        "ASK { base:no-such-thing a ?t }",
+        |_| {},
+    );
+    assert!(missing.contains("base:no-such-thing"), "{missing}");
+}

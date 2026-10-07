@@ -560,7 +560,11 @@ pub fn run_query_command(
     )?;
     Ok(match options.format {
         QueryFormat::Yaml => answer.to_yaml(),
-        QueryFormat::Csv => answer.to_csv(),
+        QueryFormat::Csv => {
+            // stdout stays valid CSV, so the warnings go to stderr.
+            eprint!("{}", answer.warning_lines());
+            answer.to_csv()
+        }
         QueryFormat::Table => answer.to_table(),
     })
 }

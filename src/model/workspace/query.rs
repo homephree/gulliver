@@ -86,6 +86,9 @@ pub enum QueryOutcome {
 /// An answer, with the prefixes that were in force (for compact display).
 pub struct QueryAnswer {
     pub outcome: QueryOutcome,
+    /// Things worth a second look that did not stop the query — chiefly names
+    /// that occur nowhere in the data (see `unknown_term_warnings`).
+    pub warnings: Vec<String>,
     /// `prefix -> namespace`, the empty prefix being the target's own.
     pub prefixes: BTreeMap<String, String>,
 }
@@ -187,12 +190,24 @@ impl Workspace {
             if request.edges {
                 project_edges(&store, &data, &graphs, &merged)?;
             }
-            run(&store, &request.sparql, &prefixes, &merged, &graphs)
+            let outcome = run(&store, &request.sparql, &prefixes, &merged, &graphs)?;
+            let known: Vec<(String, String)> = scope
+                .prefixes
+                .iter()
+                .chain(&scope.import_prefixes)
+                .map(|(label, namespace)| (label.clone(), namespace.clone()))
+                .chain([(String::new(), scope.namespace.clone())])
+                .collect();
+            let warnings =
+                unknown_term_warnings(&store, &merged, &request.sparql, &prefixes, &known);
+            Ok::<_, DiagnosticDocument>((outcome, warnings))
         })();
         // The merged copy must never outlive the query, even on failure.
         let _ = store.clear_graph(merged.as_ref());
+        let (outcome, warnings) = result?;
         Ok(QueryAnswer {
-            outcome: result?,
+            outcome,
+            warnings,
             prefixes,
         })
     }
@@ -260,6 +275,225 @@ fn run(
              which nothing here would do with",
         )),
     }
+}
+
+/// Every prefixed name the query writes, and the prefixes it declares itself.
+///
+/// A deliberately small scanner, not a parser: it skips comments, string literals
+/// and `<iri>`s, and reads `prefix:local` words and `PREFIX name: <iri>`
+/// declarations. The query has already parsed, so this only has to find names.
+fn scan_terms(sparql: &str) -> (Vec<(String, String)>, BTreeMap<String, String>) {
+    let chars: Vec<char> = sparql.chars().collect();
+    let mut terms = Vec::new();
+    let mut declared = BTreeMap::new();
+    let mut after_prefix_keyword = false;
+    let mut pending_name: Option<String> = None;
+    let mut i = 0;
+    let is_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '%');
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '#' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '"' || c == '\'' {
+            let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
+            i += if triple { 3 } else { 1 };
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == c
+                    && (!triple || (chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c)))
+                {
+                    i += if triple { 3 } else { 1 };
+                    break;
+                }
+                i += 1;
+            }
+        } else if c == '<' {
+            // An IRI if a `>` follows with no whitespace or `<` between; else an operator.
+            let close = chars[i + 1..]
+                .iter()
+                .position(|&x| x == '>' || x.is_whitespace() || x == '<')
+                .filter(|&at| chars[i + 1 + at] == '>');
+            match close {
+                Some(at) => {
+                    if let Some(name) = pending_name.take() {
+                        declared.insert(name, chars[i + 1..i + 1 + at].iter().collect());
+                    }
+                    i += at + 2;
+                }
+                None => i += 1,
+            }
+        } else if is_word(c) {
+            let start = i;
+            while i < chars.len() && is_word(chars[i]) {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            if after_prefix_keyword {
+                after_prefix_keyword = false;
+                if let Some(name) = word.strip_suffix(':') {
+                    pending_name = Some(name.to_string());
+                }
+            } else if word.eq_ignore_ascii_case("prefix") {
+                after_prefix_keyword = true;
+            } else if let Some((prefix, local)) = word.split_once(':') {
+                let local = local.trim_end_matches('.');
+                if prefix != "_" && !local.is_empty() {
+                    terms.push((prefix.to_string(), local.to_string()));
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    (terms, declared)
+}
+
+/// Warns about each distinct prefixed name that stands for something in the
+/// target's own vocabulary — its schemas, imports or own namespace — and does not
+/// occur anywhere in its data. A query that names something nothing has simply
+/// returns no rows, which looks exactly like "none of those", so the usual cause
+/// (`:name` for `default:name`, a misspelling) would otherwise be silent. Where
+/// the same local name exists under another of the target's prefixes, or a similar
+/// one under the same prefix, the warning says so.
+fn unknown_term_warnings(
+    store: &oxigraph::store::Store,
+    data: &NamedNode,
+    sparql: &str,
+    prefixes: &BTreeMap<String, String>,
+    known: &[(String, String)],
+) -> Vec<String> {
+    let (terms, declared) = scan_terms(sparql);
+    let occurs = |iri: &str| -> bool {
+        let Ok(node) = NamedNode::new(iri) else {
+            return false;
+        };
+        let graph = Some(data.into());
+        store
+            .quads_for_pattern(Some(node.as_ref().into()), None, None, graph)
+            .next()
+            .is_some()
+            || store
+                .quads_for_pattern(None, Some(node.as_ref()), None, graph)
+                .next()
+                .is_some()
+            || store
+                .quads_for_pattern(None, None, Some(node.as_ref().into()), graph)
+                .next()
+                .is_some()
+    };
+    let shown = |label: &str, local: &str| format!("{label}:{local}");
+    let mut warnings = Vec::new();
+    let mut seen = HashSet::new();
+    for (prefix, local) in terms {
+        let namespace = declared
+            .get(&prefix)
+            .or_else(|| prefixes.get(&prefix))
+            .cloned();
+        let Some(namespace) = namespace else { continue };
+        // Only names in the target's own vocabulary: the built-in ones (rdf:,
+        // xsd:, gul:, …) are not ours to vouch for.
+        if !known.iter().any(|(_, ns)| *ns == namespace) {
+            continue;
+        }
+        let iri = format!("{namespace}{local}");
+        if !seen.insert(iri.clone()) || occurs(&iri) {
+            continue;
+        }
+        // One label per namespace (several may name it); `default` wins.
+        let mut by_namespace: BTreeMap<&str, &str> = BTreeMap::new();
+        for (label, ns) in known.iter().filter(|(_, ns)| *ns != namespace) {
+            let entry = by_namespace.entry(ns.as_str()).or_insert(label.as_str());
+            if label == DEFAULT_LABEL {
+                *entry = label.as_str();
+            }
+        }
+        let elsewhere: Vec<String> = by_namespace
+            .iter()
+            .filter(|(ns, _)| occurs(&format!("{ns}{local}")))
+            .map(|(_, label)| shown(label, &local))
+            .collect();
+        let hint = if !elsewhere.is_empty() {
+            format!(" — did you mean {}?", elsewhere.join(" or "))
+        } else {
+            let similar = similar_names(store, data, &namespace, &local);
+            if similar.is_empty() {
+                String::new()
+            } else {
+                let names: Vec<String> = similar.iter().map(|n| shown(&prefix, n)).collect();
+                format!(" — did you mean {}?", names.join(" or "))
+            }
+        };
+        warnings.push(format!(
+            "{} ({iri}) does not occur in the data{hint}",
+            shown(&prefix, &local)
+        ));
+    }
+    warnings
+}
+
+/// Up to three names in `namespace` that occur in the data and are close to `local`.
+fn similar_names(
+    store: &oxigraph::store::Store,
+    data: &NamedNode,
+    namespace: &str,
+    local: &str,
+) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    let mut note = |iri: &str| {
+        if let Some(name) = iri.strip_prefix(namespace)
+            && !name.is_empty()
+        {
+            names.insert(name.to_string());
+        }
+    };
+    for quad in store
+        .quads_for_pattern(None, None, None, Some(data.into()))
+        .filter_map(Result::ok)
+    {
+        if let oxigraph::model::NamedOrBlankNode::NamedNode(n) = &quad.subject {
+            note(n.as_str());
+        }
+        note(quad.predicate.as_str());
+        if let Term::NamedNode(n) = &quad.object {
+            note(n.as_str());
+        }
+    }
+    let want = local.to_lowercase();
+    let limit = (want.chars().count() / 4).max(2);
+    let mut scored: Vec<(usize, String)> = names
+        .into_iter()
+        .filter_map(|name| {
+            let have = name.to_lowercase();
+            let distance = edit_distance(&want, &have);
+            (distance <= limit || have.contains(&want) || want.contains(&have))
+                .then_some((distance, name))
+        })
+        .collect();
+    scored.sort();
+    scored.into_iter().take(3).map(|(_, name)| name).collect()
+}
+
+/// The Levenshtein distance between two strings.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let next = row[j + 1];
+            row[j + 1] = (previous + usize::from(ca != *cb))
+                .min(row[j] + 1)
+                .min(next + 1);
+            previous = next;
+        }
+    }
+    row[b.len()]
 }
 
 /// A parse error as one short message: where it is, the line with a caret, and
@@ -370,6 +604,15 @@ struct RowsYaml {
     variables: Vec<String>,
     count: usize,
     rows: Vec<Row>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct AskYaml {
+    ask: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
 }
 
 /// A row, keeping the query's column order (a map in YAML).
@@ -390,12 +633,14 @@ impl QueryAnswer {
     /// YAML: `variables`, `count` and `rows` (or `ask` for an ASK).
     pub fn to_yaml(&self) -> String {
         match &self.outcome {
-            QueryOutcome::Boolean(answer) => {
-                crate::render_yaml(&std::collections::BTreeMap::from([("ask", *answer)]))
-            }
+            QueryOutcome::Boolean(answer) => crate::render_yaml(&AskYaml {
+                ask: *answer,
+                warnings: self.warnings.clone(),
+            }),
             QueryOutcome::Rows { variables, rows } => crate::render_yaml(&RowsYaml {
                 variables: variables.clone(),
                 count: rows.len(),
+                warnings: self.warnings.clone(),
                 rows: rows
                     .iter()
                     .map(|row| {
@@ -449,7 +694,7 @@ impl QueryAnswer {
     /// (`:element`, `label:Class`).
     pub fn to_table(&self) -> String {
         match &self.outcome {
-            QueryOutcome::Boolean(answer) => format!("{answer}\n"),
+            QueryOutcome::Boolean(answer) => format!("{answer}\n{}", self.warning_lines()),
             QueryOutcome::Rows { variables, rows } => {
                 let shown: Vec<Vec<String>> = rows
                     .iter()
@@ -489,9 +734,18 @@ impl QueryAnswer {
                     out.push_str(&line(row));
                 }
                 out.push_str(&format!("({} rows)\n", rows.len()));
+                out.push_str(&self.warning_lines());
                 out
             }
         }
+    }
+
+    /// The warnings as `warning: …` lines (empty when there are none).
+    pub fn warning_lines(&self) -> String {
+        self.warnings
+            .iter()
+            .map(|warning| format!("warning: {warning}\n"))
+            .collect()
     }
 
     /// `iri` as `prefix:local` under the longest matching namespace, else `<iri>`.
