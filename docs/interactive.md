@@ -47,7 +47,10 @@ gulliver> quit
 ```
 
 At a terminal you get history (up arrow) and Tab completion: command names,
-file paths, each command's flags (`view hospital.yaml --f<TAB>`), and
+file paths, **ids** (`view @ho<TAB>` completes from the library path — `schema:@`,
+`model:@` and `viewpoint:@` narrow it, and `--viewpoint`/`--schema` complete bare ids of
+their kind; only the library's index is read, never the files' contents beyond their
+headers, and `--library` entries typed on the line are honoured), each command's flags (`view hospital.yaml --f<TAB>`), and
 `--format`'s choices. `help <command>` lists a command's flags with a line on
 each.
 

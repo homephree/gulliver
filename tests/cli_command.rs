@@ -24,7 +24,7 @@ fn stdout(output: &Output) -> String {
 fn help_lists_every_command_from_the_table() {
     let out = stdout(&gulliver(&["--help"]));
     for word in [
-        "check", "schema", "model", "describe", "view", "convert", "list", "doc",
+        "check", "schema", "model", "describe", "view", "query", "convert", "list", "doc",
     ] {
         assert!(out.contains(word), "{word} missing from:\n{out}");
     }
@@ -117,4 +117,63 @@ fn list_ids_is_a_compact_catalogue() {
     let ids = stdout(&gulliver(&["list", "--ids", "--library", &lib]));
     assert!(ids.lines().all(|l| l.split(' ').count() == 2), "{ids}");
     assert!(ids.contains("schema archlang-lite\n") && ids.contains("model hospital-baseline\n"));
+}
+
+fn gulliver_with_stdin(args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gulliver"))
+        .args(args)
+        .env_remove("GULLIVER_LIBRARY")
+        .current_dir(scratch())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_query_can_be_piped_in_on_standard_input() {
+    let library = fixture_str("");
+    let out = gulliver_with_stdin(
+        &[
+            "query",
+            "@hospital-baseline",
+            "--library",
+            &library,
+            "--file",
+            "-",
+        ],
+        "SELECT ?e WHERE { ?e a default:Capability }",
+    );
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("#cap-integrated-record"), "{text}");
+}
+
+#[test]
+fn a_select_piped_to_view_chooses_what_is_drawn() {
+    let library = fixture_str("");
+    let out = gulliver_with_stdin(
+        &[
+            "view",
+            "@hospital-baseline",
+            "--library",
+            &library,
+            "--select-file",
+            "-",
+        ],
+        "SELECT ?e WHERE { ?e a default:Capability }",
+    );
+    let text = stdout(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("#cap-integrated-record"), "{text}");
+    assert!(!text.contains("#summary-service"), "{text}");
 }

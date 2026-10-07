@@ -45,6 +45,17 @@ account; `model/workspace/query.rs` the code). Decisions made while building it:
 
 `CONSTRUCT`/`DESCRIBE` are refused until something needs a graph out.
 
+Built alongside, because they follow from it:
+
+- **`view --select <sparql>` / `--select-file`** — a SELECT chooses which elements are drawn
+  (binding `?e`, else its first variable), with the other filters still applied. This is the
+  useful half of Roadmap 8c (SPARQL-based selection); `RawSelection.only` carries the set.
+- **`--file -` / `--select-file -` read the query from standard input** on the command line
+  only (`main.rs` rewrites the pair to `--sparql`/`--select`); at the REPL, stdin is the prompt.
+- **REPL Tab completion of ids** (`@…`, `kind:@…`, `--viewpoint`, `--schema`) from the library
+  *index*, cached for a few seconds. Every command still opens a fresh `Workspace` (reads each
+  selected file's header, ingests only the ids it needs): ~30 ms for a library of ~75 files.
+
 ## Revisions this makes to 10a/10b
 
 - **10a rules compile to SPARQL.** The fixed forms (`has`, `has_property`,

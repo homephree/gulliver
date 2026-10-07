@@ -102,13 +102,38 @@ fn run_interactive() {
 /// one-shot read of whatever file you point it at.
 struct GulliverHelper {
     filename_completer: FilenameCompleter,
+    /// The library's ids, read for `@id` completion: kept for a few seconds per set of
+    /// `--library` flags, so holding Tab does not re-read the library each time.
+    ids: std::cell::RefCell<Option<CachedIds>>,
 }
+
+/// The `--library` flags the ids were read for, when, and the `(kind, id)` pairs.
+type CachedIds = (Vec<String>, std::time::Instant, Vec<(String, String)>);
+
+/// How long the library's ids are trusted before they are read again.
+const IDS_TTL: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl GulliverHelper {
     fn new() -> Self {
         GulliverHelper {
             filename_completer: FilenameCompleter::new(),
+            ids: std::cell::RefCell::new(None),
         }
+    }
+
+    /// `(kind, id)` for everything the library path selects, given `--library` entries typed
+    /// on the line (else the project file's).
+    fn library_ids(&self, flags: Vec<String>) -> Vec<(String, String)> {
+        let mut cached = self.ids.borrow_mut();
+        if let Some((have, at, ids)) = cached.as_ref()
+            && *have == flags
+            && at.elapsed() < IDS_TTL
+        {
+            return ids.clone();
+        }
+        let ids = crate::library_ids(&flags);
+        *cached = Some((flags, std::time::Instant::now(), ids.clone()));
+        ids
     }
 }
 
@@ -124,6 +149,12 @@ impl Completer for GulliverHelper {
         let start = current_word_start(line, pos);
         let words_before: Vec<&str> = line[..start].split_whitespace().collect();
         let partial = &line[start..pos];
+
+        // `@id`, or `schema:@id` / `model:@id` / `viewpoint:@id`: complete from the library path.
+        if wants_path_completion(&words_before) && is_id_word(partial) {
+            let ids = self.library_ids(library_flags(line));
+            return Ok((start, id_candidates(&ids, partial)));
+        }
 
         if wants_path_completion(&words_before) {
             let (fname_start, pairs) = self.filename_completer.complete(line, pos, ctx)?;
@@ -155,6 +186,16 @@ impl Completer for GulliverHelper {
                             .map(|value| value.to_string())
                             .collect(),
                     )),
+                    // `--viewpoint <id>` and `--schema <id>` take a bare id of that kind.
+                    FlagValue::Text if matches!(flag.name, "--viewpoint" | "--schema") => {
+                        let kind = if flag.name == "--viewpoint" {
+                            "viewpoint"
+                        } else {
+                            "schema"
+                        };
+                        let ids = self.library_ids(library_flags(line));
+                        Ok((start, bare_ids_of_kind(&ids, kind, partial)))
+                    }
                     FlagValue::None | FlagValue::Text => Ok((start, Vec::new())),
                 };
             }
@@ -186,6 +227,56 @@ fn current_word_start(line: &str, pos: usize) -> usize {
         .rfind(char::is_whitespace)
         .map(|i| i + 1)
         .unwrap_or(0)
+}
+
+/// Whether `word` is (the start of) an id reference: `@…`, or a kind-qualified `schema:@…`.
+fn is_id_word(word: &str) -> bool {
+    word.starts_with('@')
+        || ["schema:@", "model:@", "viewpoint:@"].iter().any(|prefix| {
+            word.starts_with(prefix) || prefix.starts_with(word) && word.contains(':')
+        })
+}
+
+/// The `--library` entries typed anywhere on `line`.
+fn library_flags(line: &str) -> Vec<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words
+        .windows(2)
+        .filter(|pair| pair[0] == "--library")
+        .map(|pair| pair[1].trim_matches(['"', '\'']).to_string())
+        .collect()
+}
+
+/// Candidates for an id word: `@id` for every id whose name starts with what is typed (an id
+/// that is both a schema and a model appears once), or `kind:@id` when the word names a kind.
+fn id_candidates(ids: &[(String, String)], partial: &str) -> Vec<String> {
+    let (kind, typed) = match partial.split_once(":@") {
+        Some((kind, rest)) => (Some(kind), rest),
+        None => (None, partial.strip_prefix('@').unwrap_or("")),
+    };
+    let mut out: Vec<String> = ids
+        .iter()
+        .filter(|(k, id)| kind.is_none_or(|wanted| wanted == k) && id.starts_with(typed))
+        .map(|(_, id)| match kind {
+            Some(kind) => format!("{kind}:@{id}"),
+            None => format!("@{id}"),
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Bare ids of one kind starting with `partial`.
+fn bare_ids_of_kind(ids: &[(String, String)], kind: &str, partial: &str) -> Vec<String> {
+    let mut out: Vec<String> = ids
+        .iter()
+        .filter(|(k, id)| k == kind && id.starts_with(partial))
+        .map(|(_, id)| id.clone())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The word family to complete against for a given `words_before` state.
@@ -397,6 +488,64 @@ fn print_help(rest: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample_ids() -> Vec<(String, String)> {
+        [
+            ("model", "hospital"),
+            ("model", "hospital-epr"),
+            ("schema", "archlang"),
+            ("schema", "hospital"),
+            ("viewpoint", "ops-structure"),
+        ]
+        .iter()
+        .map(|(k, i)| (k.to_string(), i.to_string()))
+        .collect()
+    }
+
+    #[test]
+    fn at_completes_ids_from_the_library_once_each() {
+        assert!(is_id_word("@"));
+        assert_eq!(
+            id_candidates(&sample_ids(), "@hos"),
+            vec!["@hospital", "@hospital-epr"]
+        );
+        // `@` alone offers everything, an id that is a schema *and* a model once.
+        assert_eq!(id_candidates(&sample_ids(), "@").len(), 4);
+    }
+
+    #[test]
+    fn a_kind_prefix_narrows_to_that_kind() {
+        assert!(is_id_word("model:@h"));
+        assert_eq!(
+            id_candidates(&sample_ids(), "schema:@h"),
+            vec!["schema:@hospital"]
+        );
+        assert_eq!(
+            id_candidates(&sample_ids(), "viewpoint:@"),
+            vec!["viewpoint:@ops-structure"]
+        );
+        assert!(!is_id_word("hospital.yaml"));
+    }
+
+    #[test]
+    fn viewpoint_and_schema_flags_complete_bare_ids_of_their_kind() {
+        assert_eq!(
+            bare_ids_of_kind(&sample_ids(), "viewpoint", "ops"),
+            vec!["ops-structure"]
+        );
+        assert_eq!(
+            bare_ids_of_kind(&sample_ids(), "schema", ""),
+            vec!["archlang", "hospital"]
+        );
+    }
+
+    #[test]
+    fn library_flags_are_read_from_anywhere_on_the_line() {
+        assert_eq!(
+            library_flags("view @x --library lib/a --format table --library 'b'"),
+            vec!["lib/a", "b"]
+        );
+    }
 
     #[test]
     fn tokenize_splits_on_whitespace() {

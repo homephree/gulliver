@@ -54,9 +54,52 @@ fn main() -> ExitCode {
     }
 }
 
+/// `--file -` (query) and `--select-file -` (view) read the query from standard input, so one can
+/// be piped in: the pair becomes `--sparql <text>` / `--select <text>`. Command line only — at
+/// the REPL, standard input is the prompt.
+fn stdin_queries(args: &[String]) -> Result<Vec<String>, String> {
+    let is_dash = |i: usize| {
+        matches!(args[i].as_str(), "--file" | "--select-file")
+            && args.get(i + 1).is_some_and(|next| next == "-")
+    };
+    if !(0..args.len()).any(is_dash) {
+        return Ok(args.to_vec());
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+        .map_err(|e| format!("could not read the query from standard input: {e}"))?;
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        if is_dash(i) {
+            out.push(
+                if args[i] == "--file" {
+                    "--sparql"
+                } else {
+                    "--select"
+                }
+                .to_string(),
+            );
+            out.push(text.clone());
+            i += 2;
+        } else {
+            out.push(args[i].clone());
+            i += 1;
+        }
+    }
+    Ok(out)
+}
+
 /// Looks `args` up in the shared table, parses the rest of the line the way the
 /// REPL would, runs it, and prints what it produced.
 fn run_command(args: &[String]) -> ExitCode {
+    let args = match stdin_queries(args) {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let Some((spec, rest)) = command::lookup(&words) else {
         eprintln!(

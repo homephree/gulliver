@@ -284,6 +284,7 @@ gulliver view health-care.yaml                  # draws it + its imports (Phase 
 gulliver view health-care.yaml --own --type ApplicationComponent --format mermaid --no-type
 gulliver view @m --viewpoints                   # the viewpoints that apply to a model (or a schema), with what each would draw
 gulliver view @m --viewpoint ops-structure      # keep only what a saved viewpoint selects — see `gulliver doc viewpoints`
+gulliver view @m --select 'SELECT ?e WHERE { ?e a default:Risk }'   # a SPARQL SELECT chooses what is drawn (--select-file, `-` = stdin)
 gulliver view @m --format text --detail-property description   # list that property's values under each node
 gulliver query @m --sparql 'SELECT ?e WHERE { ?e a default:Capability }'   # SPARQL over the resolved view; --file, --own, --edges, --format yaml|csv|table — see `gulliver doc query`
 gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)

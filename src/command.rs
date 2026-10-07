@@ -118,6 +118,13 @@ pub struct ViewArgs {
     /// (e.g. `description`, `source`) — repeatable.
     #[serde(default)]
     pub detail_property: Vec<String>,
+    /// A SPARQL SELECT choosing which elements to draw: it binds `?e` (else its first variable)
+    /// to element IRIs and only those are kept. Give this or `select_file`.
+    #[serde(default)]
+    pub select: Option<String>,
+    /// A file holding the SELECT.
+    #[serde(default)]
+    pub select_file: Option<String>,
     /// A viewpoint id (a `*.viewpoint.yaml` on the library) — keep only what it
     /// selects, e.g. UAF's Operational Structure. Models only.
     #[serde(default)]
@@ -375,7 +382,8 @@ const QUERY_FLAGS: &[FlagSpec] = &[
         "--file",
         None,
         FlagValue::Path,
-        "A file holding the query. Give this or --sparql.",
+        "A file holding the query (on the command line, `-` reads it from standard input). Give \
+         this or --sparql.",
     ),
     flag(
         "--own",
@@ -443,6 +451,20 @@ const VIEW_FLAGS: &[FlagSpec] = &[
         FlagValue::Text,
         "A property whose values are listed under each node in the text format (e.g. \
          `description`) — repeatable.",
+    ),
+    flag(
+        "--select",
+        None,
+        FlagValue::Text,
+        "A SPARQL SELECT choosing which elements to draw: it binds `?e` (else its first variable) \
+         to element IRIs, and only those are kept. Other filters still apply. Give this or \
+         --select-file.",
+    ),
+    flag(
+        "--select-file",
+        None,
+        FlagValue::Path,
+        "A file holding the SELECT. On the command line `-` reads it from standard input.",
     ),
     flag(
         "--viewpoint",
@@ -587,7 +609,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         tool: "view",
         words: ["view"],
         usage: "view <target> [--own] [--library <entry>]... [--schema <id>]... [--viewpoint <id> | --viewpoints] [--type <type>]... [--focus <id>]... \
-                [--depth <n>] [--label-property <name>] [--detail-property <name>]... [--format text|dot|mermaid|html] \
+                [--depth <n>] [--label-property <name>] [--detail-property <name>]... [--select <sparql> | --select-file <path>] [--format text|dot|mermaid|html] \
                 [--no-type] [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
         description: "Draws a model — by default unioned with its whole resolved import closure \
@@ -845,6 +867,8 @@ impl Command {
                 depth,
                 label_property,
                 detail_property,
+                select,
+                select_file,
                 viewpoint,
                 list_viewpoints,
                 format,
@@ -865,6 +889,8 @@ impl Command {
                     depth,
                     label_property,
                     detail_properties: detail_property,
+                    select,
+                    select_file,
                     viewpoint,
                     list_viewpoints,
                     format,
@@ -1066,6 +1092,8 @@ fn view_from_words(args: &[&str]) -> Result<ViewArgs, ArgError> {
         depth: number("--depth")?,
         label_property: parsed.value("--label-property"),
         detail_property: parsed.values("--detail-property"),
+        select: parsed.value("--select"),
+        select_file: parsed.value("--select-file"),
         viewpoint: parsed.value("--viewpoint"),
         list_viewpoints: parsed.has("--viewpoints"),
         format: match parsed.value("--format") {

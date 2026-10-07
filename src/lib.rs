@@ -323,6 +323,29 @@ pub fn run_library_list(flags: &[String], ids_only: bool) -> Result<String, Diag
     Ok(render_yaml(&listing))
 }
 
+/// Every `(kind, id)` the library path selects — what Tab completion offers after `@`. Only the
+/// library's *index* is read (each file's header), nothing is compiled or ingested; a library
+/// that cannot be read simply offers nothing.
+pub fn library_ids(flags: &[String]) -> Vec<(String, String)> {
+    let Ok(cwd) = std::env::current_dir() else {
+        return Vec::new();
+    };
+    let request = model::library::LibraryRequest {
+        flags: flags.to_vec(),
+        root_file: None,
+        also: Vec::new(),
+    };
+    model::library::list(&request, &cwd)
+        .map(|listing| {
+            listing
+                .ids
+                .into_iter()
+                .map(|listed| (listed.kind.to_string(), listed.id))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Everything `view` takes besides the path — one value, shared by the
 /// CLI, the REPL and MCP.
 #[derive(Debug, Clone, Default)]
@@ -342,6 +365,12 @@ pub struct ViewOptions {
     pub label_property: Option<String>,
     /// Properties listed under each node in the text format (repeatable).
     pub detail_properties: Vec<String>,
+    /// A SPARQL SELECT that chooses which elements are drawn: it binds `?e` (else its first
+    /// variable) to element IRIs, and only those are kept (`docs/query.md`). Give this or
+    /// `select_file`.
+    pub select: Option<String>,
+    /// A file holding the SELECT.
+    pub select_file: Option<String>,
     /// A viewpoint id (`*.viewpoint.yaml` on the library): keep only what it
     /// selects. Applies to a model view.
     pub viewpoint: Option<String>,
@@ -408,13 +437,20 @@ pub(crate) fn render_view_once(
 ) -> Result<ViewRender, DiagnosticDocument> {
     let arg = path.to_string_lossy().into_owned();
     let mut opened = target::open(&arg, None, &options.library)?;
-    let raw = model::view::RawSelection {
+    let mut raw = model::view::RawSelection {
         types: options.types.clone(),
         focus: options.focus.clone(),
         depth: options.depth,
         label_property: options.label_property.clone(),
         detail_properties: options.detail_properties.clone(),
+        only: None,
     };
+    let select = query_text(
+        &options.select,
+        &options.select_file,
+        "--select",
+        "--select-file",
+    )?;
     let [(kind, id)] = opened.subjects.as_slice() else {
         return Err(single(format!(
             "{arg:?} names {} ids — view draws one at a time",
@@ -422,6 +458,16 @@ pub(crate) fn render_view_once(
         )));
     };
     let (kind, id) = (*kind, id.clone());
+    if let Some(text) = select {
+        raw.only = Some(element_iris(
+            &mut opened.workspace,
+            kind,
+            &id,
+            &options.schemas,
+            options.own,
+            text,
+        )?);
+    }
     if options.list_viewpoints {
         let listed = match kind {
             model::files::Kind::Model => opened
@@ -518,27 +564,75 @@ impl std::str::FromStr for QueryFormat {
     }
 }
 
+/// The query text given as text or as a file — at most one of them. `None` when neither is.
+fn query_text(
+    text: &Option<String>,
+    file: &Option<String>,
+    text_flag: &str,
+    file_flag: &str,
+) -> Result<Option<String>, DiagnosticDocument> {
+    match (text, file) {
+        (Some(_), Some(_)) => Err(single(format!(
+            "give the query as {text_flag} <text> or {file_flag} <path>, not both"
+        ))),
+        (Some(text), None) => Ok(Some(text.clone())),
+        (None, Some(file)) => std::fs::read_to_string(file)
+            .map(Some)
+            .map_err(|e| single(format!("could not read the query file {file}: {e}"))),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Runs the SELECT `sparql` over a target and returns the element IRIs it names: the `?e`
+/// column, or the first variable if there is no `?e`.
+fn element_iris(
+    workspace: &mut model::workspace::Workspace,
+    kind: model::files::Kind,
+    id: &str,
+    schemas: &[String],
+    own: bool,
+    sparql: String,
+) -> Result<std::collections::HashSet<String>, DiagnosticDocument> {
+    let answer = workspace.query_id(
+        kind,
+        id,
+        schemas,
+        &model::workspace::QueryRequest {
+            sparql,
+            own,
+            edges: false,
+        },
+    )?;
+    match answer.outcome {
+        model::workspace::QueryOutcome::Boolean(_) => Err(single(
+            "--select needs a SELECT that returns elements (an ASK answers yes or no)",
+        )),
+        model::workspace::QueryOutcome::Rows { variables, rows } => {
+            if variables.is_empty() {
+                return Err(single("--select's query selects no variables"));
+            }
+            let column = variables.iter().position(|v| v == "e").unwrap_or(0);
+            Ok(rows
+                .iter()
+                .filter_map(|row| match row.get(column) {
+                    Some(Some(model::workspace::Cell::Iri(iri))) => Some(iri.clone()),
+                    _ => None,
+                })
+                .collect())
+        }
+    }
+}
+
 /// Runs a SPARQL SELECT or ASK over the model or schema `path` names and renders
 /// the answer. See `docs/query.md`.
 pub fn run_query_command(
     path: &Path,
     options: &QueryOptions,
 ) -> Result<String, DiagnosticDocument> {
-    let sparql = match (&options.sparql, &options.file) {
-        (Some(_), Some(_)) => {
-            return Err(single(
-                "give the query as --sparql <text> or --file <path>, not both",
-            ));
-        }
-        (Some(text), None) => text.clone(),
-        (None, Some(file)) => std::fs::read_to_string(file)
-            .map_err(|e| single(format!("could not read the query file {file}: {e}")))?,
-        (None, None) => {
-            return Err(single(
-                "no query: give --sparql <text> or --file <path> (see `gulliver doc query`)",
-            ));
-        }
-    };
+    let sparql =
+        query_text(&options.sparql, &options.file, "--sparql", "--file")?.ok_or_else(|| {
+            single("no query: give --sparql <text> or --file <path> (see `gulliver doc query`)")
+        })?;
     let arg = path.to_string_lossy().into_owned();
     let mut opened = target::open(&arg, None, &options.library)?;
     let [(kind, id)] = opened.subjects.as_slice() else {

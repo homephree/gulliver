@@ -38,6 +38,8 @@ pub struct RawSelection {
     pub depth: Option<usize>,
     pub label_property: Option<String>,
     pub detail_properties: Vec<String>,
+    /// Keep only elements whose full IRI is in this set (a query's answer); `None` keeps all.
+    pub only: Option<HashSet<String>>,
 }
 
 /// What to draw, in terms already resolved to full IRIs — resolving a
@@ -60,6 +62,8 @@ pub struct Selection {
     pub label_property: Option<String>,
     /// Properties whose values are listed under each node (text format only).
     pub detail_properties: Vec<String>,
+    /// Keep only these elements (full IRIs) — what `--select` computes; `None` keeps all.
+    pub only: Option<HashSet<String>>,
     /// A viewpoint's selection, applied in addition to everything above: a
     /// node must satisfy both `type_iris` and the viewpoint's classes.
     pub viewpoint: Option<ViewpointFilter>,
@@ -199,6 +203,11 @@ pub fn extract(
         {
             continue;
         }
+        if let Some(only) = &selection.only
+            && !only.contains(id)
+        {
+            continue;
+        }
         nodes.insert(id.clone(), type_iri.clone());
     }
 
@@ -329,6 +338,9 @@ pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) 
             keep.extend(class_and_descendants(store, schema, type_iri));
         }
         classes.retain(|class| keep.contains(class));
+    }
+    if let Some(only) = &selection.only {
+        classes.retain(|class| only.contains(class));
     }
 
     let mut edges: Vec<(String, String, String, String)> = Vec::new();

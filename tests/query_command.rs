@@ -312,3 +312,61 @@ fn the_edge_graph_and_imports_are_known_names_too() {
     );
     assert!(missing.contains("base:no-such-thing"), "{missing}");
 }
+
+#[test]
+fn view_select_keeps_only_the_elements_a_query_names() {
+    use gulliver::{ViewOptions, run_view_command};
+    let draw = |select: Option<&str>| {
+        run_view_command(
+            Path::new("@hospital-baseline"),
+            &ViewOptions {
+                library: fx(),
+                select: select.map(str::to_string),
+                ..ViewOptions::default()
+            },
+        )
+        .unwrap()
+    };
+    let all = draw(None);
+    assert!(all.contains("#summary-service") && all.contains("#cap-integrated-record"));
+    let some = draw(Some("SELECT ?e WHERE { ?e a default:Capability }"));
+    assert!(some.contains("#cap-integrated-record"), "{some}");
+    assert!(!some.contains("#summary-service"), "{some}");
+    // The first variable is used when there is no `?e`.
+    let renamed = draw(Some("SELECT ?thing WHERE { ?thing a default:Capability }"));
+    assert!(renamed.contains("#cap-integrated-record"), "{renamed}");
+    assert!(!renamed.contains("#summary-service"), "{renamed}");
+}
+
+#[test]
+fn view_select_must_be_a_select_not_an_ask_and_not_both_text_and_file() {
+    use gulliver::{ViewOptions, run_view_command};
+    let error = |options: ViewOptions| {
+        run_view_command(Path::new("@hospital-baseline"), &options)
+            .expect_err("should fail")
+            .diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<String>()
+    };
+    let ask = error(ViewOptions {
+        library: fx(),
+        select: Some("ASK { ?s ?p ?o }".into()),
+        ..ViewOptions::default()
+    });
+    assert!(ask.contains("needs a SELECT"), "{ask}");
+    let both = error(ViewOptions {
+        library: fx(),
+        select: Some("SELECT ?e WHERE {}".into()),
+        select_file: Some("q.rq".into()),
+        ..ViewOptions::default()
+    });
+    assert!(both.contains("not both"), "{both}");
+}
+
+#[test]
+fn the_library_ids_are_what_tab_completion_offers() {
+    let ids = gulliver::library_ids(&fx());
+    assert!(ids.contains(&("model".to_string(), "hospital-baseline".to_string())));
+    assert!(ids.contains(&("schema".to_string(), "archlang-lite".to_string())));
+}

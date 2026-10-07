@@ -54,6 +54,7 @@ Retractions (`retract:`) are honoured: a retracted element isn't drawn.
 | `--type <T>` (repeatable) | keep only elements of type `T` **or a stereotype/subclass of it** (`ApplicationComponent` also keeps an `EPRSystem` that extends it) |
 | `--focus <id>` (repeatable) | start from these elements and walk outwards |
 | `--depth <n>` | with `--focus`, stop after `n` hops (cycles are fine) |
+| `--select <sparql>` / `--select-file <path>` | a SPARQL SELECT chooses which elements are drawn — see "Choosing elements with a query" below; `-` as the file reads standard input |
 | `--detail-property <name>` | (repeatable) list this property's values under each node in `--format text`, e.g. `description`, `source` |
 | `--label-property <name>` | label each node with this property's value (e.g. `name`) instead of its id |
 | `--no-type` | leave off the `«Type»` line above each node's name |
@@ -105,3 +106,22 @@ A `.ttl` model has no `schemas:` to resolve `--type`/`--focus` against, so
 those flags need a YAML model. `--schema <id>` (repeatable) names
 schemas for one, and `--library <entry>` says where ids are found, as with
 `gulliver model`.
+
+## Choosing elements with a query
+
+`--type` and `--focus` pick elements by kind and by neighbourhood; when neither says what you
+mean, a SPARQL query can:
+
+```
+gulliver view @my-model --select 'SELECT ?e WHERE { ?e a default:Risk }'
+gulliver view @my-model --select-file uncontrolled.rq --format mermaid
+echo 'SELECT ?e WHERE { ?r gul:source ?e ; a default:Exhibits }' | gulliver view @m --select-file -
+```
+
+The query is run over the same view (and with the same `--own`) as `gulliver query` — see
+`gulliver doc query` for prefixes and data shapes — and the elements it binds to **`?e`** (the
+first variable, if there is no `?e`) are the ones drawn, with the relationships between them.
+Everything else still applies on top: `--viewpoint`, `--type`, `--focus`, the format and label
+flags. Only IRIs count; a SELECT that returns nothing draws nothing, and an ASK is refused. On a
+schema the elements are classes. A saved query file works too, so the queries in a library can
+double as view selections.
