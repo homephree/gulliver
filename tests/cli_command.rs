@@ -177,3 +177,15 @@ fn a_select_piped_to_view_chooses_what_is_drawn() {
     assert!(text.contains("#cap-integrated-record"), "{text}");
     assert!(!text.contains("#summary-service"), "{text}");
 }
+
+#[test]
+fn a_schema_file_given_to_model_is_refused_with_a_hint_about_shell_globs() {
+    // `gulliver model @m --library *.yaml` unquoted: the shell hands over every matching file,
+    // and the schema among them lands as a second target of `model`.
+    let schema = fixture_str("archlang-lite.schema.yaml");
+    let out = gulliver(&["model", &schema]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(!out.status.success(), "{text}");
+    assert!(text.contains("named like a schema"), "{text}");
+    assert!(text.contains("--library '*.yaml'"), "{text}");
+}

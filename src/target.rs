@@ -83,6 +83,20 @@ pub fn open(
 ) -> Result<Opened, DiagnosticDocument> {
     match Target::parse(arg) {
         Target::File(path) => {
+            // The command says what it expects (`gulliver model`), the filename says what the
+            // file is: when they disagree, say so rather than parse a schema as a model.
+            if let (Some(wanted), Some(named)) = (hint, files::kind_of(&path))
+                && wanted != named
+            {
+                return Err(single(format!(
+                    "{arg:?} is named like a {named} (`*.{named}.*`), but this command expects a \
+                     {wanted}. Did you mean `gulliver {named} {arg}` (or just `gulliver check \
+                     {arg}`)? If it came from `--library *.yaml`, the shell expanded the glob into \
+                     several arguments: quote it, `--library '*.yaml'`",
+                    named = named.word(),
+                    wanted = wanted.word(),
+                )));
+            }
             let kind = hint.or_else(|| files::kind_of(&path)).unwrap_or_else(|| {
                 if looks_like_schema(&path) {
                     Kind::Schema

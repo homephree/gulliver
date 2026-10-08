@@ -112,7 +112,11 @@ gulliver schema @uaf-1-3 @archlang-lite             # several; one result each, 
 A file means the id it is a part of. `@id` needs the library to find it
 (`--library`, a `gulliver.yaml`, or `GULLIVER_LIBRARY`); an id that is both a
 schema and a model needs `schema:@id` or `model:@id`. Quote globs so the shell
-doesn't expand them first (an expanded list of files works too).
+doesn't expand them first (an expanded list of files works too as targets). That
+goes for `--library` as well: an unquoted `--library *.yaml` is expanded by the
+shell into `--library a.yaml b.yaml …`, and only the first file is the library's —
+the rest become extra targets (which is what `gulliver model` complains about when
+one is a schema). Write `--library '*.yaml'`.
 
 ## `--explain`
 
