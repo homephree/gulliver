@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 /// appear when a file is described — only what was actually authored
 /// round-trips.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelSource {
     pub id: String,
     /// Base IRI this model's own element/relationship ids are appended to.

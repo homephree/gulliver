@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 /// A schema file is one *part* of the schema named by `id` (see
 /// `dev_log/PHASE-9.md`): every file declaring the same id is unioned.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct SchemaSource {
     pub id: String,
     /// This schema's own base IRI — every class/relationship/enum it

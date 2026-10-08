@@ -156,6 +156,17 @@ fn check_reference_is_safe(
     diagnostics: &mut Vec<Diagnostic>,
     describe: impl FnOnce() -> String,
 ) {
+    // A bare name resolves against the default schema: with none, say so, rather than
+    // calling a perfectly good name an invalid identifier.
+    if default.is_empty() && !reference.contains(':') && is_valid_local_name(reference) {
+        diagnostics.push(Diagnostic::new(format!(
+            "{} is a bare name, but this model has no default schema to resolve it against — \
+             declare one with `schemas: [default:@<schema-id>]` (or qualify the name with a \
+             label: `label:{reference}`)",
+            describe()
+        )));
+        return;
+    }
     let (prefix, local) = split_qualified(reference, default);
     if !is_valid_label(prefix) || !is_valid_local_name(local) {
         diagnostics.push(Diagnostic::new(format!(

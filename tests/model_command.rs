@@ -267,3 +267,42 @@ fn a_relationship_written_under_elements_is_rejected_not_silently_dropped() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn a_misspelt_top_level_field_is_rejected_by_name_not_silently_ignored() {
+    // `schema:` for `schemas:` once vanished, and the model then failed with a baffling message.
+    let dir = scratch();
+    let model = write_in(
+        &dir,
+        "m.model.yaml",
+        "id: m\nschema: [default:@archlang-lite]\nelements:\n  - id: a\n    type: BusinessActor\n",
+    );
+    let diagnostics = gulliver::run_model_check_command(&model, &fx(), &[])
+        .expect_err("`schema` is not a model field");
+    let text = format!("{diagnostics:?}");
+    assert!(text.contains("unknown field `schema`"), "{text}");
+    assert!(
+        text.contains("schemas"),
+        "the expected fields are listed: {text}"
+    );
+}
+
+#[test]
+fn a_bare_type_with_no_default_schema_says_so_instead_of_calling_it_an_invalid_identifier() {
+    let dir = scratch();
+    let model = write_in(
+        &dir,
+        "m.model.yaml",
+        "id: m\nelements:\n  - id: a\n    type: BusinessActor\n",
+    );
+    let diagnostics = gulliver::run_model_check_command(&model, &fx(), &[])
+        .expect_err("a bare type needs a default schema");
+    let text = diagnostics
+        .diagnostics
+        .iter()
+        .map(|d| d.message.clone())
+        .collect::<String>();
+    assert!(text.contains("no default schema"), "{text}");
+    assert!(text.contains("default:@"), "{text}");
+    assert!(!text.contains("not a valid identifier"), "{text}");
+}

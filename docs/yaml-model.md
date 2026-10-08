@@ -60,6 +60,10 @@ id (`gulliver doc library`). Parts of one id:
 
 ## Top-level shape
 
+Only the fields below exist; an unknown one (`schema:` for `schemas:`, say) is rejected by name
+with the fields that do, never silently ignored. A bare `type:` needs a default schema —
+`schemas: [default:@<schema-id>]` — and `gulliver` says so if there is none.
+
 ```yaml
 id: <string>
 namespace: <IRI>                          # optional — derived from the id when left out
