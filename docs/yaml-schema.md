@@ -149,7 +149,7 @@ classes:
   - **`range`** — one of the built-in scalars `"string"`, `"integer"`,
     `"boolean"`, `"decimal"`, `"date"` (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`:
     sources often give only a year or a month) or `"datetime"`
-    (`YYYY-MM-DDThh:mm[:ss[.fff]]`, with an optional `Z` or `±hh:mm`); a bare
+    (a date as above, or `YYYY-MM-DDThh:mm[:ss[.fff]]` with an optional `Z` or `±hh:mm`); a bare
     name of another class or enum declared in this file
     (making this a reference-typed or enum-typed property); or a qualified
     `other:Name`, treated as a reference-typed property (there's no way yet

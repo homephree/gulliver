@@ -742,10 +742,11 @@ fn is_valid_date(text: &str) -> bool {
     (1..=longest).contains(&day.parse::<u32>().unwrap())
 }
 
-/// `YYYY-MM-DDThh:mm[:ss[.fff]]` with an optional `Z` or `±hh:mm`.
+/// A date (any precision `is_valid_date` allows), or `YYYY-MM-DDThh:mm[:ss[.fff]]` with an
+/// optional `Z` or `±hh:mm`.
 fn is_valid_datetime(text: &str) -> bool {
     let Some((date, time)) = text.split_once('T') else {
-        return false;
+        return is_valid_date(text);
     };
     if date.len() != 10 || !is_valid_date(date) {
         return false;

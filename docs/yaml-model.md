@@ -265,6 +265,19 @@ elements:
   elements with a `relationships:` entry instead when the link needs an identity
   of its own (it is a relationship type in the schema).
 
+- **`links`** (a top-level list, beside `elements:`) — the same link, for an element
+  that is *not* declared in this file: one in another part of the id, or in an import. It
+  is how a change set adds a fact about an inherited element.
+
+  ```yaml
+  links:
+    - {source: "core:ctl-isolation", property: mitigatingActualResource, target: new-building}
+  ```
+
+  `source` and `target` are ids (bare or `label:id`), `property` a schema property name
+  (bare, or `label:name`). A link has no identity of its own, so it cannot be retracted
+  by id; retracting its source element takes it away.
+
 ## Relationships
 
 ```yaml

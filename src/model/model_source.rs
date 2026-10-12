@@ -98,6 +98,24 @@ pub struct ModelSource {
     pub elements: Vec<ElementSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relationships: Vec<RelationshipSource>,
+    /// Element-valued property links added *to elements declared elsewhere*: another part
+    /// of this id, or an import. A link on an element declared in this file is written under
+    /// that element's `references:` instead. A link has no identity of its own, so it is
+    /// taken back only by retracting its source element.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<LinkSource>,
+}
+
+/// One `links:` entry: `source`'s `property` is `target`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkSource {
+    /// An element id: bare (this model's own namespace) or `label:id` (an import).
+    pub source: String,
+    /// A property name declared by the schema, bare (the default schema) or `label:name`.
+    pub property: String,
+    /// Same resolution rule as `source`.
+    pub target: String,
 }
 
 /// One `elements:` entry — an instance of a class declared under one of

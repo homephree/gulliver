@@ -61,7 +61,7 @@ fn well_formed_dates_decimals_and_references_check() {
     properties: {opened: ["2019-04"]}
   - id: u3
     type: Unit
-    properties: {opened: ["2020-02-29"]}
+    properties: {opened: ["2020-02-29"], stamp: ["2019-04"]}
 "#,
     )
     .expect("should conform");
@@ -72,7 +72,7 @@ fn malformed_dates_and_decimals_are_reported() {
     let message = check(
         r#"  - id: u1
     type: Unit
-    properties: {opened: ["2019-13"], stamp: ["2019-04-01"], cost: ["1,5"]}
+    properties: {opened: ["2019-13"], stamp: ["2019-04-01T25:00"], cost: ["1,5"]}
   - id: u2
     type: Unit
     properties: {opened: ["2019-02-29"]}
@@ -202,4 +202,41 @@ fn convert_to_json_refuses_several_files() {
     )
     .unwrap_err();
     assert!(error.diagnostics[0].message.contains("one document"));
+}
+
+#[test]
+fn a_link_adds_a_reference_to_an_element_declared_in_an_import() {
+    let (dir, library) = project("  - id: s1\n    type: Site\n  - id: u1\n    type: Unit\n");
+    write_in(
+        &dir,
+        "c.model.yaml",
+        "id: c\nschemas: [default:@t]\nimports: [base:@m]\nelements:\n  - id: s2\n    type: Site\n\
+         links:\n  - {source: \"base:u1\", property: at, target: s2}\n",
+    );
+    let out = run_query_command(
+        Path::new("@c"),
+        &QueryOptions {
+            library: library.clone(),
+            sparql: Some("SELECT ?u ?s WHERE { ?u default:at ?s }".to_string()),
+            format: QueryFormat::Csv,
+            ..QueryOptions::default()
+        },
+    )
+    .unwrap_or_else(|d| panic!("{d:?}"));
+    assert!(
+        out.contains("model/m#u1,") && out.contains("model/c#s2"),
+        "{out}"
+    );
+    // …and it is checked like any other reference: a Unit is not a Site.
+    write_in(
+        &dir,
+        "d.model.yaml",
+        "id: d\nschemas: [default:@t]\nimports: [base:@m]\n\
+         links:\n  - {source: \"base:u1\", property: at, target: \"base:u1\"}\n",
+    );
+    let message = run_check_command(Path::new("@d"), &library, &[]).unwrap_err();
+    assert!(
+        message.diagnostics[0].message.contains("expected one of"),
+        "{message:?}"
+    );
 }

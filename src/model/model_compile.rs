@@ -149,6 +149,24 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
         });
     }
 
+    for link in &source.links {
+        let describe = || format!("link {} -{}-> {}", link.source, link.property, link.target);
+        let (prefix, local) = split_qualified(&link.property, &source.default);
+        if !is_valid_label(prefix) || !is_valid_local_name(local) {
+            diagnostics.push(Diagnostic::new(format!(
+                "property {:?} in {} is not a valid identifier",
+                link.property,
+                describe()
+            )));
+        }
+        check_endpoint_is_safe(&link.source, &mut diagnostics, || {
+            format!("source {:?} in {}", link.source, describe())
+        });
+        check_endpoint_is_safe(&link.target, &mut diagnostics, || {
+            format!("target {:?} in {}", link.target, describe())
+        });
+    }
+
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -298,6 +316,18 @@ fn emit_turtle(source: &ModelSource) -> String {
         .unwrap();
     }
 
+    for link in &source.links {
+        let (prefix, local) = split_qualified(&link.property, &source.default);
+        let predicate = if source.prefixes.contains_key(prefix) {
+            format!("{prefix}:{local}")
+        } else {
+            format!("<gulliver:unresolved-type/{prefix}:{local}>")
+        };
+        let subject = resolved_endpoint(&link.source, &source.import_prefixes);
+        let object = resolved_endpoint(&link.target, &source.import_prefixes);
+        writeln!(out, "{subject} {predicate} {object} .").unwrap();
+    }
+
     out
 }
 
@@ -422,6 +452,7 @@ mod tests {
             retract: vec![],
             elements: vec![],
             relationships: vec![],
+            links: vec![],
         }
     }
 
