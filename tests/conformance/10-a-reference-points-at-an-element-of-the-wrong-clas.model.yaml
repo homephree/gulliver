@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a reference points at an element of the wrong class
+# SHACL: sh:class on a property
+id: case-10
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A]}, references: {at: [u1]}}

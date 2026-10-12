@@ -1,0 +1,9 @@
+# expect: violation
+# condition: a relationship ends at nothing
+# SHACL: sh:class under sh:or on gul:target (the target has no type)
+id: case-15
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A]}}
+relationships:
+  - {id: r1, type: Serves, source: u1, target: ghost}

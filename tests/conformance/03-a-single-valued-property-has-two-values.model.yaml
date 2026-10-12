@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a single-valued property has two values
+# SHACL: sh:maxCount
+id: case-03
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A, B]}}

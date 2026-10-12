@@ -315,7 +315,10 @@ no such form), so either syntax can be read *and* written.
 allowed), `datetime` and `decimal`; a model gives an element-valued property under
 `references:` (a direct triple, drawn by `view` as an edge, nameable in a viewpoint's
 `relationships:`); a class may be `abstract: true` (`gul:abstract`), and `check` rejects an
-element typed with one. Values stay plain strings in RDF and are parse-checked.
+element typed with one. Values stay plain strings in RDF; a typed scalar is checked with
+`sh:pattern` over `xsd:string`, so the compiled shapes are standard SHACL. Every condition has a
+case in `tests/conformance/` (checked by `cargo test --test conformance` and, through a real SHACL
+engine, by `tests/conformance/run_shacl.py`): a new kind of condition needs a case there.
 
 **Resolved (Phase 3):** there is no bare `model <path> --schema ...`
 command *for checking a schema against a model file list* — that's what

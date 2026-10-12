@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a boolean is not true or false
+# SHACL: sh:pattern (range boolean)
+id: case-05
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A], flag: ['maybe']}}

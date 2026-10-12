@@ -1,0 +1,27 @@
+# The schema every conformance case is checked against: one declaration for each kind of
+# condition a Gulliver schema can state. See README.md.
+id: conf
+classes:
+  - {name: Thing, abstract: true}
+  - name: Site
+    extends: Thing
+  - name: Unit
+    extends: Thing
+    properties:
+      - {name: label, range: string, required: true}
+      - {name: count, range: integer}
+      - {name: flag, range: boolean}
+      - {name: cost, range: decimal}
+      - {name: opened, range: date}
+      - {name: stamp, range: datetime}
+      - {name: status, range: Status}
+      - {name: at, range: Site}
+      - {name: tags, range: string, multivalued: true}
+  - name: Depot
+    extends: Unit
+    properties:
+      - {name: depotCode, range: string, required: true}
+relationships:
+  - {name: Serves, source: [Unit], target: [Site]}
+enums:
+  - {name: Status, values: [open, closed]}

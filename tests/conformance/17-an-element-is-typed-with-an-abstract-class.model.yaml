@@ -1,0 +1,7 @@
+# expect: violation
+# condition: an element is typed with an abstract class
+# SHACL: sh:not sh:hasValue on rdf:type
+id: case-17
+schemas: [default:@conf]
+elements:
+  - {id: x, type: Thing}

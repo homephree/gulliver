@@ -201,6 +201,17 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
 
     let default = source.default.as_str();
 
+    // Every typed node must be typed with a declared class. (The schema's own nodes are typed
+    // with these three, so the shape also holds when schema and data share a graph.)
+    writeln!(
+        out,
+        "gul:DeclaredTypeShape a sh:NodeShape ;\n    sh:targetSubjectsOf rdf:type ;\n    \
+         sh:property [ sh:path rdf:type ; sh:or ( [ sh:class rdfs:Class ] \
+         [ sh:in ( rdfs:Class sh:NodeShape gul:RelationshipType ) ] ) ; \
+         sh:message \"has a type that is not declared in any given schema\" ] .\n"
+    )
+    .unwrap();
+
     for class in &source.classes {
         let this_class = curie(default, &class.name);
         writeln!(out, "{this_class} a rdfs:Class .").unwrap();
@@ -232,6 +243,18 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
             "{this_class}Shape a sh:NodeShape ;\n    sh:targetClass {this_class}"
         )
         .unwrap();
+        if class.r#abstract {
+            write!(
+                out,
+                " ;\n    sh:property [ sh:path rdf:type ; sh:not [ sh:hasValue {this_class} ] ; \
+                 sh:message {} ]",
+                turtle_string_literal(&format!(
+                    "{} is abstract: use one of its concrete subclasses",
+                    class.name
+                ))
+            )
+            .unwrap();
+        }
         for property in &class.properties {
             write!(
                 out,
@@ -331,11 +354,14 @@ fn range_constraint(
 ) -> String {
     match range {
         "string" => "sh:datatype xsd:string".to_string(),
-        "integer" => "sh:datatype xsd:integer".to_string(),
-        "boolean" => "sh:datatype xsd:boolean".to_string(),
-        "date" => "sh:datatype xsd:date".to_string(),
-        "datetime" => "sh:datatype xsd:dateTime".to_string(),
-        "decimal" => "sh:datatype xsd:decimal".to_string(),
+        "integer" => text_pattern(INTEGER_PATTERN, "an integer"),
+        "boolean" => text_pattern(BOOLEAN_PATTERN, "a boolean (true or false)"),
+        "date" => text_pattern(DATE_PATTERN, "a date (YYYY, YYYY-MM or YYYY-MM-DD)"),
+        "datetime" => text_pattern(
+            DATETIME_PATTERN,
+            "a date, or a date and time (YYYY-MM-DDThh:mm[:ss][Z|+hh:mm])",
+        ),
+        "decimal" => text_pattern(DECIMAL_PATTERN, "a decimal number"),
         other => {
             let (prefix, local) = split_qualified(other, default);
             // A *local* name resolves to sh:in when it's a declared enum,
@@ -359,6 +385,24 @@ fn range_constraint(
             }
         }
     }
+}
+
+// A model's values are text, so a typed scalar is checked with `sh:pattern` over an
+// `xsd:string`: standard SHACL that any engine reads the same way (an `xsd:integer`
+// datatype would reject every value, since none is written as a typed literal). A day
+// that does not exist in its month (2019-02-30) is not caught.
+pub(crate) const INTEGER_PATTERN: &str = "^[+-]?[0-9]+$";
+pub(crate) const BOOLEAN_PATTERN: &str = "^(true|false)$";
+pub(crate) const DECIMAL_PATTERN: &str = "^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)$";
+pub(crate) const DATE_PATTERN: &str = "^[0-9]{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?)?$";
+pub(crate) const DATETIME_PATTERN: &str = "^[0-9]{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01])(T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?)?)?)?$";
+
+fn text_pattern(pattern: &str, meaning: &str) -> String {
+    format!(
+        "sh:datatype xsd:string ; sh:pattern {} ; sh:message {}",
+        turtle_string_literal(pattern),
+        turtle_string_literal(&format!("not {meaning}"))
+    )
 }
 
 fn is_builtin_range(range: &str) -> bool {

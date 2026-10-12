@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a decimal is malformed
+# SHACL: sh:pattern (range decimal)
+id: case-06
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A], cost: ['1,5']}}

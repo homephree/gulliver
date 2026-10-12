@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a date has month 13
+# SHACL: sh:pattern (range date)
+id: case-07
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A], opened: ['2019-13']}}

@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a reference points at nothing
+# SHACL: sh:class on a property (the target has no type)
+id: case-11
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A]}, references: {at: [ghost]}}

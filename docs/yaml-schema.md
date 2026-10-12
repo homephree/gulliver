@@ -293,3 +293,27 @@ turned out, or to save a `.ttl` copy — use `gulliver convert schema
 archlang-lite.schema.yaml` instead. `convert` only runs the up-front checks
 above (it never ingests or runs `check_schema`), so it can show you the RDF
 even for a file that wouldn't actually validate.
+
+## What each condition compiles to
+
+Every condition a schema can state is standard SHACL, so any SHACL engine reads the compiled
+shapes the same way (`gulliver convert schema`). Each has a case in `tests/conformance/`, run
+both through Gulliver's `check` and, by `tests/conformance/run_shacl.py`, through
+[pySHACL](https://pypi.org/project/pyshacl/).
+
+| In the schema | In SHACL |
+|---|---|
+| `required: true` | `sh:minCount 1` |
+| not `multivalued` | `sh:maxCount 1` |
+| `range: string` | `sh:datatype xsd:string` |
+| `range: integer`, `boolean`, `decimal`, `date`, `datetime` | `sh:datatype xsd:string` and an `sh:pattern` for the form (values are text) |
+| `range:` an enum | `sh:in` |
+| `range:` a class | `sh:class` |
+| `extends` | `rdfs:subClassOf`, and the parent's shapes reach the subclass through `sh:targetClass` |
+| relationship `source` / `target` | `sh:class` under `sh:or` on `gul:source` / `gul:target` |
+| `abstract: true` | `sh:not [ sh:hasValue <Class> ]` on `rdf:type` |
+| a type no schema declares | `gul:DeclaredTypeShape`: `rdf:type` must be an `rdfs:Class` |
+
+Not constraints, so not in SHACL: `package`, `description`, `value_descriptions` (annotations),
+and `imports` (which schemas are loaded together). A day that does not exist in its month
+(`2019-02-30`) is not caught: a pattern cannot count days.

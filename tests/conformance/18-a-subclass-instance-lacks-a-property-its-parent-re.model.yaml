@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a subclass instance lacks a property its parent requires
+# SHACL: sh:minCount inherited through sh:targetClass
+id: case-18
+schemas: [default:@conf]
+elements:
+  - {id: d1, type: Depot, properties: {depotCode: [D]}}

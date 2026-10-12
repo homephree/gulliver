@@ -492,6 +492,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oxigraph",
+ "regex",
  "rmcp",
  "rustyline",
  "serde",

@@ -1,0 +1,7 @@
+# expect: ok
+# condition: a subclass instance with its own and inherited properties
+# SHACL: sh:targetClass over rdfs:subClassOf
+id: case-01
+schemas: [default:@conf]
+elements:
+  - {id: d1, type: Depot, properties: {label: [A], depotCode: [D]}}

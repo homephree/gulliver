@@ -1,0 +1,9 @@
+# expect: ok
+# condition: a conforming model
+# SHACL: (all of them)
+id: case-00
+schemas: [default:@conf]
+elements:
+  - {id: s1, type: Site}
+  - {id: u1, type: Unit, properties: {label: [A], count: ['3'], flag: ['true'], cost: ['1.5'], opened: ['2019'], stamp: ['2019-04-01T10:00:00Z'], status: [open], tags: [x, y]}, references: {at: [s1]}}
+  - {id: u2, type: Unit, properties: {label: [B], opened: ['2019-04'], stamp: ['2019-04-01']}}

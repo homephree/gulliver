@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a datetime has hour 25
+# SHACL: sh:pattern (range datetime)
+id: case-08
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A], stamp: ['2019-04-01T25:00']}}

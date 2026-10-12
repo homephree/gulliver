@@ -1,0 +1,7 @@
+# expect: violation
+# condition: text is given where a reference belongs
+# SHACL: sh:class on a property (a literal has no class)
+id: case-12
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A], at: [somewhere]}}

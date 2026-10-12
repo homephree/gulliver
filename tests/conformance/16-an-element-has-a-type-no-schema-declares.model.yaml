@@ -1,0 +1,7 @@
+# expect: violation
+# condition: an element has a type no schema declares
+# SHACL: gul:DeclaredTypeShape (sh:class rdfs:Class on rdf:type)
+id: case-16
+schemas: [default:@conf]
+elements:
+  - {id: x, type: Ghost}

@@ -37,6 +37,8 @@ const SH_MIN_COUNT: &str = "http://www.w3.org/ns/shacl#minCount";
 const SH_MAX_COUNT: &str = "http://www.w3.org/ns/shacl#maxCount";
 const SH_DATATYPE: &str = "http://www.w3.org/ns/shacl#datatype";
 const SH_IN: &str = "http://www.w3.org/ns/shacl#in";
+const SH_PATTERN: &str = "http://www.w3.org/ns/shacl#pattern";
+const SH_MESSAGE: &str = "http://www.w3.org/ns/shacl#message";
 const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
 const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 const XSD_DATE: &str = "http://www.w3.org/2001/XMLSchema#date";
@@ -593,6 +595,18 @@ fn check_property_shape(
                 .cloned(),
         );
     }
+    let pattern = objects_for(store, shapes, property_shape, SH_PATTERN)
+        .into_iter()
+        .find_map(|t| match t {
+            Term::Literal(l) => regex::Regex::new(l.value()).ok(),
+            _ => None,
+        });
+    let message = objects_for(store, shapes, property_shape, SH_MESSAGE)
+        .into_iter()
+        .find_map(|t| match t {
+            Term::Literal(l) => Some(l.value().to_string()),
+            _ => None,
+        });
     let permitted_values = objects_for(store, shapes, property_shape, SH_IN)
         .into_iter()
         .next()
@@ -601,6 +615,15 @@ fn check_property_shape(
     for value in &values {
         if let Some(datatype_iri) = &datatype {
             check_datatype(datatype_iri, value, &path_iri, focus_label, diagnostics);
+        }
+        if let (Some(pattern), Term::Literal(literal)) = (&pattern, value)
+            && !pattern.is_match(literal.value())
+        {
+            diagnostics.push(Diagnostic::new(format!(
+                "{focus_label} value {:?} for {path_iri} is {}",
+                literal.value(),
+                message.as_deref().unwrap_or("not in the required form")
+            )));
         }
         if !allowed_classes.is_empty() {
             check_value_class(
@@ -960,6 +983,7 @@ fn check_class_refs(
 ) {
     for class_ref in objects_for(store, vocab, subject, SH_CLASS) {
         if let Term::NamedNode(class_ref) = &class_ref
+            && class_ref.as_str() != RDFS_CLASS
             && !known_classes.contains(class_ref.as_str())
         {
             diagnostics.push(Diagnostic::new(format!(

@@ -1,0 +1,7 @@
+# expect: violation
+# condition: a value is not one the enum allows
+# SHACL: sh:in
+id: case-09
+schemas: [default:@conf]
+elements:
+  - {id: u1, type: Unit, properties: {label: [A], status: [pending]}}

@@ -1,0 +1,9 @@
+# expect: violation
+# condition: a relationship starts at the wrong class
+# SHACL: sh:class under sh:or on gul:source
+id: case-13
+schemas: [default:@conf]
+elements:
+  - {id: s1, type: Site}
+relationships:
+  - {id: r1, type: Serves, source: s1, target: s1}
