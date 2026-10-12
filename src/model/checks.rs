@@ -39,6 +39,10 @@ const SH_DATATYPE: &str = "http://www.w3.org/ns/shacl#datatype";
 const SH_IN: &str = "http://www.w3.org/ns/shacl#in";
 const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
 const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+const XSD_DATE: &str = "http://www.w3.org/2001/XMLSchema#date";
+const XSD_DATETIME: &str = "http://www.w3.org/2001/XMLSchema#dateTime";
+const XSD_DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
+const GUL_ABSTRACT: &str = "https://gulliver.dev/ns#abstract";
 /// The placeholder IRI prefix `model_compile` emits for a `label:id`
 /// endpoint whose label the model doesn't declare.
 pub(crate) const UNRESOLVED_MODEL_REF: &str = "gulliver:unresolved-model-ref/";
@@ -335,6 +339,44 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
         }
     }
 
+    // An abstract class only groups: an element must be typed with a concrete subclass.
+    let abstract_classes: HashSet<String> = shapes
+        .pairs_for_predicate(store, GUL_ABSTRACT)
+        .into_iter()
+        .filter_map(|(subject, object)| match (subject, object) {
+            (NamedOrBlankNode::NamedNode(s), Term::Literal(l)) if l.value() == "true" => {
+                Some(s.as_str().to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    for (subject, type_iri) in &instances {
+        if abstract_classes.contains(type_iri) {
+            let local = |iri: &str| iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
+            let mut concrete: Vec<String> = class_and_descendants(store, shapes, type_iri)
+                .into_iter()
+                .filter(|c| !abstract_classes.contains(c))
+                .map(|c| local(&c))
+                .collect();
+            concrete.sort();
+            let shown = concrete
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = if concrete.len() > 8 {
+                format!(", … ({} in all)", concrete.len())
+            } else {
+                String::new()
+            };
+            diagnostics.push(Diagnostic::new(format!(
+                "{subject} is typed {}, which is abstract: use a concrete subclass ({shown}{more})",
+                local(type_iri)
+            )));
+        }
+    }
+
     // Counted over *distinct subjects*, not `(subject, type)` pairs: a node
     // may legitimately carry more than one type (a stereotype is an extra
     // `rdf:type`), and such a node is still one element.
@@ -404,6 +446,31 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
         relationship_count,
         diagnostics,
     }
+}
+
+/// The element-valued properties a schema declares: every property shape whose value
+/// must be an instance of a class (`sh:class` directly on the property, as opposed to a
+/// relationship end, which is an `sh:or`). Their model triples link two elements, so a
+/// view draws them like relationships.
+pub(crate) fn reference_properties(store: &Store, shapes: &GraphView) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for shape in subjects_of_type(store, shapes, SH_NODE_SHAPE) {
+        let shape_node = NamedOrBlankNode::NamedNode(nn(&shape));
+        for property_shape in objects_for(store, shapes, &shape_node, SH_PROPERTY) {
+            let Some(node) = as_subject(&property_shape) else {
+                continue;
+            };
+            if objects_for(store, shapes, &node, SH_CLASS).is_empty() {
+                continue;
+            }
+            out.extend(
+                objects_for(store, shapes, &node, SH_PATH)
+                    .into_iter()
+                    .filter_map(|t| as_named_node_string(&t)),
+            );
+        }
+    }
+    out
 }
 
 /// The classes a relationship type permits at each end, read from its shape:
@@ -628,6 +695,9 @@ fn check_datatype(
     let parses = match datatype_iri {
         XSD_INTEGER => literal.value().parse::<i64>().is_ok(),
         XSD_BOOLEAN => literal.value().parse::<bool>().is_ok(),
+        XSD_DATE => is_valid_date(literal.value()),
+        XSD_DATETIME => is_valid_datetime(literal.value()),
+        XSD_DECIMAL => is_valid_decimal(literal.value()),
         _ => true, // xsd:string (or anything else) — any literal text is valid
     };
     if !parses {
@@ -636,6 +706,95 @@ fn check_datatype(
             literal.value()
         )));
     }
+}
+
+/// `YYYY`, `YYYY-MM` or `YYYY-MM-DD` (ISO 8601 calendar date, reduced precision allowed:
+/// sources often give only a year or a month).
+fn is_valid_date(text: &str) -> bool {
+    let mut parts = text.split('-');
+    let (Some(year), month, day, None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(year, 4) {
+        return false;
+    }
+    let Some(month) = month else { return true };
+    if !digits(month, 2) {
+        return false;
+    }
+    let (y, m): (u32, u32) = (year.parse().unwrap(), month.parse().unwrap());
+    if !(1..=12).contains(&m) {
+        return false;
+    }
+    let Some(day) = day else { return true };
+    if !digits(day, 2) {
+        return false;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let longest = match m {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    (1..=longest).contains(&day.parse::<u32>().unwrap())
+}
+
+/// `YYYY-MM-DDThh:mm[:ss[.fff]]` with an optional `Z` or `±hh:mm`.
+fn is_valid_datetime(text: &str) -> bool {
+    let Some((date, time)) = text.split_once('T') else {
+        return false;
+    };
+    if date.len() != 10 || !is_valid_date(date) {
+        return false;
+    }
+    let (clock, zone) = match time.find(['Z', '+', '-']) {
+        Some(at) => time.split_at(at),
+        None => (time, ""),
+    };
+    let zone_ok = match zone {
+        "" | "Z" => true,
+        z => {
+            let b = z.as_bytes();
+            z.len() == 6
+                && b[3] == b':'
+                && z[1..3].bytes().all(|c| c.is_ascii_digit())
+                && z[4..].bytes().all(|c| c.is_ascii_digit())
+                && z[1..3].parse::<u32>().unwrap() < 24
+                && z[4..].parse::<u32>().unwrap() < 60
+        }
+    };
+    let mut fields = clock.split(':');
+    let (Some(h), Some(m), seconds, None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    let two = |s: &str, max: u32| {
+        s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u32>().unwrap() <= max
+    };
+    let seconds_ok = match seconds {
+        None => true,
+        Some(sec) => {
+            let (whole, frac) = sec
+                .split_once('.')
+                .map_or((sec, None), |(w, f)| (w, Some(f)));
+            two(whole, 59)
+                && frac.is_none_or(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
+        }
+    };
+    zone_ok && two(h, 23) && two(m, 59) && seconds_ok
+}
+
+/// An optionally signed decimal number: `12`, `-3.50`, `.5`.
+fn is_valid_decimal(text: &str) -> bool {
+    let body = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (whole, frac) = body.split_once('.').map_or((body, ""), |(w, f)| (w, f));
+    (!whole.is_empty() || !frac.is_empty())
+        && whole.bytes().all(|b| b.is_ascii_digit())
+        && frac.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Checks one value against an `allowed` class list — a value that isn't a

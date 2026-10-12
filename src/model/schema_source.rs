@@ -35,7 +35,7 @@ pub struct SchemaSource {
     /// The label is this file's own local name for that id: `extends:
     /// arch:Node` reaches the entry labelled `arch`. Scope is explicit and
     /// not transitive; the check still sees the whole closure.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<String>,
     /// Derived by the workspace before compiling (never read from YAML):
     /// `label -> namespace` for this schema's own declarations (the
@@ -46,11 +46,11 @@ pub struct SchemaSource {
     pub prefixes: BTreeMap<String, String>,
     #[serde(skip)]
     pub default: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<ClassSource>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relationships: Vec<RelationshipSource>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<EnumSource>,
 }
 
@@ -69,6 +69,12 @@ pub struct ClassSource {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub extends: Vec<String>,
+    /// A grouping class that is never the type of an element itself: elements are
+    /// instances of its concrete subclasses. `check` reports an element typed with
+    /// an abstract class. Compiled to `gul:abstract true`; RDF and SHACL have no
+    /// such notion of their own.
+    #[serde(default, rename = "abstract", skip_serializing_if = "is_false")]
+    pub r#abstract: bool,
     /// Where this class sits in its source's own organisation — free text,
     /// conventionally `Domain::View` (UAF's `Operational::Structure`).
     /// Compiled to `gul:package`, which `view` templates can select on.
@@ -78,7 +84,7 @@ pub struct ClassSource {
     /// (`sh:description` on a property) and never checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<PropertySource>,
 }
 
@@ -87,12 +93,13 @@ pub struct ClassSource {
 #[serde(deny_unknown_fields)]
 pub struct PropertySource {
     pub name: String,
-    /// `"string"`, `"integer"`, `"boolean"`, or the name of a class/enum
-    /// declared elsewhere in this schema.
+    /// `"string"`, `"integer"`, `"boolean"`, `"decimal"`, `"date"` (`YYYY`,
+    /// `YYYY-MM` or `YYYY-MM-DD`), `"datetime"` (`YYYY-MM-DDThh:mm[:ss][Z|±hh:mm]`),
+    /// or the name of a class/enum declared elsewhere in this schema.
     pub range: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub required: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub multivalued: bool,
     /// What this is, in prose — documentation only; compiled to `rdfs:comment`
     /// (`sh:description` on a property) and never checked.
@@ -128,6 +135,10 @@ pub struct EnumSource {
     /// (`sh:description` on a property) and never checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Accepts `field: Name` or `field: [Name, Other]`.

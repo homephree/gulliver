@@ -117,9 +117,10 @@ impl Workspace {
         let mut relationships: HashSet<String> = HashSet::new();
         for name in merged.relationships.iter().flatten() {
             let iri = resolve(name, "relationship type")?;
-            if !vocabulary.relationships.contains(&iri) {
+            if !vocabulary.relationships.contains(&iri) && !vocabulary.references.contains(&iri) {
                 return Err(single(format!(
-                    "viewpoint {id:?}: relationship type {name:?} is not declared in its schemas"
+                    "viewpoint {id:?}: relationship type {name:?} is not declared in its schemas \
+                     (nor is it an element-valued property)"
                 )));
             }
             relationships.insert(iri);

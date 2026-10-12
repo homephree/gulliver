@@ -203,6 +203,9 @@ pub struct ConvertArgs {
     /// Where to find an `@id` or glob's files — see `check`'s `library`.
     #[serde(default)]
     pub library: Vec<String>,
+    /// `"ttl"` (default), `"yaml"` or `"json"`: the syntax to write.
+    #[serde(default)]
+    pub to: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -361,6 +364,16 @@ const MODEL_FLAGS: &[FlagSpec] = &[
     EXPLAIN_FLAG,
 ];
 const LIBRARY_ONLY: &[FlagSpec] = &[LIBRARY_FLAG];
+const CONVERT_FLAGS: &[FlagSpec] = &[
+    flag(
+        "--to",
+        None,
+        FlagValue::Text,
+        "The syntax to write: `ttl` (default; the compiled RDF + SHACL), or `yaml` / `json` \
+         to rewrite the same document in the other syntax (comments are not kept).",
+    ),
+    LIBRARY_FLAG,
+];
 const LIST_FLAGS: &[FlagSpec] = &[
     flag(
         "--ids",
@@ -665,16 +678,17 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "convert",
         words: ["convert"],
-        usage: "convert schema|model <path> [--library <entry>]...",
+        usage: "convert schema|model <path> [--to ttl|yaml|json] [--library <entry>]...",
         args: ConvertArgs,
         description: "Compiles a schema or model to Turtle text, without ingesting or \
-                      validating it — the RDF + SHACL that checking reads. `@id` or a glob \
-                      converts each part in turn.",
-        flags: LIBRARY_ONLY,
+                      validating it — the RDF + SHACL that checking reads. `--to yaml` or \
+                      `--to json` instead rewrites the same document in the other syntax. \
+                      `@id` or a glob converts each part in turn.",
+        flags: CONVERT_FLAGS,
         takes_path: false,
         mcp: true,
         from_words: |args| {
-            let parsed = parse_line(LIBRARY_ONLY, args)?;
+            let parsed = parse_line(CONVERT_FLAGS, args)?;
             let [kind, path] = parsed.positionals.as_slice() else {
                 return Err(ArgError::Usage);
             };
@@ -685,6 +699,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 kind: kind.clone(),
                 path: path.clone(),
                 library: parsed.values("--library"),
+                to: parsed.value("--to"),
             }))
         },
         from_json: |value| json(value).map(Command::Convert),
@@ -931,8 +946,19 @@ impl Command {
                 kind,
                 path,
                 library,
+                to,
             }) => kind_of_word(&kind)
-                .and_then(|kind| crate::run_convert_target(Path::new(&path), kind, &library))
+                .and_then(|kind| {
+                    let to = match to.as_deref() {
+                        Some(name) => name.parse().map_err(|message: String| {
+                            crate::diagnostic::DiagnosticDocument::from_iter([
+                                crate::diagnostic::Diagnostic::new(message),
+                            ])
+                        })?,
+                        None => crate::ConvertTo::default(),
+                    };
+                    crate::run_convert_target_as(Path::new(&path), kind, &library, to)
+                })
                 .map(Output)
                 .map_err(failed),
             Command::List(ListArgs { library, ids }) => crate::run_library_list(&library, ids)

@@ -47,7 +47,7 @@ pub struct ModelSource {
     /// `fhir`. A label maps to exactly one id. These schemas are also what
     /// the model is checked against. Resolved through the library path; see
     /// `dev_log/PHASE-9.md`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schemas: Vec<String>,
     /// Derived from `schemas` by the workspace before compiling (never read
     /// from YAML): `label -> schema namespace`, and the label standing for
@@ -64,7 +64,7 @@ pub struct ModelSource {
     /// local name for that one id: `target: hosp:summary-service` reaches the
     /// import labelled `hosp`. Scope is explicit and not transitive. A bare
     /// reference means this model's own id (all its parts).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<String>,
     /// Derived from `imports` by the workspace before compiling:
     /// `label -> that id's namespace`. `#[serde(skip)]` for the same reason
@@ -79,7 +79,7 @@ pub struct ModelSource {
     /// built by hand or by a future REPL export can say how it came to be,
     /// alongside the `imports`/`retract` that say what it actually is. See
     /// `dev_log/PHASE-5.md`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<String>,
     /// Element or relationship ids, from this model's own resolved import
     /// closure, whose triples should be excluded from the view before
@@ -92,11 +92,11 @@ pub struct ModelSource {
     /// entry's own namespace instead — see that field's doc comment).
     /// Optional, defaults to `[]`: a model with nothing retracted is
     /// exactly today's ordinary model, unchanged.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retract: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<ElementSource>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relationships: Vec<RelationshipSource>,
 }
 
@@ -113,8 +113,14 @@ pub struct ElementSource {
     /// *some* IRI).
     #[serde(rename = "type")]
     pub type_name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, Vec<String>>,
+    /// Properties whose value is another element: property name -> ids (a bare id
+    /// in this model, or `label:id` from an import). The schema declares such a
+    /// property with a class as its `range`. Emitted as a direct triple to the
+    /// element, not as a literal, so a query follows it without a relationship node.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub references: BTreeMap<String, Vec<String>>,
 }
 
 /// One `relationships:` entry — an instance of a relationship type declared

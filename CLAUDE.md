@@ -307,6 +307,16 @@ outcome, so it doesn't belong behind an output-format flag on `schema`/
 noun) is what let `schema`/`model` become flat, flag-only commands with
 no clap ambiguity between a bare path and a subcommand keyword.
 
+`convert --to yaml|json` is the exception to "output is Turtle": it rewrites the same
+schema/model/viewpoint document in the other syntax (comments are lost; a Turtle source has
+no such form), so either syntax can be read *and* written.
+
+**Typed values (this phase):** schema property ranges also include `date` (reduced precision
+allowed), `datetime` and `decimal`; a model gives an element-valued property under
+`references:` (a direct triple, drawn by `view` as an edge, nameable in a viewpoint's
+`relationships:`); a class may be `abstract: true` (`gul:abstract`), and `check` rejects an
+element typed with one. Values stay plain strings in RDF and are parse-checked.
+
 **Resolved (Phase 3):** there is no bare `model <path> --schema ...`
 command *for checking a schema against a model file list* — that's what
 `model check` used to mean before the "tidy up" pass below collapsed it

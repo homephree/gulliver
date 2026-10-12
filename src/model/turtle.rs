@@ -208,6 +208,9 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
             let parent_ref = reference_turtle(parent, &source.prefixes, default);
             writeln!(out, "{this_class} rdfs:subClassOf {parent_ref} .").unwrap();
         }
+        if class.r#abstract {
+            writeln!(out, "{this_class} gul:abstract true .").unwrap();
+        }
         if let Some(package) = &class.package {
             writeln!(
                 out,
@@ -330,6 +333,9 @@ fn range_constraint(
         "string" => "sh:datatype xsd:string".to_string(),
         "integer" => "sh:datatype xsd:integer".to_string(),
         "boolean" => "sh:datatype xsd:boolean".to_string(),
+        "date" => "sh:datatype xsd:date".to_string(),
+        "datetime" => "sh:datatype xsd:dateTime".to_string(),
+        "decimal" => "sh:datatype xsd:decimal".to_string(),
         other => {
             let (prefix, local) = split_qualified(other, default);
             // A *local* name resolves to sh:in when it's a declared enum,
@@ -356,7 +362,10 @@ fn range_constraint(
 }
 
 fn is_builtin_range(range: &str) -> bool {
-    matches!(range, "string" | "integer" | "boolean")
+    matches!(
+        range,
+        "string" | "integer" | "boolean" | "date" | "datetime" | "decimal"
+    )
 }
 
 pub(crate) fn is_valid_local_name(name: &str) -> bool {
@@ -422,6 +431,7 @@ mod tests {
         let mut source = base_source();
         source.classes = vec![
             ClassSource {
+                r#abstract: false,
                 name: "Capability".to_string(),
                 extends: vec![],
                 package: None,
@@ -429,6 +439,7 @@ mod tests {
                 properties: vec![],
             },
             ClassSource {
+                r#abstract: false,
                 name: "BusinessActor".to_string(),
                 extends: vec![],
                 package: None,
@@ -462,6 +473,7 @@ mod tests {
         let mut source = base_source();
         source.classes = vec![
             ClassSource {
+                r#abstract: false,
                 name: "Capability".to_string(),
                 extends: vec![],
                 package: None,
@@ -469,6 +481,7 @@ mod tests {
                 properties: vec![],
             },
             ClassSource {
+                r#abstract: false,
                 name: "Capability".to_string(),
                 extends: vec![],
                 package: None,
@@ -484,6 +497,7 @@ mod tests {
     fn a_description_compiles_to_a_comment_and_changes_nothing_else() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
+            r#abstract: false,
             name: "Thing".to_string(),
             extends: vec![],
             package: None,
@@ -526,6 +540,7 @@ mod tests {
     fn an_undeclared_extends_target_compiles_and_is_left_to_check_schema() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
+            r#abstract: false,
             name: "ApplicationComponent".to_string(),
             extends: vec!["Nonexistent".to_string()],
             package: None,
@@ -540,6 +555,7 @@ mod tests {
     fn extends_may_name_several_parents_and_a_package_is_recorded() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
+            r#abstract: false,
             name: "Both".to_string(),
             extends: vec!["A".to_string(), "B".to_string()],
             package: Some("Operational::Structure".to_string()),
@@ -584,6 +600,7 @@ mod tests {
     fn an_unsafe_reference_is_still_rejected() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
+            r#abstract: false,
             name: "A".to_string(),
             extends: vec!["not valid".to_string()],
             package: None,
@@ -602,6 +619,7 @@ mod tests {
     fn accumulates_multiple_diagnostics() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
+            r#abstract: false,
             name: "bad name".to_string(),
             extends: vec![],
             package: None,
@@ -617,6 +635,7 @@ mod tests {
         let diagnostics = compile_to_turtle(&source).unwrap_err();
         assert!(!diagnostics.is_empty());
         source.classes.push(ClassSource {
+            r#abstract: false,
             name: "worse name".to_string(),
             extends: vec![],
             package: None,
@@ -645,6 +664,7 @@ mod tests {
             .prefixes
             .insert("fhir".to_string(), "https://example.org/fhir#".to_string());
         source.classes = vec![ClassSource {
+            r#abstract: false,
             name: "LocalRecord".to_string(),
             extends: vec!["fhir:Patient".to_string()],
             package: None,
@@ -659,6 +679,7 @@ mod tests {
     fn undeclared_prefix_reference_defers_with_a_placeholder() {
         let mut source = base_source();
         source.classes = vec![ClassSource {
+            r#abstract: false,
             name: "LocalRecord".to_string(),
             extends: vec!["ghost:Patient".to_string()],
             package: None,

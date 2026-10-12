@@ -239,14 +239,31 @@ elements:
   enforced, checked when you run `model check`, not duplicated here.
 
   **Values are always strings.** A property whose schema `range` is
-  `integer` or `boolean` is still written as a string (e.g. `count: ["3"]`)
-  — `model check` parses it back and reports a violation if it doesn't
-  parse as that type. A property whose schema `range` is another *class*
-  (a reference-typed property) isn't populated this way at all in the
-  current version — connect two elements with a `relationships:` entry
-  instead (see below). Declaring such a property as `required` in the
-  schema and never providing it will correctly report a missing-value
-  violation; there's no way yet to satisfy it from a model file directly.
+  `integer`, `boolean`, `decimal`, `date` or `datetime` is still written as a
+  string (e.g. `count: ["3"]`, `opened: ["2019-04"]`) — `model check` parses
+  it back and reports a violation if it doesn't parse as that type.
+
+- **`references`** — a map from property name to a list of element ids, for a
+  property whose schema `range` is a *class* (an element-valued property).
+  A bare id is an element of this model; `label:id` is one from an import.
+
+  ```yaml
+  - id: ward-7
+    type: Unit
+    properties:
+      name: ["Ward 7"]
+      opened: ["2019-04"]
+    references:
+      location: [calderdale-site]
+  ```
+
+  It compiles to a direct triple (`:ward-7 default:location :calderdale-site`),
+  so a query follows it with no relationship node, and `view` draws it as an edge
+  labelled with the property name. `check` reports a target that doesn't exist,
+  or that is not an instance of the property's range; a literal given under
+  `properties:` where the schema wants an element is reported too. Connect two
+  elements with a `relationships:` entry instead when the link needs an identity
+  of its own (it is a relationship type in the schema).
 
 ## Relationships
 

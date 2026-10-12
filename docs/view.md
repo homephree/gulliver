@@ -125,3 +125,10 @@ Everything else still applies on top: `--viewpoint`, `--type`, `--focus`, the fo
 flags. Only IRIs count; a SELECT that returns nothing draws nothing, and an ASK is refused. On a
 schema the elements are classes. A saved query file works too, so the queries in a library can
 double as view selections.
+
+## Element-valued properties
+
+A property whose schema range is a class (`references:` in a model, see
+[`yaml-model.md`](yaml-model.md)) links two elements, so a view draws it as an edge
+between them, labelled with the property name, when both ends are drawn. A viewpoint
+can keep or drop such an edge by listing the property under `relationships:`.

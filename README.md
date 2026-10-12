@@ -33,7 +33,7 @@ gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it,
 | `gulliver model <target>…` | load and check a model (and everything it imports) |
 | `gulliver view <path>` | draw a model or schema as YAML, Graphviz, Mermaid or HTML; `--viewpoint` applies a saved selection (`gulliver doc viewpoints`); `--live`/`--serve` keep it current while you edit |
 | `gulliver list` | the library path's entries and every id found, with the files behind each; `--ids` for just `kind id` |
-| `gulliver convert schema\|model <path>` | print the compiled Turtle |
+| `gulliver convert schema\|model <path> [--to ttl\|yaml\|json]` | print the compiled Turtle, or rewrite a document as YAML or JSON |
 | `gulliver repl` | an interactive prompt: the same commands, typed one at a time |
 | `gulliver mcp` | the same commands as an MCP server |
 | `gulliver query <target> --sparql …` | run a SPARQL SELECT or ASK over a model or schema, with its own labels as prefixes (`gulliver doc query`) |

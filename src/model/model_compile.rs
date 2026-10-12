@@ -90,7 +90,17 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
             &mut diagnostics,
             || format!("type {:?} on element {:?}", element.type_name, element.id),
         );
-        for property_name in element.properties.keys() {
+        for (property_name, targets) in &element.references {
+            for target in targets {
+                check_endpoint_is_safe(target, &mut diagnostics, || {
+                    format!(
+                        "reference {target:?} in {property_name:?} on element {:?}",
+                        element.id
+                    )
+                });
+            }
+        }
+        for property_name in element.properties.keys().chain(element.references.keys()) {
             if !is_valid_local_name(property_name) {
                 diagnostics.push(Diagnostic::new(format!(
                     "property name {property_name:?} on element {:?} is not a valid identifier",
@@ -257,6 +267,13 @@ fn emit_turtle(source: &ModelSource) -> String {
                 .unwrap();
             }
         }
+        for (property_name, targets) in &element.references {
+            let predicate = resolved.property_predicate(property_name);
+            for target in targets {
+                let target_ref = resolved_endpoint(target, &source.import_prefixes);
+                writeln!(out, "{subject} {predicate} {target_ref} .").unwrap();
+            }
+        }
     }
 
     for relationship in &source.relationships {
@@ -418,11 +435,13 @@ mod tests {
                 properties: [("name".to_string(), vec!["Do the thing".to_string()])]
                     .into_iter()
                     .collect(),
+                references: Default::default(),
             },
             ElementSource {
                 id: "actor1".to_string(),
                 type_name: "BusinessActor".to_string(),
                 properties: Default::default(),
+                references: Default::default(),
             },
         ];
         source.relationships = vec![RelationshipSource {
@@ -456,6 +475,7 @@ mod tests {
             id: "e1".to_string(),
             type_name: "Capability".to_string(),
             properties: Default::default(),
+            references: Default::default(),
         }];
 
         let turtle = compile_to_turtle(&source).expect("should still compile");
@@ -474,6 +494,7 @@ mod tests {
             id: "patient1".to_string(),
             type_name: "fhir:Patient".to_string(),
             properties: Default::default(),
+            references: Default::default(),
         }];
         let turtle = compile_to_turtle(&source).expect("should compile");
         assert!(turtle.contains(":patient1 a fhir:Patient ."));
@@ -488,6 +509,7 @@ mod tests {
             id: "e1".to_string(),
             type_name: "ghost:Nonexistent".to_string(),
             properties: Default::default(),
+            references: Default::default(),
         }];
         let turtle = compile_to_turtle(&source).expect("should still compile");
         assert!(turtle.contains(":e1 a <gulliver:unresolved-type/ghost:Nonexistent> ."));
@@ -506,11 +528,13 @@ mod tests {
                 id: "x".to_string(),
                 type_name: "Capability".to_string(),
                 properties: Default::default(),
+                references: Default::default(),
             },
             ElementSource {
                 id: "x".to_string(),
                 type_name: "Capability".to_string(),
                 properties: Default::default(),
+                references: Default::default(),
             },
         ];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
@@ -529,6 +553,7 @@ mod tests {
             id: "e1".to_string(),
             type_name: "Capability".to_string(),
             properties: Default::default(),
+            references: Default::default(),
         }];
         source.relationships = vec![RelationshipSource {
             id: "r1".to_string(),
@@ -547,6 +572,7 @@ mod tests {
             id: "e1".to_string(),
             type_name: "not a valid name".to_string(),
             properties: Default::default(),
+            references: Default::default(),
         }];
         let diagnostics = compile_to_turtle(&source).unwrap_err();
         assert!(

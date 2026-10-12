@@ -166,13 +166,58 @@ pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocume
     run_convert_target(path, model::files::Kind::Model, &[])
 }
 
+/// The syntax `convert` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConvertTo {
+    /// The RDF + SHACL that checking reads (the default).
+    #[default]
+    Turtle,
+    /// The same document, written as YAML (any JSON or YAML source).
+    Yaml,
+    /// The same document, written as JSON (any JSON or YAML source).
+    Json,
+}
+
+impl ConvertTo {
+    pub const NAMES: &'static [&'static str] = &["ttl", "yaml", "json"];
+}
+
+impl std::str::FromStr for ConvertTo {
+    type Err = String;
+    fn from_str(name: &str) -> Result<Self, String> {
+        match name {
+            "ttl" | "turtle" => Ok(ConvertTo::Turtle),
+            "yaml" | "yml" => Ok(ConvertTo::Yaml),
+            "json" => Ok(ConvertTo::Json),
+            other => Err(format!(
+                "unknown --to {other:?}: use one of {}",
+                ConvertTo::NAMES.join(", ")
+            )),
+        }
+    }
+}
+
 /// `convert` of a file, a glob or an `@id` (each part in turn, with `library`
-/// saying where to find them).
+/// saying where to find them), to Turtle.
 pub fn run_convert_target(
     path: &Path,
     kind: model::files::Kind,
     library: &[String],
 ) -> Result<String, DiagnosticDocument> {
+    run_convert_target_as(path, kind, library, ConvertTo::Turtle)
+}
+
+/// `convert --to`: Turtle compiles the file; YAML and JSON rewrite its own document in
+/// the other syntax (comments are not kept, and a Turtle source has no YAML form).
+pub fn run_convert_target_as(
+    path: &Path,
+    kind: model::files::Kind,
+    library: &[String],
+    to: ConvertTo,
+) -> Result<String, DiagnosticDocument> {
+    if to != ConvertTo::Turtle {
+        return reformat_target(path, kind, library, to);
+    }
     let arg = path.to_string_lossy();
     if let target::Target::File(_) = target::Target::parse(&arg) {
         require_convertible_extension(path)?;
@@ -192,6 +237,77 @@ pub fn run_convert_target(
         }
     }
     Ok(out)
+}
+
+fn reformat_target(
+    path: &Path,
+    kind: model::files::Kind,
+    library: &[String],
+    to: ConvertTo,
+) -> Result<String, DiagnosticDocument> {
+    let arg = path.to_string_lossy();
+    let mut parts: Vec<(model::files::Kind, PathBuf)> = Vec::new();
+    if let target::Target::File(_) = target::Target::parse(&arg) {
+        require_convertible_extension(path)?;
+        parts.push((kind, path.to_path_buf()));
+    } else {
+        for opened in target::open_all(&[arg.to_string()], Some(kind), library)? {
+            for (kind, id) in &opened.subjects {
+                for part in opened.workspace.part_paths(*kind, id) {
+                    parts.push((*kind, part));
+                }
+            }
+        }
+    }
+    if parts.len() > 1 && to == ConvertTo::Json {
+        return Err(single(format!(
+            "{arg} is {} files, and JSON holds one document: convert one file at a time, or use --to yaml",
+            parts.len()
+        )));
+    }
+    let many = parts.len() > 1;
+    let mut out = String::new();
+    for (kind, part) in parts {
+        let text = match kind {
+            model::files::Kind::Schema => match model::files::parse_schema_file(&part)? {
+                model::files::SchemaFile::Yaml(source) => write_document(&*source, to)?,
+                model::files::SchemaFile::Turtle { .. } => return Err(already_turtle(&part)),
+            },
+            model::files::Kind::Model => match model::files::parse_model_file(&part)? {
+                model::files::ModelFile::Yaml(source) => write_document(&*source, to)?,
+                model::files::ModelFile::Turtle { .. } => return Err(already_turtle(&part)),
+            },
+            model::files::Kind::Viewpoint => {
+                write_document(&model::files::parse_viewpoint_file(&part)?, to)?
+            }
+        };
+        if many {
+            out.push_str(&format!("---\n# part: {}\n", part.display()));
+        }
+        out.push_str(&text);
+    }
+    Ok(out)
+}
+
+fn already_turtle(path: &Path) -> DiagnosticDocument {
+    single(format!(
+        "{} is Turtle: there is no YAML or JSON form to write",
+        path.display()
+    ))
+}
+
+fn write_document<T: serde::Serialize>(
+    value: &T,
+    to: ConvertTo,
+) -> Result<String, DiagnosticDocument> {
+    match to {
+        ConvertTo::Json => serde_json::to_string_pretty(value)
+            .map(|text| text + "\n")
+            .map_err(|e| single(format!("could not write JSON: {e}"))),
+        _ => {
+            serde_saphyr::to_string(value).map_err(|e| single(format!("could not write YAML: {e}")))
+        }
+    }
 }
 
 /// The REPL/MCP `check <target>` command: works out whether the target is a

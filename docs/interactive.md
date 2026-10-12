@@ -19,7 +19,7 @@ point these at it.
 | `describe <path>` | show a file's own declared content, unchecked | `describe` |
 | `view <target> [flags]` | draw a model or a schema — see `gulliver doc view` | `view` |
 | `query <target> --sparql …` | run a SPARQL SELECT or ASK over a model or schema — see `gulliver doc query` | `query` |
-| `convert schema\|model <path>` | print the compiled Turtle | `convert` |
+| `convert schema\|model <path> [--to ttl\|yaml\|json]` | print the compiled Turtle, or rewrite the document as YAML or JSON | `convert` |
 | `list [--ids]` | the library path's entries and every id found (`--ids`: just `kind id` lines) | `list` |
 | `doc [topic]` | built-in documentation | `doc` |
 

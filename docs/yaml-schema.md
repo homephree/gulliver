@@ -137,15 +137,30 @@ classes:
   classes, properties, relationships and enums alike, compiles to
   `rdfs:comment` (`sh:description` on a property) and never affects checking.
   `gulliver describe` prints it back.
+- **`abstract`** — `bool`, defaults to `false`. An abstract class only groups
+  its subclasses (a `Resource` that is always a `System` or a `Person`):
+  `check` reports an element typed with it and lists the concrete subclasses to
+  use instead. Nothing else changes: its subclasses inherit from it, and a
+  viewpoint or `--type` that names it still reaches them. RDF and SHACL have
+  no such notion; it compiles to a `gul:abstract true` annotation that
+  Gulliver's own check reads.
 - **`properties`** — each entry has:
   - **`name`** — a valid identifier (same rule as above).
   - **`range`** — one of the built-in scalars `"string"`, `"integer"`,
-    `"boolean"`; a bare name of another class or enum declared in this file
+    `"boolean"`, `"decimal"`, `"date"` (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`:
+    sources often give only a year or a month) or `"datetime"`
+    (`YYYY-MM-DDThh:mm[:ss[.fff]]`, with an optional `Z` or `±hh:mm`); a bare
+    name of another class or enum declared in this file
     (making this a reference-typed or enum-typed property); or a qualified
     `other:Name`, treated as a reference-typed property (there's no way yet
     to know a foreign name is an enum rather than a class — see below). A
     bare name resolving to neither a class nor an enum in this file is
-    rejected as an unresolved range.
+    rejected as an unresolved range. A reference-typed property is filled
+    from a model's `references:` (see [`yaml-model.md`](yaml-model.md)): the
+    value is another element, a direct link with no relationship node. Use a
+    property for a link that is simply a fact *about* its owner (where
+    something is, who made it, when it started); keep a relationship type
+    for a link that has an identity of its own or joins many kinds.
   - **`required`** — `bool`, defaults to `false`. When `true`, the property
     must be present (compiles to a SHACL `sh:minCount 1`).
   - **`multivalued`** — `bool`, defaults to `false`. When `false` (the

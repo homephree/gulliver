@@ -17,7 +17,8 @@
 //! only for the already-filtered, already-small surviving node set.
 
 use crate::model::checks::{
-    GraphView, RDF_TYPE, class_and_descendants, nn, objects_for, relationship_endpoints,
+    GraphView, RDF_TYPE, class_and_descendants, nn, objects_for, reference_properties,
+    relationship_endpoints,
 };
 use oxigraph::model::{NamedOrBlankNode, Term};
 use oxigraph::store::Store;
@@ -85,6 +86,8 @@ pub struct ViewpointFilter {
 pub struct Vocabulary {
     pub classes: HashSet<String>,
     pub relationships: HashSet<String>,
+    /// Element-valued properties (drawn as edges, and nameable in a viewpoint's `relationships`).
+    pub references: HashSet<String>,
     pub packages: HashMap<String, String>,
 }
 
@@ -122,6 +125,7 @@ pub fn vocabulary(store: &Store, schema: &GraphView) -> Vocabulary {
     Vocabulary {
         classes,
         relationships,
+        references: reference_properties(store, schema),
         packages,
     }
 }
@@ -233,6 +237,35 @@ pub fn extract(
             continue;
         }
         edges.push((id.clone(), type_iri.clone(), source.clone(), target.clone()));
+    }
+
+    // An element-valued property links two elements just as a relationship does.
+    let mut linked: Vec<String> = reference_properties(store, vocab).into_iter().collect();
+    linked.sort();
+    for property in linked {
+        if let Some(allowed) = selection
+            .viewpoint
+            .as_ref()
+            .and_then(|v| v.relationships.as_ref())
+            && !allowed.contains(&property)
+        {
+            continue;
+        }
+        for (source, target) in data.pairs_for_predicate(store, &property) {
+            let (NamedOrBlankNode::NamedNode(source), Term::NamedNode(target)) = (source, target)
+            else {
+                continue;
+            };
+            let (source, target) = (source.as_str(), target.as_str());
+            if nodes.contains_key(source) && nodes.contains_key(target) {
+                edges.push((
+                    format!("{source}|{property}|{target}"),
+                    property.clone(),
+                    source.to_string(),
+                    target.to_string(),
+                ));
+            }
+        }
     }
 
     if !selection.focus_iris.is_empty() {

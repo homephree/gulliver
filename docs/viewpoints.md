@@ -110,3 +110,6 @@ against that framework's schema, so any model built on it gets the standard view
 without writing selections. A model's own records of which views its architecture
 declares (if the schema has such elements) are ordinary elements; the viewpoint
 files say what each view *draws*.
+
+A name under `relationships:` may also be an **element-valued property** (a schema
+property whose range is a class); its links are drawn like relationships.
