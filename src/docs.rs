@@ -50,6 +50,11 @@ pub const TOPICS: &[DocTopic] = &[
         body: include_str!("../docs/query.md"),
     },
     DocTopic {
+        slug: "test",
+        title: "Testing a model with test files",
+        body: include_str!("../docs/test.md"),
+    },
+    DocTopic {
         slug: "profiles",
         title: "Profiles and stereotypes",
         body: include_str!("../docs/profiles.md"),

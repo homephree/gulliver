@@ -24,8 +24,10 @@ Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
    union of its parts, with `--explain` retraction/collision reports
    d. viewpoints — done (`Viewpoints.md`): saved selections, found by id, on
       models and schemas
-10. Fitness tests — `--test` flag exists, a stub. Planned as rule sets
-    (`*.rules.*`, found by id) and a `test` command (`PHASE-10.md`, 10a)
+10. Fitness tests — `gulliver test` is built (`PHASE-11.md`): test files, queries
+    with expected rows and checks with expected verdicts, run against any target.
+    Rule sets (`*.rules.*`, found by id; `PHASE-10.md`, 10a) are still planned, now
+    as sugar that compiles to test cases
 11. `merge` — not designed; likely just a model that imports two others
 12. `remove` — done, as `retract:` (item 5/6)
 13. Start planning the simulation phase

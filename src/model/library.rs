@@ -220,7 +220,7 @@ fn directory_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Files matching `pattern` (an absolute path whose segments may contain
 /// wildcards).
-fn glob(pattern: &Path) -> Vec<PathBuf> {
+pub(crate) fn glob(pattern: &Path) -> Vec<PathBuf> {
     let mut root = PathBuf::new();
     let mut segments: Vec<String> = Vec::new();
     for component in pattern.components() {

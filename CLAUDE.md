@@ -34,6 +34,8 @@ design/history document is in `dev_log/` — see "Documentation layout" below.)
 - `dev_log/Viewpoints.md` — viewpoints: saved view selections, found by id (done)
 - `dev_log/PHASE-10.md` — analysis tools: rule sets, impact, diff, matrices
   (planned, not built)
+- `dev_log/PHASE-11.md` — `gulliver test`: test files that name no target, run
+  against any model or schema (done)
 - `dev_log/graph_wrapper_design.md`, `dev_log/RDF_and_ARROW.md` — earlier
   design notes on the graph wrapper and a possible Arrow/simulation path
 
@@ -214,6 +216,7 @@ src/
   docs.rs                 # gulliver doc topics (Markdown embedded via include_str!, source in docs/)
   command.rs              # COMMANDS: every command described once (CLI, REPL and MCP all read it); parse_line; execute
   target.rs               # a command's argument: file, glob or @id → an opened Workspace + its ids
+  testing.rs              # `test`: test files (queries + expected rows, checks + expected verdicts), run against a target; reports as yaml/text/junit
   repl.rs                 # text front end: line → Command (help/completion from COMMANDS); rustyline
   live.rs                 # view --live/--serve: file watching + the localhost SSE server (std only)
   mcp.rs                  # MCP front end: tool list/calls from COMMANDS
@@ -273,7 +276,6 @@ gulliver schema interface-profile.schema.yaml --library laputa/schemas   # where
 gulliver model health-care.model.yaml           # loads + checks; schemas named (by id) in its own `schemas:`
 gulliver model health-care.model.yaml --library 'lib/**/*.model.yaml' --library lib/cyber-perimeter
 gulliver model health-care.model.yaml --check   # same thing, explicit — --check is the default action
-gulliver model health-care.model.yaml --test fixture.yaml   # fitness tests (stub) instead of/alongside --check
 gulliver model my-model.model.ttl --schema archlang   # --schema <id>: the one thing a .ttl model still needs it for
 gulliver list [--ids] [--library <entry>]...    # entries, and every id found with the files behind it
 gulliver convert schema archlang.schema.yaml   # prints compiled Turtle, no ingestion/checks
@@ -287,16 +289,16 @@ gulliver view @m --viewpoint ops-structure      # keep only what a saved viewpoi
 gulliver view @m --select 'SELECT ?e WHERE { ?e a default:Risk }'   # a SPARQL SELECT chooses what is drawn (--select-file, `-` = stdin)
 gulliver view @m --format text --detail-property description   # list that property's values under each node
 gulliver query @m --sparql 'SELECT ?e WHERE { ?e a default:Capability }'   # SPARQL over the resolved view; --file, --own, --edges, --format yaml|csv|table — see `gulliver doc query`
+gulliver test @m --tests tests/x.test.yaml      # run test files against @m: queries with expected rows, checks with expected verdicts; the file names no target — `gulliver doc test`
 gulliver view m.yaml --serve                    # localhost page that refreshes itself whenever m.yaml, its imports or schemas change (opens your browser; Ctrl-C stops it)
 gulliver view m.yaml --format html --save-to out.html   # a static page; add --live to rewrite it on every change
 gulliver repl                                   # interactive prompt: the same commands as the CLI — see `gulliver doc interactive`
 gulliver mcp                                    # MCP stdio server
-gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, viewpoints, query, profiles, view, interactive
+gulliver doc [topic]                            # yaml-schema, ttl-schema, yaml-model, ttl-model, library, viewpoints, query, test, profiles, view, interactive
 ```
 
 Neither `schema` nor `model` is subcommand-nested any more: each is
-`gulliver <noun> <path>` plus flags (`--check` on both, `--test` only on
-`model`) — `--check` is the default action either way, present on
+`gulliver <noun> <path>` plus flags (`--check` on both) — `--check` is the default action either way, present on
 `schema` mainly for symmetry with `model` since there's nothing else
 `schema` can currently do. `convert` is the one thing that stays a
 top-level command of its own, taking the noun as a subcommand
@@ -325,8 +327,7 @@ command *for checking a schema against a model file list* — that's what
 `model check` used to mean before the "tidy up" pass below collapsed it
 into the bare `model <path>` shape; loading and checking a model happens
 in one step either way, mirroring `gulliver schema`'s own load-and-check
-shape. `model test` (Roadmap item 10, fitness tests) is still a stub,
-folded into `--test <fixture>` on the same command.
+shape. Fitness tests are the separate `gulliver test` command (below).
 
 **Since Phase 9:** a model names the schemas and models it needs **by id**
 (`schemas:`/`imports:`, `label:@id`), found on the library path — see the

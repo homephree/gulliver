@@ -648,7 +648,7 @@ mod tests {
             candidates,
             vec![
                 "check", "convert", "describe", "doc", "help", "list", "model", "query", "quit",
-                "schema", "view"
+                "schema", "test", "view"
             ]
         );
     }

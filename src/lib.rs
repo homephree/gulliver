@@ -9,6 +9,7 @@ pub mod mcp;
 pub mod model;
 pub mod repl;
 pub mod target;
+pub mod testing;
 
 use diagnostic::{Diagnostic, DiagnosticDocument};
 use model::workspace::Workspace;

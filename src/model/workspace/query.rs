@@ -749,7 +749,7 @@ impl QueryAnswer {
     }
 
     /// `iri` as `prefix:local` under the longest matching namespace, else `<iri>`.
-    fn compact(&self, iri: &str) -> String {
+    pub(crate) fn compact(&self, iri: &str) -> String {
         let best = self
             .prefixes
             .iter()

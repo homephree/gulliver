@@ -32,6 +32,7 @@ pub enum Command {
     Describe(DescribeArgs),
     View(ViewArgs),
     Query(QueryArgs),
+    Test(TestArgs),
     Convert(ConvertArgs),
     List(ListArgs),
     Doc(DocArgs),
@@ -67,10 +68,6 @@ pub struct CheckArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub check: bool,
-    /// CLI only: `gulliver model --test <fixture>` (a stub).
-    #[serde(default)]
-    #[schemars(skip)]
-    pub test: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -192,6 +189,31 @@ pub struct QueryArgs {
     /// prefixes).
     #[serde(default)]
     pub format: crate::QueryFormat,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct TestArgs {
+    /// The model or schema the tests run against: a file, or `@id`. Test files name no
+    /// target of their own, so the same files run against any configuration.
+    pub path: String,
+    /// Test files (`*.test.yaml`, `.yml`, `.json`), directories of them, or globs.
+    #[serde(deserialize_with = "one_or_many")]
+    #[schemars(with = "Vec<String>")]
+    pub tests: Vec<String>,
+    /// Run only tests carrying one of these tags (all of them when none is given).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub library: Vec<String>,
+    /// Only matters for a hand-authored `.ttl`/`.turtle` model, as `view`'s.
+    #[serde(default)]
+    pub schemas: Vec<String>,
+    /// Query only the target's own parts, none of what it imports.
+    #[serde(default)]
+    pub own: bool,
+    /// "yaml" (default), "text" or "junit".
+    #[serde(default)]
+    pub format: crate::testing::TestFormat,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -351,18 +373,7 @@ const CHECK_SWITCH: FlagSpec = flag(
 
 const CHECK_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, SCHEMA_FLAG, EXPLAIN_FLAG];
 const SCHEMA_FLAGS: &[FlagSpec] = &[CHECK_SWITCH, LIBRARY_FLAG];
-const MODEL_FLAGS: &[FlagSpec] = &[
-    CHECK_SWITCH,
-    flag(
-        "--test",
-        None,
-        FlagValue::Text,
-        "Run test fixtures against the model (a stub) — takes the fixture file's path.",
-    ),
-    LIBRARY_FLAG,
-    SCHEMA_FLAG,
-    EXPLAIN_FLAG,
-];
+const MODEL_FLAGS: &[FlagSpec] = &[CHECK_SWITCH, LIBRARY_FLAG, SCHEMA_FLAG, EXPLAIN_FLAG];
 const LIBRARY_ONLY: &[FlagSpec] = &[LIBRARY_FLAG];
 const CONVERT_FLAGS: &[FlagSpec] = &[
     flag(
@@ -416,6 +427,35 @@ const QUERY_FLAGS: &[FlagSpec] = &[
         None,
         FlagValue::Enum(crate::QueryFormat::NAMES),
         "\"yaml\" (default), \"csv\", or \"table\" (IRIs written with the target's prefixes).",
+    ),
+    SCHEMA_FLAG,
+    LIBRARY_FLAG,
+];
+
+const TEST_FLAGS: &[FlagSpec] = &[
+    flag(
+        "--tests",
+        None,
+        FlagValue::Path,
+        "A test file (`*.test.yaml`), a directory of them, or a glob. Required; repeatable.",
+    ),
+    flag(
+        "--tag",
+        None,
+        FlagValue::Text,
+        "Run only tests with this tag; repeatable (any of them). Omitted, every test runs.",
+    ),
+    flag(
+        "--own",
+        None,
+        FlagValue::None,
+        "Query only the target's own parts, none of what it imports.",
+    ),
+    flag(
+        "--format",
+        None,
+        FlagValue::Enum(crate::testing::TestFormat::NAMES),
+        "\"yaml\" (default), \"text\" (one line per test) or \"junit\" (XML, for CI).",
     ),
     SCHEMA_FLAG,
     LIBRARY_FLAG,
@@ -582,12 +622,12 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "model",
         words: ["model"],
-        usage: "model <target>... [--library <entry>]... [--schema <id>]... [--explain] [--check] [--test <fixture>]",
+        usage: "model <target>... [--library <entry>]... [--schema <id>]... [--explain] [--check]",
         args: CheckArgs,
         description: "Checks a model (the CLI's spelling of `check` for a model): a file, a \
                       glob, or `@id`; several may be given. --explain reports what the library \
                       resolved to instead of checking; --schema <id> is for a hand-authored \
-                      `.ttl`/`.turtle` model; --test is a stub.",
+                      `.ttl`/`.turtle` model. To run tests against a model, see `test`.",
         flags: MODEL_FLAGS,
         takes_path: true,
         mcp: false,
@@ -674,6 +714,45 @@ pub const COMMANDS: &[CommandSpec] = &[
             }))
         },
         from_json: |value| json(value).map(Command::Query),
+    },
+    spec! {
+        tool: "test",
+        words: ["test"],
+        usage: "test <target> --tests <file|dir|glob>... [--tag <tag>]... [--format yaml|text|junit] [--own] [--library <entry>]... [--schema <id>]...",
+        args: TestArgs,
+        description: "Runs test files against a model or schema. A test file names no target: \
+                      the target is given here, so the same tests run against any \
+                      configuration. Each test is a SPARQL query with an expected answer, or a \
+                      check of the target with an expected verdict; it can be skipped, or \
+                      expected to fail (and then a pass is a failure of its own kind). Exit \
+                      status is non-zero if any test fails, errors, or passes unexpectedly. \
+                      See `gulliver doc test`.",
+        flags: TEST_FLAGS,
+        takes_path: true,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(TEST_FLAGS, args)?;
+            let [path] = parsed.positionals.as_slice() else {
+                return Err(ArgError::Usage);
+            };
+            let tests = parsed.values("--tests");
+            if tests.is_empty() {
+                return Err(ArgError::Invalid("give --tests <file|dir|glob>".to_string()));
+            }
+            Ok(Command::Test(TestArgs {
+                path: path.clone(),
+                tests,
+                tags: parsed.values("--tag"),
+                library: parsed.values("--library"),
+                schemas: parsed.values("--schema"),
+                own: parsed.has("--own"),
+                format: match parsed.value("--format") {
+                    Some(name) => name.parse().map_err(ArgError::Invalid)?,
+                    None => crate::testing::TestFormat::default(),
+                },
+            }))
+        },
+        from_json: |value| json(value).map(Command::Test),
     },
     spec! {
         tool: "convert",
@@ -840,30 +919,12 @@ impl Command {
             Command::Check(args) => {
                 let run = || {
                     let hint = args.kind.as_deref().map(kind_of_word).transpose()?;
-                    let mut out = String::new();
-                    if let Some(fixture) = &args.test {
-                        out.push_str(&format!(
-                            "(stub) would run tests {fixture} against model: {}\n",
-                            args.paths.join(" ")
-                        ));
-                    }
-                    // `--check` is the default action — skipped only when
-                    // `--test` was given on its own.
+                    // `--check` is the default action; it is accepted for symmetry.
                     if args.explain {
-                        out.push_str(&crate::run_explain_targets(
-                            &args.paths,
-                            &args.library,
-                            &args.schemas,
-                        )?);
-                    } else if args.check || args.test.is_none() {
-                        out.push_str(&crate::run_check_targets(
-                            &args.paths,
-                            hint,
-                            &args.library,
-                            &args.schemas,
-                        )?);
+                        crate::run_explain_targets(&args.paths, &args.library, &args.schemas)
+                    } else {
+                        crate::run_check_targets(&args.paths, hint, &args.library, &args.schemas)
                     }
-                    Ok(out)
                 };
                 run().map(Output).map_err(failed)
             }
@@ -942,6 +1003,31 @@ impl Command {
             )
             .map(Output)
             .map_err(failed),
+            Command::Test(TestArgs {
+                path,
+                tests,
+                tags,
+                library,
+                schemas,
+                own,
+                format,
+            }) => {
+                match crate::testing::run_test_command(
+                    Path::new(&path),
+                    &crate::testing::TestOptions {
+                        library,
+                        schemas,
+                        tests,
+                        tags,
+                        own,
+                        format,
+                    },
+                ) {
+                    Ok((report, true)) => Ok(Output(report)),
+                    Ok((report, false)) => Err(Output(report)),
+                    Err(found) => Err(failed(found)),
+                }
+            }
             Command::Convert(ConvertArgs {
                 kind,
                 path,
@@ -1089,7 +1175,6 @@ fn check_from_words(
         explain: parsed.has("--explain"),
         kind: kind.map(|k| k.word().to_string()),
         check: parsed.has("--check"),
-        test: parsed.value("--test"),
     }))
 }
 
@@ -1194,6 +1279,7 @@ mod tests {
             &["describe", "x.yaml"],
             &["view", "x.yaml"],
             &["query", "x.yaml", "--sparql", "ASK {}"],
+            &["test", "x.yaml", "--tests", "x.test.yaml"],
             &["convert", "schema", "x.yaml"],
             &["list"],
             &["doc"],
@@ -1212,6 +1298,7 @@ mod tests {
             ("describe", json!({"path": "x.yaml"})),
             ("view", json!({"path": "x.yaml"})),
             ("query", json!({"path": "x.yaml", "sparql": "ASK {}"})),
+            ("test", json!({"path": "x.yaml", "tests": "x.test.yaml"})),
             ("convert", json!({"kind": "model", "path": "x.yaml"})),
             ("list", json!({})),
             ("doc", json!({})),

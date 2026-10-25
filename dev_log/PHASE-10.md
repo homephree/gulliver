@@ -89,7 +89,13 @@ Built alongside, because they follow from it:
 
 ## 10a. Rule sets (fitness tests) — replaces the `--test` stub
 
-`model --test <fixture>` is a stub today. It is replaced by a command and a
+> **Update:** the `--test` stub is gone and a `gulliver test` command exists, built for
+> *test files* (`PHASE-11.md`): queries with expected rows and checks with expected verdicts, run
+> against whatever target the command line names. Rule sets below are not built. If they are, each
+> rule is a query that should return no violators — a test case — so they should compile to that
+> format rather than add a second runner; the command line below would change accordingly.
+
+`model --test <fixture>` was a stub. It was to be replaced by a command and a
 file kind.
 
 **A rule set** is `*.rules.<ext>`, found by id:

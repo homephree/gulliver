@@ -37,6 +37,7 @@ gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it,
 | `gulliver repl` | an interactive prompt: the same commands, typed one at a time |
 | `gulliver mcp` | the same commands as an MCP server |
 | `gulliver query <target> --sparql …` | run a SPARQL SELECT or ASK over a model or schema, with its own labels as prefixes (`gulliver doc query`) |
+| `gulliver test <target> --tests …` | run test files (queries with expected answers, checks with expected verdicts) against a model or schema; a test file names no target, so one file runs against any configuration (`gulliver doc test`) |
 | `gulliver doc [topic]` | built-in documentation |
 
 `gulliver doc` is the user manual: how to write a schema or a model in
