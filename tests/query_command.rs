@@ -370,3 +370,15 @@ fn the_library_ids_are_what_tab_completion_offers() {
     assert!(ids.contains(&("model".to_string(), "hospital-baseline".to_string())));
     assert!(ids.contains(&("schema".to_string(), "archlang-lite".to_string())));
 }
+
+#[test]
+fn a_chain_of_the_same_operator_is_evaluated_from_the_left() {
+    // spargebra 0.4.7 (oxigraph 0.5.11) parsed `a - b - c` as `a - (b - c)`; fixed upstream in
+    // spargebra 0.4.8. A model with sums over years (`?to - ?from + 1`) gave wrong totals.
+    let out = query(
+        "@hospital-baseline",
+        "SELECT ((10 - 3 - 2) AS ?sub) ((20 / 4 / 5) AS ?div) ((2031 - 2027 + 1) AS ?years) WHERE {}",
+        |o| o.format = QueryFormat::Csv,
+    );
+    assert!(out.contains("5,1,5"), "{out}");
+}
