@@ -39,6 +39,23 @@ Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
 16. Matrix output — `view --format matrix|csv` with rows and columns of chosen
     kinds, and a viewpoint form for it (`PHASE-10.md`, 10d)
 
+17. Qualified property keys — planned, not designed. A `properties:` (and `references:`)
+    key may be `label:name`, resolved by the importer's own label like `type:` and
+    `links:` already are. Today a bare key takes the namespace of the element's *type*,
+    so a property declared in one schema cannot be given a value on an element whose type
+    is a profile's stereotype in another namespace (found layering profiles over a shared
+    core, `docs/profiles.md`: a stereotype's inherited `name` resolved to the profile's
+    namespace and the core's required `name` went unfound). Workaround meanwhile: give the
+    profile the core's namespace
+18. Several types per element — later, not designed. `type:` may be a list. The checker
+    already applies every type's shape to a node with several types (checked with a Turtle
+    model); what is missing is the YAML spelling, the rule for abstract classes (an abstract
+    mixin cannot be an element's type today), and how `view` draws more than one type. May
+    unlock stacking independent profiles' stereotypes on one element without declaring a
+    combining class for each combination
+
+19. A default `package` for a schema file — done (`PHASE-12.md`, 0.12.0)
+
 Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a
 separate repository (see `PHASE-9.md`, "Related decisions").

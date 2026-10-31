@@ -60,7 +60,8 @@ label_property: name                # optional, as --label-property
   class selects everything below it.
 - **`packages`** select by the `package` a class declares (conventionally
   `Domain::View`). A package is exact: it says where a class is *defined*, not
-  what extends it. Use `types` for "this and everything below".
+  what extends it. (A schema file's default `package` counts as the package of
+  its classes that state none.) Use `types` for "this and everything below".
 - **`relationships`** keep only those relationship types, and only where both ends
   survive. Omitted keeps every relationship between kept elements; an explicit
   `[]` keeps none. (On a schema view, `extends` edges between kept classes are

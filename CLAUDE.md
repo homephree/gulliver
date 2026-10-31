@@ -36,6 +36,7 @@ design/history document is in `dev_log/` — see "Documentation layout" below.)
   (planned, not built)
 - `dev_log/PHASE-11.md` — `gulliver test`: test files that name no target, run
   against any model or schema (done)
+- `dev_log/PHASE-12.md` — a default `package` for a schema file (done)
 - `dev_log/graph_wrapper_design.md`, `dev_log/RDF_and_ARROW.md` — earlier
   design notes on the graph wrapper and a possible Arrow/simulation path
 

@@ -19,6 +19,7 @@ and are checked the same way once loaded.
 id: <string>
 namespace: <IRI>            # optional — derived from the id when left out
 imports: [<label>:@<id>]    # optional, defaults to [] — see "Referencing another schema"
+package: <string>           # optional — the default `package` of this file's classes
 classes: [...]         # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 enums: [...]            # optional, defaults to []
@@ -48,6 +49,12 @@ enums: [...]            # optional, defaults to []
   otherwise change every derived IRI. When several files are parts of one
   schema, any that state a namespace must agree (a part that omits it takes
   the one the others state); disagreement is an error naming both files.
+- **`package`** — optional default for the `package` of every class in *this
+  file* that does not state its own (see `package` under "Element types"), so a
+  file that is all one package says so once. A class's own `package` wins. It
+  applies to this file's classes only: each part of an id has its own default,
+  and a part without one leaves its classes unpackaged. It is applied when the
+  schema is compiled; `describe` still prints only what was authored.
 - **`imports`** — other schemas, by id, whose vocabulary this schema's own
   declarations may reference. Each entry is `"<label>:@<id>"`, or `"@<id>"`
   in which case the label is the id. The label is *this file's own local
@@ -132,7 +139,8 @@ classes:
   organisation of whatever it was modelled from. By convention
   `Domain::View` — UAF's `Operational::Structure`. It is compiled to
   `gul:package` on the class, so tooling (view templates) can select classes
-  by package. It has no effect on checking.
+  by package. It has no effect on checking. When the class states none, it
+  takes the file's top-level `package`, if there is one.
 - **`description`** — optional prose saying what the class is. It is allowed on
   classes, properties, relationships and enums alike, compiles to
   `rdfs:comment` (`sh:description` on a property) and never affects checking.

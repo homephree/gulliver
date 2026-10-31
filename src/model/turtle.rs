@@ -222,7 +222,7 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
         if class.r#abstract {
             writeln!(out, "{this_class} gul:abstract true .").unwrap();
         }
-        if let Some(package) = &class.package {
+        if let Some(package) = class.package.as_ref().or(source.package.as_ref()) {
             writeln!(
                 out,
                 "{this_class} gul:package {} .",
@@ -464,6 +464,7 @@ mod tests {
                 .collect(),
             default: "sch".to_string(),
             imports: vec![],
+            package: None,
             classes: vec![],
             relationships: vec![],
             enums: vec![],
@@ -593,6 +594,25 @@ mod tests {
         }];
         let turtle = compile_to_turtle(&source).expect("it may live in another part");
         assert!(turtle.contains("sch:ApplicationComponent rdfs:subClassOf sch:Nonexistent ."));
+    }
+
+    #[test]
+    fn a_files_default_package_applies_to_classes_that_state_none() {
+        let mut source = base_source();
+        source.package = Some("Delivery".to_string());
+        let class = |name: &str, package: Option<&str>| ClassSource {
+            r#abstract: false,
+            name: name.to_string(),
+            extends: vec![],
+            package: package.map(str::to_string),
+            description: None,
+            properties: vec![],
+        };
+        source.classes = vec![class("Plain", None), class("Own", Some("Other"))];
+        let turtle = compile_to_turtle(&source).unwrap();
+        assert!(turtle.contains("sch:Plain gul:package \"Delivery\" ."));
+        assert!(turtle.contains("sch:Own gul:package \"Other\" ."));
+        assert!(!turtle.contains("sch:Own gul:package \"Delivery\" ."));
     }
 
     #[test]

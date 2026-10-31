@@ -796,6 +796,30 @@ fn a_viewpoint_can_select_by_package_and_draw_no_relationships_with_an_empty_lis
 }
 
 #[test]
+fn a_schema_files_default_package_reaches_a_viewpoint() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "lib/s.schema.yaml",
+        "id: sch\npackage: Geo\nclasses:\n  - name: Place\n  - name: Town\n    extends: Place\n  - name: Actor\n    package: Core\n",
+    );
+    let model = write_in(
+        &dir,
+        "lib/m.model.yaml",
+        "id: m\nschemas: [default:@sch]\nelements:\n  - id: p\n    type: Place\n  - id: t\n    type: Town\n  - id: a\n    type: Actor\n",
+    );
+    write_in(
+        &dir,
+        "lib/vp-geo.viewpoint.yaml",
+        "id: vp-geo\nschemas: [default:@sch]\npackages: [Geo]\n",
+    );
+    let library = vec![dir_str(&dir.join("lib"))];
+    let drawn = draw_with("vp-geo", &library, &model);
+    assert!(drawn.contains("#p") && drawn.contains("#t"), "{drawn}");
+    assert!(!drawn.contains("#a"), "a class's own package wins: {drawn}");
+}
+
+#[test]
 fn a_viewpoint_that_names_something_undeclared_is_reported_by_check() {
     let (model, library) = viewpoint_world();
     let dir = model.parent().unwrap().to_path_buf();

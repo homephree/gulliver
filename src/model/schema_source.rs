@@ -46,6 +46,12 @@ pub struct SchemaSource {
     pub prefixes: BTreeMap<String, String>,
     #[serde(skip)]
     pub default: String,
+    /// The `package` of every class in this file that does not state its own —
+    /// one line instead of one per class. Applies to this file's classes only
+    /// (each part of an id has its own), and is applied when the schema is
+    /// compiled, so `describe` still shows only what was authored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<ClassSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
