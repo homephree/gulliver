@@ -151,9 +151,10 @@ impl Workspace {
         // Everything a model's schemas declare is in the dataset as well, so
         // `a/rdfs:subClassOf*` and relationship-type lookups work.
         let vocabulary: Vec<NamedNode> = if kind == Kind::Model {
-            self.schemas
+            let scope = self.model_schema_ids(&id, extra_schemas);
+            scope
                 .iter()
-                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone()))
+                .flat_map(|schema| self.part_graphs(Kind::Schema, schema))
                 .collect()
         } else {
             Vec::new()

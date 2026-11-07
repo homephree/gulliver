@@ -130,3 +130,62 @@ fn an_external_library_builds_the_same_twice() {
     }
     assert_eq!(differences(&first, &second), Vec::<String>::new());
 }
+
+// ---- a command's answer does not depend on what else is loaded ---------------------------------------------------------------
+
+/// Two models whose schemas share a namespace and a class, but one schema requires a property the other does not
+/// have. Checked one after the other in one workspace, each must give the answer it gives in a workspace of its
+/// own: what is loaded for one must not leak into the other. This is what lets a workspace stay alive between
+/// commands.
+#[test]
+fn what_is_loaded_for_one_model_does_not_change_the_answer_for_another() {
+    use gulliver::model::files::Kind;
+    use gulliver::model::workspace::Workspace;
+    let dir = scratch();
+    let schema = |id: &str, extra: &str| {
+        format!(
+            "id: {id}\nnamespace: \"https://example.org/shared#\"\nclasses:\n  - name: Thing\n    properties:\n      - {{name: name, range: string, required: true}}\n{extra}"
+        )
+    };
+    write_in(
+        &dir,
+        "sa.schema.yaml",
+        &schema(
+            "sa",
+            "      - {name: owner, range: string, required: true}\n",
+        ),
+    );
+    write_in(&dir, "sb.schema.yaml", &schema("sb", ""));
+    let model = |id: &str, schema: &str, props: &str| {
+        format!(
+            "id: {id}\nschemas: [default:@{schema}]\nelements:\n  - {{id: y, type: Thing, properties: {{{props}}}}}\n"
+        )
+    };
+    write_in(
+        &dir,
+        "a.model.yaml",
+        &model("a", "sa", "name: [\"Y\"], owner: [\"me\"]"),
+    );
+    write_in(&dir, "b.model.yaml", &model("b", "sb", "name: [\"Y\"]"));
+    let library = vec![dir.to_string_lossy().into_owned()];
+
+    let mut alone = Workspace::open(None, &library).unwrap();
+    let b_alone = alone.check_model_id("b", &[]).map(|(m, _)| m.element_count);
+    assert!(b_alone.is_ok(), "b conforms to its own schema: {b_alone:?}");
+
+    let mut shared = Workspace::open(None, &library).unwrap();
+    shared
+        .check_model_id("a", &[])
+        .expect("a conforms to its own schema");
+    let b_after_a = shared
+        .check_model_id("b", &[])
+        .map(|(m, _)| m.element_count);
+    assert!(
+        b_after_a.is_ok(),
+        "loading a first must not change b's answer: {b_after_a:?}"
+    );
+    assert_eq!(
+        shared.canonical_dump(Kind::Model, "b").unwrap(),
+        alone.canonical_dump(Kind::Model, "b").unwrap()
+    );
+}

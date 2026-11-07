@@ -155,9 +155,14 @@ fn label(
 }
 
 /// FNV-1a, written out so the labels do not depend on any library's hash.
-fn fnv1a(text: &str) -> u64 {
+pub(crate) fn fnv1a(text: &str) -> u64 {
+    fnv1a_bytes(text.as_bytes())
+}
+
+/// The same over bytes (a file's content).
+pub(crate) fn fnv1a_bytes(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in text.bytes() {
+    for byte in bytes.iter().copied() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }

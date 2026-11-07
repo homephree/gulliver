@@ -56,8 +56,8 @@ pub struct Workspace {
     models: Vec<LoadedId>,
     /// Each model id's resolved view (see the module doc), once computed.
     resolved: HashMap<String, Vec<NamedNode>>,
-    /// The merged shapes of the schemas loaded so far, and the schema ids (in merge order) they were built for.
-    shapes: Option<(Vec<String>, NamedNode)>,
+    /// The merged shapes of each scope of schemas asked for (the scope is the key, in merge order).
+    shapes: HashMap<Vec<String>, NamedNode>,
 }
 
 /// An id with its merged header and the graph each part was ingested into.
@@ -121,6 +121,18 @@ impl Workspace {
     ) -> Result<Self, DiagnosticDocument> {
         let cwd = std::env::current_dir()
             .map_err(|e| single(format!("can't read the working directory: {e}")))?;
+        Self::open_in(&cwd, root, flags, also)
+    }
+
+    /// `open_with`, relative to `cwd` rather than the process's working directory (a standing workspace
+    /// fixes it when it opens).
+    pub fn open_in(
+        cwd: &Path,
+        root: Option<(&Path, Kind)>,
+        flags: &[String],
+        also: &[String],
+    ) -> Result<Self, DiagnosticDocument> {
+        let cwd = cwd.to_path_buf();
         let library = Library::resolve(
             &LibraryRequest {
                 flags: flags.to_vec(),
@@ -142,8 +154,34 @@ impl Workspace {
             schemas: Vec::new(),
             models: Vec::new(),
             resolved: HashMap::new(),
-            shapes: None,
+            shapes: HashMap::new(),
         })
+    }
+
+    /// Every file the library selects, in library order.
+    pub fn library_files(&self) -> Vec<PathBuf> {
+        self.library.files()
+    }
+
+    /// The schema and model ids that the given files are parts of.
+    pub fn ids_declared_by(&self, paths: &[PathBuf]) -> Vec<(Kind, String)> {
+        let wanted: HashSet<PathBuf> = paths
+            .iter()
+            .map(|p| crate::model::files::canonical(p))
+            .collect();
+        let mut ids: Vec<(Kind, String)> = self
+            .index
+            .ids()
+            .filter(|(kind, _, parts)| {
+                *kind != Kind::Viewpoint
+                    && parts
+                        .iter()
+                        .any(|part| wanted.contains(&crate::model::files::canonical(&part.path)))
+            })
+            .map(|(kind, id, _)| (kind, id.to_string()))
+            .collect();
+        ids.sort_by(|a, b| (a.0.word(), &a.1).cmp(&(b.0.word(), &b.1)));
+        ids
     }
 
     /// The id the file at `path` declares, as `kind`.
@@ -173,7 +211,8 @@ impl Workspace {
     pub fn check_schema_id(&mut self, root: &str) -> Result<Schema, DiagnosticDocument> {
         let root = root.to_string();
         self.load_schemas_from(std::slice::from_ref(&root), "the command line")?;
-        let mut checked = self.check_schemas()?;
+        let scope = self.schema_scope(std::slice::from_ref(&root));
+        let mut checked = self.check_schemas(&scope)?;
         let position = checked
             .iter()
             .position(|schema| schema.id == root)
@@ -201,18 +240,19 @@ impl Workspace {
     ) -> Result<(Model, Vec<Schema>), DiagnosticDocument> {
         let root = root.to_string();
         self.load_models_from(&root, extra_schemas)?;
-        if self.schemas.is_empty() {
+        if self.model_schema_ids(&root, extra_schemas).is_empty() {
             return Err(single(
                 "model check requires at least one schema — named in the model's own \
                  `schemas:` list, or passed as `--schema <id>`",
             ));
         }
-        let schemas = self.check_schemas()?;
+        let scope = self.model_schema_ids(&root, extra_schemas);
+        let schemas = self.check_schemas(&scope)?;
 
         let mut diagnostics = DiagnosticDocument::default();
         let mut root_counts = None;
         for id in self.model_closure(&root) {
-            match self.check_model(&id) {
+            match self.check_model(&id, extra_schemas) {
                 Ok(counts) if id == root => root_counts = Some(counts),
                 Ok(_) => {}
                 Err(found) => diagnostics.extend(found.diagnostics),
@@ -289,7 +329,8 @@ impl Workspace {
         } else {
             self.resolved_graphs(&root)?
         };
-        Ok(self.extract_view(GraphView::union(graphs), &selection))
+        let schema_ids = self.model_schema_ids(&root, extra_schemas);
+        Ok(self.extract_view(GraphView::union(graphs), &schema_ids, &selection))
     }
 
     /// Every file loaded so far — what `view --live` watches, so editing an
@@ -805,12 +846,12 @@ impl Workspace {
             .collect()
     }
 
-    /// Checks every loaded schema (each against its own import closure) and
-    /// returns them in discovery order if all are clean.
-    fn check_schemas(&mut self) -> Result<Vec<Schema>, DiagnosticDocument> {
+    /// Checks the schemas in `ids` (each against its own import closure) and returns them in discovery
+    /// order if all are clean. Others that happen to be loaded are not this command's business.
+    fn check_schemas(&mut self, ids: &[String]) -> Result<Vec<Schema>, DiagnosticDocument> {
         let mut diagnostics = DiagnosticDocument::default();
         let mut results: Vec<(String, SchemaCheck)> = Vec::new();
-        for loaded in &self.schemas {
+        for loaded in self.schemas.iter().filter(|l| ids.contains(&l.header.id)) {
             let id = &loaded.header.id;
             let own = GraphView::union(self.part_graphs(Kind::Schema, id));
             let vocab = GraphView::union(
@@ -867,16 +908,21 @@ impl Workspace {
         order
     }
 
-    /// One model's resolved view, checked against every loaded schema's
-    /// shapes.
-    fn check_model(&mut self, id: &str) -> Result<(usize, usize), DiagnosticDocument> {
+    /// One model's resolved view, checked against the shapes of the schemas it needs (`extra` are
+    /// `--schema` ids), and of no others, however many are loaded.
+    fn check_model(
+        &mut self,
+        id: &str,
+        extra: &[String],
+    ) -> Result<(usize, usize), DiagnosticDocument> {
         let parts: Vec<NamedNode> = self
             .model_closure(id)
             .iter()
             .flat_map(|member| self.part_graphs(Kind::Model, member))
             .collect();
         let data = GraphView::union(self.resolved_graphs(id)?).with_parts(parts);
-        let shapes = self.shapes_graph()?;
+        let schema_ids = self.model_schema_ids(id, extra);
+        let shapes = self.shapes_for(&schema_ids)?;
         let result = checks::check_model(&self.store.store, &data, &shapes);
         if !result.diagnostics.is_empty() {
             return Err(result.diagnostics);
@@ -929,7 +975,8 @@ impl Workspace {
         }
         visiting.remove(id);
         // Always one graph per id (`dev_log/PHASE-13.md`): built once, with what the id retracts left out.
-        let shapes = self.shapes_graph()?;
+        let schema_ids = self.model_schema_ids(id, &[]);
+        let shapes = self.shapes_for(&schema_ids)?;
         graphs = vec![self.materialise_view(&header, &graphs, &shapes)?];
         self.resolved.insert(id.to_string(), graphs.clone());
         Ok(graphs)
@@ -994,14 +1041,14 @@ impl Workspace {
         Ok(resolved)
     }
 
-    /// Wraps `view::extract` with every loaded schema's graphs as the
-    /// vocabulary view (for stereotype expansion).
-    fn extract_view(&self, data: GraphView, selection: &view::Selection) -> view::ViewGraph {
-        let vocab = GraphView::union(
-            self.schemas
-                .iter()
-                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone())),
-        );
+    /// Wraps `view::extract` with the model's schemas as the vocabulary view (for stereotype expansion).
+    fn extract_view(
+        &self,
+        data: GraphView,
+        schema_ids: &[String],
+        selection: &view::Selection,
+    ) -> view::ViewGraph {
+        let vocab = self.vocabulary_for(schema_ids);
         view::extract(&self.store.store, &data, &vocab, selection)
     }
 }

@@ -116,7 +116,8 @@ impl Workspace {
         self.load_models_from(root, extra_schemas)?;
         let retractions = self.retraction_reports()?;
         let overwrites = self.overwrite_reports()?;
-        let schema_overwrites = self.schema_overwrite_reports();
+        let scope = self.model_schema_ids(root, extra_schemas);
+        let schema_overwrites = self.schema_overwrite_reports(&scope);
         Ok(Explanation {
             ids: self.explained_ids(),
             collisions: self.collisions(),
@@ -222,7 +223,7 @@ impl Workspace {
             .collect()
     }
 
-    fn schema_overwrite_reports(&self) -> Vec<SchemaOverwriteReport> {
+    fn schema_overwrite_reports(&self, schema_ids: &[String]) -> Vec<SchemaOverwriteReport> {
         let files = self.graph_files();
         let name = |graph: &NamedNode| {
             files
@@ -231,7 +232,7 @@ impl Workspace {
                 .unwrap_or_else(|| graph.as_str().to_string())
         };
         let short = |iri: &str| iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
-        self.schema_overwrites()
+        self.schema_overwrites(schema_ids)
             .into_iter()
             .map(|overwrite| SchemaOverwriteReport {
                 class: short(overwrite.class_shape.trim_end_matches("Shape")),
@@ -262,11 +263,12 @@ impl Workspace {
             Term::Literal(literal) => literal.value().to_string(),
             other => other.to_string(),
         };
-        let shapes = self.shapes_graph()?;
         let mut reports = Vec::new();
         let ids: Vec<String> = self.models.iter().map(|m| m.header.id.clone()).collect();
         for id in ids {
             let header = self.loaded(Kind::Model, &id).header.clone();
+            let schema_ids = self.model_schema_ids(&id, &[]);
+            let shapes = self.shapes_for(&schema_ids)?;
             let mut graphs: Vec<NamedNode> = Vec::new();
             for entry in &header.imports {
                 for graph in self.resolved_graphs(&entry.id)? {

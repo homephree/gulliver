@@ -32,8 +32,22 @@ struct Declaration {
 }
 
 impl Workspace {
-    /// The loaded schema ids, imports before importers; each id otherwise in the order loaded.
-    fn schema_order(&self) -> Vec<String> {
+    /// The schema ids a model needs: those named by the models in its import closure (imports first), then
+    /// `extra`; each with what it imports, imports before importers. A command's answer depends on exactly
+    /// these and on nothing else that happens to be loaded.
+    pub(super) fn model_schema_ids(&self, root: &str, extra: &[String]) -> Vec<String> {
+        let mut named: Vec<String> = Vec::new();
+        for model in self.model_closure(root).iter().rev() {
+            for entry in &self.loaded(Kind::Model, model).header.schemas {
+                named.push(entry.id.clone());
+            }
+        }
+        named.extend(extra.iter().cloned());
+        self.schema_scope(&named)
+    }
+
+    /// `ids` and everything they import, each id after the ids it imports, otherwise in the order given.
+    pub(super) fn schema_scope(&self, ids: &[String]) -> Vec<String> {
         fn visit(
             workspace: &Workspace,
             id: &str,
@@ -43,32 +57,38 @@ impl Workspace {
             if done.iter().any(|d| d == id) || !visiting.insert(id.to_string()) {
                 return;
             }
-            for entry in &workspace.loaded(Kind::Schema, id).header.imports {
-                if workspace.is_loaded(Kind::Schema, &entry.id) {
+            if workspace.is_loaded(Kind::Schema, id) {
+                for entry in &workspace.loaded(Kind::Schema, id).header.imports {
                     visit(workspace, &entry.id, done, visiting);
                 }
+                done.push(id.to_string());
             }
-            done.push(id.to_string());
         }
         let mut done = Vec::new();
         let mut visiting = HashSet::new();
-        for loaded in &self.schemas {
-            visit(self, &loaded.header.id, &mut done, &mut visiting);
+        for id in ids {
+            visit(self, id, &mut done, &mut visiting);
         }
         done
     }
 
-    /// The part graphs of every loaded schema, in the order described above.
-    fn ordered_schema_graphs(&self) -> Vec<NamedNode> {
-        self.schema_order()
+    /// The part graphs of `scope` (a `schema_scope`), in that order.
+    fn scoped_graphs(&self, scope: &[String]) -> Vec<NamedNode> {
+        scope
             .iter()
             .flat_map(|id| self.part_graphs(Kind::Schema, id))
             .collect()
     }
 
-    /// The property declarations a later part replaces, earliest first.
-    pub(super) fn schema_overwrites(&self) -> Vec<SchemaOverwrite> {
-        self.schema_slots(&self.ordered_schema_graphs()).0
+    /// The schemas of `ids`, unmerged: for reading what classes exist (subclasses, packages), not for checking.
+    pub(super) fn vocabulary_for(&self, ids: &[String]) -> GraphView {
+        GraphView::union(self.scoped_graphs(&self.schema_scope(ids)))
+    }
+
+    /// The property declarations a later part replaces among `ids`, earliest first.
+    pub(super) fn schema_overwrites(&self, ids: &[String]) -> Vec<SchemaOverwrite> {
+        self.schema_slots(&self.scoped_graphs(&self.schema_scope(ids)))
+            .0
     }
 
     /// The overwrites among `graphs`, and the triples of the replaced declarations (to leave out).
@@ -196,18 +216,16 @@ impl Workspace {
         }
     }
 
-    /// The merged shapes of every loaded schema, built once for the schemas loaded so far.
-    pub(super) fn shapes_graph(&mut self) -> Result<GraphView, DiagnosticDocument> {
-        let order = self.schema_order();
-        if let Some((built_for, graph)) = &self.shapes
-            && *built_for == order
-        {
+    /// The merged shapes of the schemas in `ids` (see `schema_scope`), built once for each distinct scope.
+    pub(super) fn shapes_for(&mut self, ids: &[String]) -> Result<GraphView, DiagnosticDocument> {
+        let scope = self.schema_scope(ids);
+        if let Some(graph) = self.shapes.get(&scope) {
             return Ok(GraphView::single(graph.clone()));
         }
-        let graphs = self.ordered_schema_graphs();
+        let graphs = self.scoped_graphs(&scope);
         let (_, dropped) = self.schema_slots(&graphs);
-        let target = NamedNode::new(SHAPES_GRAPH).expect("a constant, valid IRI");
-        self.store.clear_graph(&target).map_err(to_doc)?;
+        let target = NamedNode::new(format!("{SHAPES_GRAPH}/{}", self.shapes.len()))
+            .map_err(|e| single(e.to_string()))?;
         for graph in &graphs {
             for quad in self
                 .store
@@ -225,7 +243,7 @@ impl Workspace {
                     .map_err(|e| single(e.to_string()))?;
             }
         }
-        self.shapes = Some((order, target.clone()));
+        self.shapes.insert(scope, target.clone());
         Ok(GraphView::single(target))
     }
 }

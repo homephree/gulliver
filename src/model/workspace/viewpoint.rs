@@ -54,11 +54,7 @@ impl Workspace {
         let schema_ids: Vec<String> = merged.schemas.iter().map(|e| e.id.clone()).collect();
         self.load_schemas_from(&schema_ids, &format!("viewpoint {id:?}"))?;
 
-        let vocab = GraphView::union(
-            self.schemas
-                .iter()
-                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone())),
-        );
+        let vocab = self.vocabulary_for(&schema_ids);
         let vocabulary = view::vocabulary(&self.store.store, &vocab);
         let resolve = |name: &str, what: &str| -> Result<String, DiagnosticDocument> {
             let (label, local) = match name.split_once(':') {
@@ -177,8 +173,10 @@ impl Workspace {
             let Ok((filter, _)) = self.viewpoint_filter(&id) else {
                 continue;
             };
+            let schema_ids = self.model_schema_ids(root, &[]);
             let drawn = self.extract_view(
                 GraphView::union(graphs.clone()),
+                &schema_ids,
                 &view::Selection {
                     viewpoint: Some(filter),
                     ..view::Selection::default()
