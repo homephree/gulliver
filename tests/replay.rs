@@ -119,5 +119,14 @@ fn an_external_library_builds_the_same_twice() {
     let first = workspace_snapshot(&library).unwrap();
     let second = workspace_snapshot(&library).unwrap();
     println!("{} entries in the snapshot", first.len());
+    // To compare two builds of Gulliver itself (before and after a change to the workspace), write the snapshot out
+    // and diff the files: GULLIVER_REPLAY_OUT=/tmp/before.txt, then again after the change.
+    if let Ok(out) = std::env::var("GULLIVER_REPLAY_OUT") {
+        let text: String = first
+            .iter()
+            .map(|(k, v)| format!("=== {k}\n{v}\n"))
+            .collect();
+        std::fs::write(out, text).unwrap();
+    }
     assert_eq!(differences(&first, &second), Vec::<String>::new());
 }

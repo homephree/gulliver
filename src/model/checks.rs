@@ -61,11 +61,14 @@ pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipTyp
 /// matters for cardinality counting.
 ///
 /// **Retraction is not here.** A model that retracts gets a graph of its own, built once with the retracted
-/// triples left out (`Workspace::materialise_retraction`), so a view never subtracts anything: it is only
+/// triples left out (`Workspace::materialise_view`), so a view never subtracts anything: it is only
 /// "which graphs".
 #[derive(Clone, Debug, Default)]
 pub struct GraphView {
     graphs: Vec<NamedNode>,
+    /// The graphs a diagnostic names when it says who asserted a value: the part graphs (the files) behind a
+    /// resolved graph. Empty means the view's own graphs are the parts.
+    parts: Vec<NamedNode>,
 }
 
 impl GraphView {
@@ -73,6 +76,7 @@ impl GraphView {
     pub fn single(graph: NamedNode) -> Self {
         Self {
             graphs: vec![graph],
+            parts: Vec::new(),
         }
     }
 
@@ -81,6 +85,21 @@ impl GraphView {
     pub fn union(graphs: impl IntoIterator<Item = NamedNode>) -> Self {
         Self {
             graphs: graphs.into_iter().collect(),
+            parts: Vec::new(),
+        }
+    }
+
+    /// Names the part graphs behind this view, so a conflict can be traced to the files that disagree.
+    pub fn with_parts(mut self, parts: impl IntoIterator<Item = NamedNode>) -> Self {
+        self.parts = parts.into_iter().collect();
+        self
+    }
+
+    fn explaining_graphs(&self) -> &[NamedNode] {
+        if self.parts.is_empty() {
+            &self.graphs
+        } else {
+            &self.parts
         }
     }
 
@@ -1122,7 +1141,7 @@ fn asserted_in(
     let predicate = nn(predicate_iri);
     let mut found = Vec::new();
     for value in values {
-        for graph in view.graphs() {
+        for graph in view.explaining_graphs() {
             if store
                 .quads_for_pattern(
                     Some(subject.as_ref()),

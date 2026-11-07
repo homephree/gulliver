@@ -165,6 +165,22 @@ impl Workspace {
             }
         }
 
+        // The graphs `GRAPH ?g { … }` can name: the part graphs (the files) behind the view, and the schemas'.
+        // The default graph is built from the resolved graph, so it is not one of them.
+        let mut named: Vec<NamedNode> = Vec::new();
+        if kind == Kind::Model && !request.own {
+            for member in self.model_closure(&id) {
+                named.extend(self.part_graphs(Kind::Model, &member));
+            }
+            for graph in &vocabulary {
+                if !named.contains(graph) {
+                    named.push(graph.clone());
+                }
+            }
+        } else {
+            named = graphs.clone();
+        }
+
         let store = Arc::clone(&self.store.store);
         // The default graph is a merged, de-duplicated copy of the view: two parts
         // of one id may assert the same triple, and a union of their graphs would
@@ -190,7 +206,7 @@ impl Workspace {
             if request.edges {
                 project_edges(&store, &data, &graphs, &merged)?;
             }
-            let outcome = run(&store, &request.sparql, &prefixes, &merged, &graphs)?;
+            let outcome = run(&store, &request.sparql, &prefixes, &merged, &named)?;
             let known: Vec<(String, String)> = scope
                 .prefixes
                 .iter()

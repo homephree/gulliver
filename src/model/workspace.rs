@@ -865,7 +865,12 @@ impl Workspace {
     /// One model's resolved view, checked against every loaded schema's
     /// shapes.
     fn check_model(&mut self, id: &str) -> Result<(usize, usize), DiagnosticDocument> {
-        let data = GraphView::union(self.resolved_graphs(id)?);
+        let parts: Vec<NamedNode> = self
+            .model_closure(id)
+            .iter()
+            .flat_map(|member| self.part_graphs(Kind::Model, member))
+            .collect();
+        let data = GraphView::union(self.resolved_graphs(id)?).with_parts(parts);
         let shapes = GraphView::union(
             self.schemas
                 .iter()
@@ -884,10 +889,10 @@ impl Workspace {
     /// view(i) = own(i) ∪ ⋃ view(j) over i's imports − retract(i)
     /// ```
     ///
-    /// Without a `retract:` that is just a list of graphs. With one, the
-    /// union is materialised into a graph of its own, because each id
-    /// subtracts different things: a model importing both this id and one it
-    /// retracted from must still see the retracted thing via the latter.
+    /// The union is always materialised into a graph of its own (one graph
+    /// per id), because each id subtracts different things: a model importing
+    /// both this id and one it retracted from must still see the retracted
+    /// thing via the latter.
     /// A cycle contributes its members' own parts (a mutual import is
     /// coherent; this keeps it finite).
     fn resolved_graphs(&mut self, id: &str) -> Result<Vec<NamedNode>, DiagnosticDocument> {
@@ -916,16 +921,15 @@ impl Workspace {
             }
         }
         visiting.remove(id);
-        if !header.retract.is_empty() {
-            graphs = vec![self.materialise_retraction(&header, &graphs)?];
-        }
+        // Always one graph per id (`dev_log/PHASE-13.md`): built once, with what the id retracts left out.
+        graphs = vec![self.materialise_view(&header, &graphs)?];
         self.resolved.insert(id.to_string(), graphs.clone());
         Ok(graphs)
     }
 
-    /// Copies `graphs` into one graph, leaving out everything `header`
+    /// Copies `graphs` into one graph (the id's resolved graph), leaving out everything `header`
     /// retracts.
-    fn materialise_retraction(
+    fn materialise_view(
         &self,
         header: &Header,
         graphs: &[NamedNode],
