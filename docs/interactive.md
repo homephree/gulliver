@@ -75,8 +75,9 @@ the later file wins; everything else is the union. `retractions` lists the `retr
 file declared each. Write a change as a file, `load` it, and every later command sees it — replaying the files in
 order always gives the same state.
 
-A command that does name `--library` makes a workspace of its own for that one command, as on the command line,
-which never keeps one: `gulliver load` there only checks the entries against the project's library.
+There is no `--library` in a session: a command that names one is refused (and the MCP tools do not offer it).
+Use `load`. The command line keeps nothing, so it still takes `--library`, and `gulliver load` there only checks
+the entries against the project's library.
 
 ## `gulliver mcp`
 

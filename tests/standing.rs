@@ -310,3 +310,16 @@ fn a_repl_loads_a_file_and_the_next_command_sees_it() {
         "size is overwritten: {out}"
     );
 }
+
+#[test]
+fn a_repl_refuses_a_library_of_its_own() {
+    let dir = scratch();
+    write_in(&dir, "gulliver.yaml", "library: [\"t.schema.yaml\"]\n");
+    write_in(&dir, "t.schema.yaml", SCHEMA);
+    let out = repl(&dir, "list --ids --library other\nlist --ids\n");
+    assert!(out.contains("drop --library"), "{out}");
+    assert!(
+        out.contains("schema t"),
+        "the plain command still works: {out}"
+    );
+}

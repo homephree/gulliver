@@ -355,7 +355,10 @@ fn dispatch(tokens: &[String]) {
         return;
     };
     match (spec.from_words)(args) {
-        Ok(command) => match command.execute() {
+        Ok(command) => match command
+            .refused_in_standing()
+            .map_or_else(|| command.execute(), Err)
+        {
             Ok(output) | Err(output) => print!("{}", output.render()),
         },
         Err(ArgError::Usage) => println!("usage: {}", spec.usage),

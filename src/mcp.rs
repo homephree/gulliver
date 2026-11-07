@@ -50,10 +50,15 @@ impl GulliverServer {
                 None,
             ));
         }
-        Ok(match command.execute() {
-            Ok(output) => CallToolResult::success(vec![Content::text(output.text())]),
-            Err(output) => CallToolResult::error(vec![Content::text(output.text())]),
-        })
+        Ok(
+            match command
+                .refused_in_standing()
+                .map_or_else(|| command.execute(), Err)
+            {
+                Ok(output) => CallToolResult::success(vec![Content::text(output.text())]),
+                Err(output) => CallToolResult::error(vec![Content::text(output.text())]),
+            },
+        )
     }
 }
 
@@ -82,7 +87,13 @@ impl ServerHandler for GulliverServer {
             tools: command::COMMANDS
                 .iter()
                 .filter(|spec| spec.mcp)
-                .map(|spec| Tool::new(spec.tool, spec.description, (spec.schema)()))
+                .map(|spec| {
+                    Tool::new(
+                        spec.tool,
+                        spec.description,
+                        without_library((spec.schema)()),
+                    )
+                })
                 .collect(),
             next_cursor: None,
         }))
@@ -95,6 +106,17 @@ impl ServerHandler for GulliverServer {
     ) -> impl Future<Output = Result<CallToolResult, McpError>> + Send + '_ {
         ready(self.call(request))
     }
+}
+
+/// A server has one library; its tools do not offer a `library` argument.
+fn without_library(
+    schema: std::sync::Arc<rmcp::model::JsonObject>,
+) -> std::sync::Arc<rmcp::model::JsonObject> {
+    let mut schema = (*schema).clone();
+    if let Some(serde_json::Value::Object(properties)) = schema.get_mut("properties") {
+        properties.remove("library");
+    }
+    std::sync::Arc::new(schema)
 }
 
 /// Runs the MCP stdio server until the client disconnects. The caller

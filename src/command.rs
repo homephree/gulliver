@@ -975,6 +975,30 @@ fn kind_of_word(word: &str) -> Result<Kind, crate::diagnostic::DiagnosticDocumen
 }
 
 impl Command {
+    /// A REPL or server has one library, the standing one, changed by `load`: a command that names its own is
+    /// refused there (the command line, which keeps nothing, still takes `--library`).
+    pub fn refused_in_standing(&self) -> Option<Output> {
+        let named = match self {
+            Command::Check(a) => &a.library,
+            Command::Describe(a) => &a.library,
+            Command::View(a) => &a.library,
+            Command::Query(a) => &a.library,
+            Command::Test(a) => &a.library,
+            Command::Convert(a) => &a.library,
+            Command::List(a) => &a.library,
+            Command::Retractions(a) => &a.library,
+            Command::Load(_) | Command::Doc(_) => return None,
+        };
+        if named.is_empty() || !crate::model::standing::installed() {
+            return None;
+        }
+        Some(Output(
+            "this session has one library (gulliver.yaml, then whatever `load` adds): drop --library \
+             and `load` the files instead\n"
+                .into(),
+        ))
+    }
+
     pub fn execute(self) -> Outcome {
         let failed = |d: crate::diagnostic::DiagnosticDocument| Output(render_yaml(&d));
         match self {
