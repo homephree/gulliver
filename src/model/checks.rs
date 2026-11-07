@@ -50,8 +50,7 @@ const GUL_ABSTRACT: &str = "https://gulliver.dev/ns#abstract";
 pub(crate) const UNRESOLVED_MODEL_REF: &str = "gulliver:unresolved-model-ref/";
 pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
 
-/// A set of the store's named graphs, read as one RDF graph, optionally
-/// with a second set of graphs whose triples are excluded from every read.
+/// A set of the store's named graphs, read as one RDF graph.
 ///
 /// This is the checker's entire notion of "which triples am I looking at" —
 /// it never learns how many schemas or change sets contributed, or which
@@ -61,21 +60,12 @@ pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipTyp
 /// triples: the same triple asserted in two graphs is one triple, which
 /// matters for cardinality counting.
 ///
-/// **Retraction.** A retraction graph holds literal triples — the exact
-/// same subject/predicate/object as whatever is being removed, in the
-/// model's own schema vocabulary, never a bespoke marker predicate (see
-/// `dev_log/PHASE-5.md`). Excluding them is therefore ordinary triple-membership
-/// testing, done once per read by `retracted_triples` and checked by every
-/// pattern-query helper below, alongside the dedup logic they already do.
-/// Only a model's own data view is ever built `with_retracted` — a
-/// schema's shapes are never subject to retraction — but the check lives
-/// in these shared helpers rather than being duplicated at every call
-/// site, so nothing above this module needs to know retraction happened
-/// at all.
+/// **Retraction is not here.** A model that retracts gets a graph of its own, built once with the retracted
+/// triples left out (`Workspace::materialise_retraction`), so a view never subtracts anything: it is only
+/// "which graphs".
 #[derive(Clone, Debug, Default)]
 pub struct GraphView {
     graphs: Vec<NamedNode>,
-    retracted: Vec<NamedNode>,
 }
 
 impl GraphView {
@@ -83,7 +73,6 @@ impl GraphView {
     pub fn single(graph: NamedNode) -> Self {
         Self {
             graphs: vec![graph],
-            retracted: Vec::new(),
         }
     }
 
@@ -92,49 +81,17 @@ impl GraphView {
     pub fn union(graphs: impl IntoIterator<Item = NamedNode>) -> Self {
         Self {
             graphs: graphs.into_iter().collect(),
-            retracted: Vec::new(),
         }
     }
 
-    /// Attaches retraction graphs to this view: every triple asserted in
-    /// any of them is excluded from every read this view is used for. See
-    /// the struct doc comment.
-    pub fn with_retracted(mut self, retracted: impl IntoIterator<Item = NamedNode>) -> Self {
-        self.retracted = retracted.into_iter().collect();
-        self
-    }
-
-    /// This view's own graphs (excluding retraction graphs) — `pub(crate)`
-    /// so `change_set::resolve_retractions` can read the triples a
-    /// retraction is expanding against; nothing outside this module reads
-    /// individual graphs otherwise; see the struct doc comment.
+    /// This view's graphs — `pub(crate)` so `change_set::resolve_retractions`
+    /// can read the triples a retraction is expanding against.
     pub(crate) fn graphs(&self) -> &[NamedNode] {
         &self.graphs
     }
 
-    /// Every `(subject, predicate, object)` triple asserted in any of this
-    /// view's retraction graphs, built fresh per call — these views are
-    /// small (a handful of retracted elements at most), so a cache isn't
-    /// worth the complexity. Returns an empty set with no store access at
-    /// all when nothing is retracted, the overwhelmingly common case.
-    fn retracted_triples(&self, store: &Store) -> HashSet<(NamedOrBlankNode, NamedNode, Term)> {
-        let mut out = HashSet::new();
-        if self.retracted.is_empty() {
-            return out;
-        }
-        for graph in &self.retracted {
-            for quad in store
-                .quads_for_pattern(None, None, None, Some(graph.into()))
-                .filter_map(Result::ok)
-            {
-                out.insert((quad.subject, quad.predicate, quad.object));
-            }
-        }
-        out
-    }
-
     /// Every `(subject, object)` pair for `predicate_iri` across this
-    /// view's graphs, retraction-filtered and de-duplicated — the fully
+    /// view's graphs, de-duplicated — the fully
     /// unbound counterpart to `subjects_of_type`/`objects_for`/
     /// `subjects_for_object`, each of which binds one side. Used by
     /// `model::view`'s extraction, which needs every `rdf:type`/
@@ -146,7 +103,6 @@ impl GraphView {
         predicate_iri: &str,
     ) -> Vec<(NamedOrBlankNode, Term)> {
         let predicate = nn(predicate_iri);
-        let retracted = self.retracted_triples(store);
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for graph in &self.graphs {
@@ -154,13 +110,6 @@ impl GraphView {
                 .quads_for_pattern(None, Some(predicate.as_ref()), None, Some(graph.into()))
                 .filter_map(Result::ok)
             {
-                if retracted.contains(&(
-                    quad.subject.clone(),
-                    quad.predicate.clone(),
-                    quad.object.clone(),
-                )) {
-                    continue;
-                }
                 let key = (quad.subject.clone(), quad.object.clone());
                 if seen.insert(key) {
                     out.push((quad.subject, quad.object));
@@ -888,7 +837,6 @@ fn subjects_with_predicate(
     predicate_iri: &str,
 ) -> Vec<(String, String)> {
     let predicate = nn(predicate_iri);
-    let retracted = view.retracted_triples(store);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for graph in view.graphs() {
@@ -896,13 +844,6 @@ fn subjects_with_predicate(
             .quads_for_pattern(None, Some(predicate.as_ref()), None, Some(graph.into()))
             .filter_map(Result::ok)
         {
-            if retracted.contains(&(
-                quad.subject.clone(),
-                quad.predicate.clone(),
-                quad.object.clone(),
-            )) {
-                continue;
-            }
             if let (NamedOrBlankNode::NamedNode(s), Term::NamedNode(o)) =
                 (quad.subject, quad.object)
             {
@@ -929,7 +870,6 @@ fn subjects_for_object(
 ) -> Vec<String> {
     let predicate = nn(predicate_iri);
     let object = nn(object_iri);
-    let retracted = view.retracted_triples(store);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for graph in view.graphs() {
@@ -942,13 +882,6 @@ fn subjects_for_object(
             )
             .filter_map(Result::ok)
         {
-            if retracted.contains(&(
-                quad.subject.clone(),
-                quad.predicate.clone(),
-                quad.object.clone(),
-            )) {
-                continue;
-            }
             if let NamedOrBlankNode::NamedNode(n) = quad.subject {
                 let s = n.into_string();
                 if seen.insert(s.clone()) {
@@ -1143,7 +1076,6 @@ pub(crate) fn nn(iri: &str) -> NamedNode {
 fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<String> {
     let rdf_type = nn(RDF_TYPE);
     let target_type = nn(type_iri);
-    let retracted = view.retracted_triples(store);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for graph in view.graphs() {
@@ -1156,13 +1088,6 @@ fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<Stri
             )
             .filter_map(Result::ok)
         {
-            if retracted.contains(&(
-                quad.subject.clone(),
-                quad.predicate.clone(),
-                quad.object.clone(),
-            )) {
-                continue;
-            }
             if let NamedOrBlankNode::NamedNode(n) = quad.subject {
                 let s = n.into_string();
                 if seen.insert(s.clone()) {
@@ -1227,7 +1152,6 @@ pub(crate) fn objects_for(
     predicate_iri: &str,
 ) -> Vec<Term> {
     let predicate = nn(predicate_iri);
-    let retracted = view.retracted_triples(store);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for graph in view.graphs() {
@@ -1240,13 +1164,6 @@ pub(crate) fn objects_for(
             )
             .filter_map(Result::ok)
         {
-            if retracted.contains(&(
-                quad.subject.clone(),
-                quad.predicate.clone(),
-                quad.object.clone(),
-            )) {
-                continue;
-            }
             if seen.insert(quad.object.clone()) {
                 out.push(quad.object);
             }
