@@ -35,6 +35,10 @@ use std::io::{self, BufRead, IsTerminal, Write};
 /// Dispatches to whichever loop matches how stdin is connected — see the
 /// module doc comment.
 pub fn run() {
+    // Commands that name no `--library` share one workspace, which follows the files on disk.
+    if let Ok(standing) = crate::model::standing::Standing::open(&[]) {
+        crate::model::standing::install(standing);
+    }
     if io::stdin().is_terminal() {
         run_interactive();
     } else {
@@ -647,8 +651,20 @@ mod tests {
         assert_eq!(
             candidates,
             vec![
-                "check", "convert", "describe", "doc", "help", "list", "model", "query", "quit",
-                "schema", "test", "view"
+                "check",
+                "convert",
+                "describe",
+                "doc",
+                "help",
+                "list",
+                "load",
+                "model",
+                "query",
+                "quit",
+                "retractions",
+                "schema",
+                "test",
+                "view"
             ]
         );
     }

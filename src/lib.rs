@@ -125,10 +125,10 @@ pub fn run_explain_targets(
     let mut outputs = Vec::new();
     for mut opened in target::open_all(targets, Some(model::files::Kind::Model), library)? {
         for (index, (_, id)) in opened.subjects.clone().into_iter().enumerate() {
-            let mut workspace = if index == 0 {
-                std::mem::replace(&mut opened.workspace, Workspace::open(None, &[])?)
-            } else {
-                opened.fresh_workspace()?
+            let mut isolated = opened.isolated(index)?;
+            let workspace: &mut Workspace = match isolated.as_mut() {
+                Some(fresh) => fresh,
+                None => &mut opened.workspace,
             };
             outputs.push(render_yaml(&workspace.explain_model_id(&id, schema_ids)?));
         }
@@ -400,10 +400,10 @@ pub fn run_check_targets(
     let mut outputs = Vec::new();
     for mut opened in target::open_all(targets, hint, library)? {
         for (index, (kind, id)) in opened.subjects.clone().into_iter().enumerate() {
-            let mut workspace = if index == 0 {
-                std::mem::replace(&mut opened.workspace, Workspace::open(None, &[])?)
-            } else {
-                opened.fresh_workspace()?
+            let mut isolated = opened.isolated(index)?;
+            let workspace: &mut Workspace = match isolated.as_mut() {
+                Some(fresh) => fresh,
+                None => &mut opened.workspace,
             };
             outputs.push(match kind {
                 model::files::Kind::Schema => {
@@ -472,6 +472,29 @@ fn describe_file(path: &Path) -> Result<String, DiagnosticDocument> {
 /// then every id found and the files that make it up — which is how a stale
 /// file anywhere on the path becomes visible. With `ids_only`, just `kind id`
 /// per line, sorted.
+/// Adds `entries` to the library after what is loaded and reports what changed. In a REPL or server that is
+/// the standing workspace; on the command line there is nothing standing, so this checks the entries against
+/// the project's library and reports the same thing.
+pub fn run_load(entries: &[String]) -> Result<String, DiagnosticDocument> {
+    let refresh = match model::standing::with_installed(|standing| standing.load(entries)) {
+        Some(refresh) => refresh?,
+        None => model::standing::Standing::open(&[])?.load(entries)?,
+    };
+    Ok(render_yaml(&refresh))
+}
+
+/// The retractions in force. Named `library` entries make a workspace of their own; with none, the standing
+/// workspace if there is one, else the project's library.
+pub fn run_retractions(library: &[String]) -> Result<String, DiagnosticDocument> {
+    let reports = match model::standing::with_installed(|standing| {
+        library.is_empty().then(|| standing.retractions())
+    }) {
+        Some(Some(reports)) => reports?,
+        _ => Workspace::open(None, library)?.retractions()?,
+    };
+    Ok(render_yaml(&reports))
+}
+
 pub fn run_library_list(flags: &[String], ids_only: bool) -> Result<String, DiagnosticDocument> {
     let cwd = std::env::current_dir()
         .map_err(|e| single(format!("can't read the working directory: {e}")))?;

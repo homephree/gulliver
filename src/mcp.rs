@@ -100,6 +100,10 @@ impl ServerHandler for GulliverServer {
 /// Runs the MCP stdio server until the client disconnects. The caller
 /// (`main.rs`) owns constructing the Tokio runtime.
 pub async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Calls that name no `--library` share one workspace, which follows the files on disk.
+    if let Ok(standing) = crate::model::standing::Standing::open(&[]) {
+        crate::model::standing::install(standing);
+    }
     let server = GulliverServer;
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;

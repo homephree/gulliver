@@ -35,6 +35,8 @@ pub enum Command {
     Test(TestArgs),
     Convert(ConvertArgs),
     List(ListArgs),
+    Load(LoadArgs),
+    Retractions(RetractionsArgs),
     Doc(DocArgs),
 }
 
@@ -242,6 +244,20 @@ pub struct ListArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct LoadArgs {
+    /// Library entries to add (a file, a directory, or a glob), after the ones already loaded: where they
+    /// declare the same slot as an earlier file, the later file wins.
+    pub entries: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RetractionsArgs {
+    /// Library entries (a file, a directory, or a glob). Omitted, the loaded library.
+    #[serde(default)]
+    pub library: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct DocArgs {
     /// A topic slug (`library`, `yaml-model`, …). Omitted, lists the topics.
     #[serde(default)]
@@ -385,6 +401,8 @@ const CONVERT_FLAGS: &[FlagSpec] = &[
     ),
     LIBRARY_FLAG,
 ];
+const RETRACTIONS_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG];
+
 const LIST_FLAGS: &[FlagSpec] = &[
     flag(
         "--ids",
@@ -807,6 +825,50 @@ pub const COMMANDS: &[CommandSpec] = &[
         from_json: |value| json(value).map(Command::List),
     },
     spec! {
+        tool: "load",
+        words: ["load"],
+        usage: "load <entry>...",
+        args: LoadArgs,
+        description: "Adds files (or a directory, or a glob) to the library after the ones already \
+                      loaded, checks what they declare, and reports what changed. Everything is \
+                      merged triple by triple; only a slot with exactly the same name is \
+                      overwritten, and the later file wins. Nothing is added if a check fails.",
+        flags: &[],
+        takes_path: false,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(&[], args)?;
+            if parsed.positionals.is_empty() {
+                return Err(ArgError::Usage);
+            }
+            Ok(Command::Load(LoadArgs {
+                entries: parsed.positionals,
+            }))
+        },
+        from_json: |value| json(value).map(Command::Load),
+    },
+    spec! {
+        tool: "retractions",
+        words: ["retractions"],
+        usage: "retractions [--library <entry>]...",
+        args: RetractionsArgs,
+        description: "Lists the `retract:` entries in force for every model: which file declared \
+                      each, what it removed, and from which files.",
+        flags: RETRACTIONS_FLAGS,
+        takes_path: false,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(RETRACTIONS_FLAGS, args)?;
+            if !parsed.positionals.is_empty() {
+                return Err(ArgError::Usage);
+            }
+            Ok(Command::Retractions(RetractionsArgs {
+                library: parsed.values("--library"),
+            }))
+        },
+        from_json: |value| json(value).map(Command::Retractions),
+    },
+    spec! {
         tool: "doc",
         words: ["doc"],
         usage: "doc [topic]",
@@ -1050,6 +1112,12 @@ impl Command {
             Command::List(ListArgs { library, ids }) => crate::run_library_list(&library, ids)
                 .map(Output)
                 .map_err(failed),
+            Command::Load(LoadArgs { entries }) => {
+                crate::run_load(&entries).map(Output).map_err(failed)
+            }
+            Command::Retractions(RetractionsArgs { library }) => {
+                crate::run_retractions(&library).map(Output).map_err(failed)
+            }
             Command::Doc(DocArgs { topic }) => crate::run_doc_command(topic.as_deref())
                 .map(Output)
                 .map_err(failed),
@@ -1282,6 +1350,8 @@ mod tests {
             &["test", "x.yaml", "--tests", "x.test.yaml"],
             &["convert", "schema", "x.yaml"],
             &["list"],
+            &["load", "x.yaml"],
+            &["retractions"],
             &["doc"],
         ];
         assert_eq!(examples.len(), COMMANDS.len());
@@ -1301,6 +1371,8 @@ mod tests {
             ("test", json!({"path": "x.yaml", "tests": "x.test.yaml"})),
             ("convert", json!({"kind": "model", "path": "x.yaml"})),
             ("list", json!({})),
+            ("load", json!({"entries": ["x.yaml"]})),
+            ("retractions", json!({})),
             ("doc", json!({})),
         ];
         assert_eq!(examples.len(), COMMANDS.iter().filter(|s| s.mcp).count());

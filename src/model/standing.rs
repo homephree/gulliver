@@ -25,7 +25,8 @@ pub struct Standing {
     cwd: PathBuf,
     flags: Vec<String>,
     also: Vec<String>,
-    workspace: Workspace,
+    /// `None` while a command has it (see `Lease`).
+    workspace: Option<Workspace>,
     /// Every library file, in library order, with a hash of its content: what `workspace` was built from.
     files: Vec<(PathBuf, u64)>,
     generation: u64,
@@ -66,7 +67,7 @@ impl Standing {
             cwd: cwd.to_path_buf(),
             flags: flags.to_vec(),
             also: Vec::new(),
-            workspace,
+            workspace: Some(workspace),
             files,
             generation: 0,
         })
@@ -89,7 +90,18 @@ impl Standing {
     /// The workspace, brought up to date with the files first.
     pub fn workspace(&mut self) -> Result<&mut Workspace, DiagnosticDocument> {
         self.refresh()?;
-        Ok(&mut self.workspace)
+        self.workspace.as_mut().ok_or_else(in_use)
+    }
+
+    /// Takes the workspace for the length of one command (refreshed first); [`Standing::restore`] puts it back, and
+    /// keeps whatever the command loaded into it, so the next command starts warm.
+    pub fn take(&mut self) -> Result<Workspace, DiagnosticDocument> {
+        self.refresh()?;
+        self.workspace.take().ok_or_else(in_use)
+    }
+
+    pub fn restore(&mut self, workspace: Workspace) {
+        self.workspace = Some(workspace);
     }
 
     /// Rebuilds if any library file was added, removed, changed or moved since the last build.
@@ -101,7 +113,7 @@ impl Standing {
         }
         let rebuilt = Workspace::open_in(&self.cwd, None, &self.flags, &self.also)?;
         report.ids = ids_of(&rebuilt, &report);
-        self.workspace = rebuilt;
+        self.workspace = Some(rebuilt);
         self.files = now;
         self.generation += 1;
         report.generation = self.generation;
@@ -111,6 +123,16 @@ impl Standing {
     /// Adds `entries` (each a file, a directory or a glob) to the library, after what is there, and checks every id
     /// the new files touch. Atomic: on any failure nothing changes.
     pub fn load(&mut self, entries: &[String]) -> Result<Refresh, DiagnosticDocument> {
+        self.add(entries, true)
+    }
+
+    /// `load` without the check: the entries join the library and the workspace is rebuilt, whatever the files say.
+    /// A command that names a file or a glob uses it, so that the command itself reports what is wrong with it.
+    pub fn add_entries(&mut self, entries: &[String]) -> Result<Refresh, DiagnosticDocument> {
+        self.add(entries, false)
+    }
+
+    fn add(&mut self, entries: &[String], check: bool) -> Result<Refresh, DiagnosticDocument> {
         let mut also = self.also.clone();
         for entry in entries {
             if !also.contains(entry) {
@@ -130,7 +152,11 @@ impl Standing {
             .map(PathBuf::from)
             .collect();
         let mut problems = DiagnosticDocument::default();
-        for (kind, id) in candidate.ids_declared_by(&touched) {
+        for (kind, id) in candidate
+            .ids_declared_by(&touched)
+            .into_iter()
+            .filter(|_| check)
+        {
             let checked = match kind {
                 Kind::Model => candidate.check_model_id(&id, &[]).map(|_| ()),
                 Kind::Schema => candidate.check_schema_id(&id).map(|_| ()),
@@ -144,7 +170,7 @@ impl Standing {
             return Err(problems);
         }
         report.ids = ids_of(&candidate, &report);
-        self.workspace = candidate;
+        self.workspace = Some(candidate);
         self.also = also;
         self.files = now;
         self.generation += 1;
@@ -156,6 +182,11 @@ impl Standing {
     /// The retractions in force, for every model id the library has.
     pub fn retractions(&mut self) -> Result<Vec<RetractionReport>, DiagnosticDocument> {
         self.workspace()?.retractions()
+    }
+
+    /// Whether the library already names `entry` (so adding it again would change nothing).
+    pub fn has_entry(&self, entry: &str) -> bool {
+        self.also.iter().any(|e| e == entry)
     }
 
     fn read_files(
@@ -185,6 +216,12 @@ impl Standing {
             })
             .collect()
     }
+}
+
+fn in_use() -> DiagnosticDocument {
+    DiagnosticDocument::from_iter([Diagnostic::new(
+        "the standing workspace is in use by another command",
+    )])
 }
 
 fn diff(old: &[(PathBuf, u64)], new: &[(PathBuf, u64)], generation: u64) -> Refresh {
@@ -238,4 +275,91 @@ fn ids_of(workspace: &Workspace, report: &Refresh) -> Vec<String> {
         .into_iter()
         .map(|(kind, id)| format!("{} {id}", kind.word()))
         .collect()
+}
+
+// ---- the workspace a REPL or an MCP server keeps ---------------------------------------------------------------------------------
+
+static AMBIENT: std::sync::Mutex<Option<Standing>> = std::sync::Mutex::new(None);
+
+/// Makes `standing` the workspace commands use when they name no library of their own (a REPL or an MCP server
+/// installs one when it starts). The command line never does, so one-shot commands stay what they were.
+pub fn install(standing: Standing) {
+    *AMBIENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(standing);
+}
+
+pub fn uninstall() {
+    *AMBIENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Whether a standing workspace is installed.
+pub fn installed() -> bool {
+    with_installed(|_| ()).is_some()
+}
+
+/// Runs `f` on the installed standing workspace, if there is one.
+pub fn with_installed<T>(f: impl FnOnce(&mut Standing) -> T) -> Option<T> {
+    AMBIENT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .map(f)
+}
+
+/// A workspace for the length of one command: either its own, or the standing one on loan. The standing one goes back
+/// (with whatever the command loaded into it) when the lease is dropped, however the command ends.
+pub struct Lease {
+    workspace: Option<Workspace>,
+    standing: bool,
+}
+
+impl Lease {
+    pub fn owned(workspace: Workspace) -> Self {
+        Self {
+            workspace: Some(workspace),
+            standing: false,
+        }
+    }
+
+    /// The installed standing workspace, refreshed, if one is installed and free. `Err` is a refresh that failed.
+    pub fn standing() -> Option<Result<Self, DiagnosticDocument>> {
+        with_installed(|standing| {
+            standing.take().map(|workspace| Self {
+                workspace: Some(workspace),
+                standing: true,
+            })
+        })
+    }
+}
+
+impl Lease {
+    pub fn is_standing(&self) -> bool {
+        self.standing
+    }
+}
+
+impl std::ops::Deref for Lease {
+    type Target = Workspace;
+    fn deref(&self) -> &Workspace {
+        self.workspace
+            .as_ref()
+            .expect("a lease holds its workspace")
+    }
+}
+
+impl std::ops::DerefMut for Lease {
+    fn deref_mut(&mut self) -> &mut Workspace {
+        self.workspace
+            .as_mut()
+            .expect("a lease holds its workspace")
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if self.standing
+            && let Some(workspace) = self.workspace.take()
+        {
+            with_installed(|standing| standing.restore(workspace));
+        }
+    }
 }

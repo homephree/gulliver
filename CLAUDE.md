@@ -227,6 +227,7 @@ src/
     entry.rs               # parse `label:@id` / `@id` entries
     viewpoint.rs           # ViewpointSource: a saved `view` selection (*.viewpoint.yaml)
     workspace.rs           # Workspace: open library, load ids (graph per part), resolved views, check, view
+    standing.rs            # Standing: a workspace that follows the files (refresh, atomic load); `install` makes the REPL/MCP one ambient; `Lease` lends it to a command
     workspace/query.rs     # `query`: SPARQL SELECT/ASK over an id's resolved view (prefixes from its labels)
     view.rs                # ViewGraph: query-selected diagram extraction (Phase 8, dev_log/PHASE-8.md)
     schema_source.rs        # SchemaSource: YAML-facing schema shape

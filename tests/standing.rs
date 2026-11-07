@@ -247,3 +247,66 @@ fn retractions_lists_what_is_in_force_and_who_declared_it() {
     assert_eq!(found[0].entry, "y");
     assert!(found[0].declared_in[0].ends_with("0001-retract.model.yaml"));
 }
+
+// ---- the REPL holds a standing workspace (step 4) --------------------------------------------------------------------------------
+
+fn repl(dir: &Path, script: &str) -> String {
+    use std::io::Write;
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_gulliver"))
+        .arg("repl")
+        .env_remove("GULLIVER_LIBRARY")
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn a_repl_loads_a_file_and_the_next_command_sees_it() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "gulliver.yaml",
+        "library: [\"t.schema.yaml\", \"base.model.yaml\"]\n",
+    );
+    write_in(&dir, "t.schema.yaml", SCHEMA);
+    write_in(
+        &dir,
+        "base.model.yaml",
+        &model(
+            "",
+            "  - {id: y, type: Thing, properties: {name: [\"Y\"], size: [\"1\"]}}\n",
+        ),
+    );
+    // A later file overwrites `size` (one slot, same name) and adds an element.
+    write_in(
+        &dir,
+        "step1.model.yaml",
+        &model(
+            "",
+            "  - {id: y, type: Thing, properties: {size: [\"2\"]}}\n  - {id: z, type: Thing, properties: {name: [\"Z\"]}}\n",
+        ),
+    );
+    let ask = "query @m --sparql 'SELECT ?s WHERE { ?e a default:Thing ; default:size ?s } ORDER BY ?s'\n";
+    let out = repl(
+        &dir,
+        &format!("{ask}load step1.model.yaml\n{ask}retractions\n"),
+    );
+    let (before, after) = out.split_once("added").expect("load reports what it added");
+    assert!(before.contains('1') && !before.contains('2'), "{out}");
+    assert!(after.contains("step1.model.yaml"), "{out}");
+    assert!(
+        after.contains('2') && !after.contains("\"1\""),
+        "size is overwritten: {out}"
+    );
+}

@@ -9,6 +9,7 @@
 
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::model::files::{self, Kind};
+use crate::model::standing::{self, Lease};
 use crate::model::workspace::Workspace;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -58,7 +59,7 @@ impl Target {
 
 /// A workspace opened over what a target names, and the ids it resolved to.
 pub struct Opened {
-    pub workspace: Workspace,
+    pub workspace: Lease,
     pub subjects: Vec<(Kind, String)>,
     library: Vec<String>,
     /// A glob target, which every later workspace must include too.
@@ -66,48 +67,110 @@ pub struct Opened {
 }
 
 impl Opened {
-    /// A fresh workspace over the same library — each subject is checked in
-    /// isolation, so what an earlier one loaded doesn't leak into the next.
-    pub fn fresh_workspace(&self) -> Result<Workspace, DiagnosticDocument> {
-        Workspace::open_with(None, &self.library, &self.also)
+    /// The workspace to use for the subject at `index`. On the command line each subject after the first is checked
+    /// in a fresh workspace, so what an earlier one loaded doesn't leak into the next (`None` means "use
+    /// `self.workspace`"); the standing workspace of a REPL or server is one workspace, and scoping keeps
+    /// subjects apart.
+    pub fn isolated(&self, index: usize) -> Result<Option<Workspace>, DiagnosticDocument> {
+        if index == 0 || self.workspace.is_standing() {
+            return Ok(None);
+        }
+        Workspace::open_with(None, &self.library, &self.also).map(Some)
+    }
+}
+
+/// The kind a file target is, given what the command expects and what the filename says.
+fn file_kind(arg: &str, path: &Path, hint: Option<Kind>) -> Result<Kind, DiagnosticDocument> {
+    // The command says what it expects (`gulliver model`), the filename says what the
+    // file is: when they disagree, say so rather than parse a schema as a model.
+    if let (Some(wanted), Some(named)) = (hint, files::kind_of(path))
+        && wanted != named
+    {
+        return Err(single(format!(
+            "{arg:?} is named like a {named} (`*.{named}.*`), but this command expects a \
+             {wanted}. Did you mean `gulliver {named} {arg}` (or just `gulliver check \
+             {arg}`)? If it came from `--library *.yaml`, the shell expanded the glob into \
+             several arguments: quote it, `--library '*.yaml'`",
+            named = named.word(),
+            wanted = wanted.word(),
+        )));
+    }
+    Ok(hint.or_else(|| files::kind_of(path)).unwrap_or_else(|| {
+        if looks_like_schema(path) {
+            Kind::Schema
+        } else {
+            Kind::Model
+        }
+    }))
+}
+
+/// The ids a glob selects, of the kind the command expects.
+fn glob_subjects(
+    workspace: &Workspace,
+    pattern: &str,
+    hint: Option<Kind>,
+) -> Result<Vec<(Kind, String)>, DiagnosticDocument> {
+    let subjects: Vec<(Kind, String)> = workspace
+        .ids_selected_by(pattern)
+        .into_iter()
+        .filter(|(kind, _)| hint.is_none_or(|h| h == *kind))
+        .collect();
+    if subjects.is_empty() {
+        return Err(single(format!(
+            "{pattern:?} selects no schema or model ids"
+        )));
+    }
+    Ok(subjects)
+}
+
+/// The one `(kind, id)` an `@id` names, which `wanted` narrows when the id is both kinds.
+fn id_subject(
+    workspace: &Workspace,
+    id: &str,
+    wanted: Option<Kind>,
+) -> Result<(Kind, String), DiagnosticDocument> {
+    let kinds: Vec<Kind> = workspace
+        .kinds_of(id)
+        .into_iter()
+        .filter(|k| wanted.is_none_or(|w| w == *k))
+        .collect();
+    match kinds.as_slice() {
+        [only] => Ok((*only, id.to_string())),
+        [] => Err(single(format!(
+            "no file on the library path declares {}@{id} (see `gulliver \
+             list`; entries come from --library, a gulliver.yaml, or GULLIVER_LIBRARY)",
+            wanted.map_or(String::new(), |k| format!("{}:", k.word()))
+        ))),
+        _ => Err(single(format!(
+            "@{id} is both a schema and a model — say `schema:@{id}` or `model:@{id}`"
+        ))),
     }
 }
 
 /// Opens `arg` for a command. `hint` is the kind the command expects (`gulliver
 /// schema` says schema); without one, a file's name says (falling back to
 /// parsing it) and an id that is both kinds is an error asking which.
+///
+/// When a REPL or server has installed a standing workspace, that is what the target is resolved in (a file or
+/// a glob it names joins the library). Naming a `library` of your own is a one-off: a workspace of its own.
 pub fn open(
     arg: &str,
     hint: Option<Kind>,
     library: &[String],
 ) -> Result<Opened, DiagnosticDocument> {
-    match Target::parse(arg) {
+    let target = Target::parse(arg);
+    if library.is_empty()
+        && let Some(opened) = open_standing(arg, &target, hint)
+    {
+        return opened;
+    }
+    match target {
         Target::File(path) => {
-            // The command says what it expects (`gulliver model`), the filename says what the
-            // file is: when they disagree, say so rather than parse a schema as a model.
-            if let (Some(wanted), Some(named)) = (hint, files::kind_of(&path))
-                && wanted != named
-            {
-                return Err(single(format!(
-                    "{arg:?} is named like a {named} (`*.{named}.*`), but this command expects a \
-                     {wanted}. Did you mean `gulliver {named} {arg}` (or just `gulliver check \
-                     {arg}`)? If it came from `--library *.yaml`, the shell expanded the glob into \
-                     several arguments: quote it, `--library '*.yaml'`",
-                    named = named.word(),
-                    wanted = wanted.word(),
-                )));
-            }
-            let kind = hint.or_else(|| files::kind_of(&path)).unwrap_or_else(|| {
-                if looks_like_schema(&path) {
-                    Kind::Schema
-                } else {
-                    Kind::Model
-                }
-            });
+            let kind = file_kind(arg, &path, hint)?;
             let mut workspace = Workspace::open(Some((&path, kind)), library)?;
             let id = workspace.id_of(&path, kind)?;
             Ok(Opened {
-                workspace,
+                workspace: Lease::owned(workspace),
                 subjects: vec![(kind, id)],
                 // Later subjects (none, for a file) would start from the library alone.
                 library: library.to_vec(),
@@ -117,18 +180,9 @@ pub fn open(
         Target::Glob(pattern) => {
             // The glob adds to the library; it does not replace the project file.
             let workspace = Workspace::open_with(None, library, std::slice::from_ref(&pattern))?;
-            let subjects: Vec<(Kind, String)> = workspace
-                .ids_selected_by(&pattern)
-                .into_iter()
-                .filter(|(kind, _)| hint.is_none_or(|h| h == *kind))
-                .collect();
-            if subjects.is_empty() {
-                return Err(single(format!(
-                    "{pattern:?} selects no schema or model ids"
-                )));
-            }
+            let subjects = glob_subjects(&workspace, &pattern, hint)?;
             Ok(Opened {
-                workspace,
+                workspace: Lease::owned(workspace),
                 subjects,
                 library: library.to_vec(),
                 also: vec![pattern],
@@ -136,35 +190,64 @@ pub fn open(
         }
         Target::Id { kind, id } => {
             let workspace = Workspace::open(None, library)?;
-            let wanted = kind.or(hint);
-            let kinds: Vec<Kind> = workspace
-                .kinds_of(&id)
-                .into_iter()
-                .filter(|k| wanted.is_none_or(|w| w == *k))
-                .collect();
-            let kind = match kinds.as_slice() {
-                [only] => *only,
-                [] => {
-                    return Err(single(format!(
-                        "no file on the library path declares {}@{id} (see `gulliver \
-                         list`; entries come from --library, a gulliver.yaml, or GULLIVER_LIBRARY)",
-                        wanted.map_or(String::new(), |k| format!("{}:", k.word()))
-                    )));
-                }
-                _ => {
-                    return Err(single(format!(
-                        "@{id} is both a schema and a model — say `schema:@{id}` or `model:@{id}`"
-                    )));
-                }
-            };
+            let subject = id_subject(&workspace, &id, kind.or(hint))?;
             Ok(Opened {
-                workspace,
-                subjects: vec![(kind, id)],
+                workspace: Lease::owned(workspace),
+                subjects: vec![subject],
                 library: library.to_vec(),
                 also: Vec::new(),
             })
         }
     }
+}
+
+/// `open` in the installed standing workspace, if there is one (and it is free).
+fn open_standing(
+    arg: &str,
+    target: &Target,
+    hint: Option<Kind>,
+) -> Option<Result<Opened, DiagnosticDocument>> {
+    // The entry a file or glob contributes to the library, and what the file is.
+    let (entry, file) = match target {
+        Target::File(path) => (Some(arg.to_string()), Some(path)),
+        Target::Glob(pattern) => (Some(pattern.clone()), None),
+        Target::Id { .. } => (None, None),
+    };
+    let kind = match file.map(|path| file_kind(arg, path, hint)) {
+        Some(Err(e)) => return standing::installed().then_some(Err(e)),
+        Some(Ok(kind)) => Some(kind),
+        None => None,
+    };
+    if let Some(entry) = entry {
+        let added = standing::with_installed(|s| {
+            if s.has_entry(&entry) {
+                Ok(())
+            } else {
+                s.add_entries(&[entry]).map(|_| ())
+            }
+        })?;
+        if let Err(e) = added {
+            return Some(Err(e));
+        }
+    }
+    let mut lease = match Lease::standing()? {
+        Ok(lease) => lease,
+        Err(e) => return Some(Err(e)),
+    };
+    let subjects = match (target, kind) {
+        (Target::File(path), Some(kind)) => lease.id_of(path, kind).map(|id| vec![(kind, id)]),
+        (Target::Glob(pattern), _) => glob_subjects(&lease, pattern, hint),
+        (Target::Id { kind, id }, _) => {
+            id_subject(&lease, id, kind.or(hint)).map(|subject| vec![subject])
+        }
+        (Target::File(_), None) => unreachable!("a file target has a kind"),
+    };
+    Some(subjects.map(|subjects| Opened {
+        workspace: lease,
+        subjects,
+        library: Vec::new(),
+        also: Vec::new(),
+    }))
 }
 
 /// Every distinct `(kind, id)` over several targets, in order.

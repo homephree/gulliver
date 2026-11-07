@@ -61,11 +61,28 @@ kind of quote inside it is taken literally.
 `--live` / `--serve` work here too and keep running until you press Ctrl-C,
 which stops the live view and returns you to the prompt.
 
+## A standing workspace
+
+The REPL and the MCP server keep **one workspace for the session**: the library from `gulliver.yaml` (or
+`GULLIVER_LIBRARY`), read once and rebuilt only when a file on disc changes, so a command always sees what a
+replay of the files would give. A command that names no `--library` uses it. A file or glob a command names
+joins the library (after the entries already there).
+
+`load <entry>...` adds files, a directory or a glob to the end of the library, checks what they declare, and
+reports what changed (`added`, `modified`, `removed`, the ids touched). It is atomic: if a check fails nothing is
+added. Loading the same entry again changes nothing. Where two files declare a slot with exactly the same name,
+the later file wins; everything else is the union. `retractions` lists the `retract:` entries in force and which
+file declared each. Write a change as a file, `load` it, and every later command sees it — replaying the files in
+order always gives the same state.
+
+A command that does name `--library` makes a workspace of its own for that one command, as on the command line,
+which never keeps one: `gulliver load` there only checks the entries against the project's library.
+
 ## `gulliver mcp`
 
 An [MCP](https://modelcontextprotocol.io) server over stdio, exposing the
 same commands as tools (`check`, `describe`, `view`, `query`, `test`, `convert`,
-`list`, `doc`). It is part of every build. `check`'s `path` may be a
+`list`, `load`, `retractions`, `doc`). It is part of every build. `check`'s `path` may be a
 string or a list; the CLI-only spellings `schema`/`model` and flags that write
 files or run until interrupted (`save_to`, `live`, `serve`) are not offered. Register it with a client
 by telling it how to start the process, e.g. for Claude Desktop:
