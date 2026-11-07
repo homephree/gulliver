@@ -1,6 +1,6 @@
 # Phase 13 — The incremental workspace: changes are files; one resolved graph per id
 
-**A plan, written before the code.** Status: **step 0 done (2026-11-07)**; the rest is not built. It turns the design thinking in `Incremental.md` (the record of how we got here) and
+**A plan, written before the code.** Status: **steps 0 and 1 done (2026-11-07)**; step 1's remaining part (the query reading the resolved graph without a per-query copy) waits for the long-lived workspace; the rest is not built. It turns the design thinking in `Incremental.md` (the record of how we got here) and
 `Notebook.md` (what sits on top) into steps. It reverses roadmap item 7 ("`repl`/`mcp` are stateless readers") in one precise way, set out below.
 Version when it lands: **0.13.0**.
 
@@ -149,8 +149,8 @@ writes that file.
 | # | step | exit |
 |---|---|---|
 | 0 | **done.** the canonical dump of a resolved graph (`Workspace::canonical_dump`, `gulliver::workspace_snapshot`), and the replay harness against the **existing** cold path (`tests/replay.rs`: fresh vs fresh must agree; this finds nondeterminism now) | harness green; any nondeterminism found is fixed or recorded. Found none: two builds of the fixtures, and of the whole laputa library (UAF, CHFT, Willowbrook, ContSys: schemas and models), give identical snapshots, blank nodes included; today the order files are listed in does not change the result (that test is restated when step 2 makes order matter) |
-| 1 | one resolved graph per id, always; remove `GraphView`'s multi-graph logic; `query` stops copying | all existing tests pass unchanged; the harness stays green |
-| 2 | the order promise (byte-order sort, tested) and the slot-overwrite rule with `--explain`; the audit of existing schemas | invariants 3 and 4; UAF and PHASe pass |
+| 1 | **done (but for the query copy).** one resolved graph per model id, always; `GraphView` no longer subtracts retractions (nothing used it: 82 lines gone); diagnostics and `GRAPH ?g` still name the part graphs. Left: `query` still builds its default graph per query, because that graph also holds the schemas' vocabulary; it becomes a cached per-id graph with the long-lived workspace (step 3). Schemas are not yet materialised | all existing tests pass unchanged (296); the harness stays green; **the 74-entry snapshot of the fixtures and the whole laputa library is byte-identical before and after**; check times unchanged (UAF_Demo 0.16 s, CHFT 0.48 s, Willowbrook 0.85 s, release build) |
+| 2 | the order promise (byte-order sort, tested) and the slot-overwrite rule with `--explain`; the audit of existing schemas. **Audit done: 42 schema files (UAF, ContSys, nhs-reference, PHASe, the fixtures) declare no property twice with different details (one identical repeat), so the rule changes no existing schema.** Note the rule reverses an existing test and document, which say a conflicting collision is reported and never resolved by picking a winner | invariants 3 and 4; UAF and PHASe pass |
 | 3 | the long-lived workspace and `load` with early cutoff and atomic commit; `retractions` | invariants 1, 2, 5, 6, 7 |
 | 4 | the REPL and MCP hold a workspace; the per-command flags go; tests updated | the three front ends agree |
 | 5 | the Python helper (outside Gulliver, `Notebook.md`): writes a change file, calls `load`, renders | a notebook rerun reproduces the same files and results |
