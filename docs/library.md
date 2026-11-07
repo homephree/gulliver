@@ -203,6 +203,14 @@ id changes every derived IRI.
   what was kept and from which file, what it replaced and from where). An id that imports
   another is later than what it imports, so it wins over it.
 
+  Schemas merge the same way. A schema **slot** is a class and a property name: a later part that
+  declares the same property of the same class (exactly the same names) **replaces** the earlier
+  declaration, its range, `required` and `multivalued` (an identical redeclaration changes nothing).
+  A property only one part declares is kept, so two parts that each declare a `Person` class give
+  a `Person` with the superset of their properties; a relationship type's source and target
+  classes are merged as a union. Imported schemas come before the schema that imports them, so a
+  local schema can adjust a base one it imports. `--explain` lists `schema_overwrites`.
+
 ## Turtle files
 
 A Turtle file has no header, so its id is its filename without the kind

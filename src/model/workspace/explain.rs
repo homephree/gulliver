@@ -19,6 +19,16 @@ pub struct Explanation {
     pub retractions: Vec<RetractionReport>,
     /// Single-valued slots where a later part replaced an earlier value (`PHASE-13.md`, "Merge").
     pub overwrites: Vec<OverwriteReport>,
+    /// Schema properties whose earlier declaration a later part replaced.
+    pub schema_overwrites: Vec<SchemaOverwriteReport>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SchemaOverwriteReport {
+    pub class: String,
+    pub property: String,
+    pub kept_from: String,
+    pub replaced: Vec<ReplacedValue>,
 }
 
 #[derive(Debug, Serialize)]
@@ -106,11 +116,13 @@ impl Workspace {
         self.load_models_from(root, extra_schemas)?;
         let retractions = self.retraction_reports()?;
         let overwrites = self.overwrite_reports()?;
+        let schema_overwrites = self.schema_overwrite_reports();
         Ok(Explanation {
             ids: self.explained_ids(),
             collisions: self.collisions(),
             retractions,
             overwrites,
+            schema_overwrites,
         })
     }
 
@@ -210,6 +222,33 @@ impl Workspace {
             .collect()
     }
 
+    fn schema_overwrite_reports(&self) -> Vec<SchemaOverwriteReport> {
+        let files = self.graph_files();
+        let name = |graph: &NamedNode| {
+            files
+                .get(graph.as_str())
+                .cloned()
+                .unwrap_or_else(|| graph.as_str().to_string())
+        };
+        let short = |iri: &str| iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
+        self.schema_overwrites()
+            .into_iter()
+            .map(|overwrite| SchemaOverwriteReport {
+                class: short(overwrite.class_shape.trim_end_matches("Shape")),
+                property: short(&overwrite.property),
+                kept_from: name(&overwrite.winner),
+                replaced: overwrite
+                    .replaced
+                    .iter()
+                    .map(|(graph, text)| ReplacedValue {
+                        from: name(graph),
+                        value: text.clone(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// One report per single-valued slot whose earlier value a later part (or the importing id) replaced.
     fn overwrite_reports(&mut self) -> Result<Vec<OverwriteReport>, DiagnosticDocument> {
         let files = self.graph_files();
@@ -223,6 +262,7 @@ impl Workspace {
             Term::Literal(literal) => literal.value().to_string(),
             other => other.to_string(),
         };
+        let shapes = self.shapes_graph()?;
         let mut reports = Vec::new();
         let ids: Vec<String> = self.models.iter().map(|m| m.header.id.clone()).collect();
         for id in ids {
@@ -240,7 +280,7 @@ impl Workspace {
                     graphs.push(graph);
                 }
             }
-            for overwrite in self.slot_overwrites(&graphs) {
+            for overwrite in self.slot_overwrites(&shapes, &graphs) {
                 reports.push(OverwriteReport {
                     model: id.clone(),
                     element: overwrite

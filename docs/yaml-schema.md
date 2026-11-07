@@ -325,3 +325,24 @@ both through Gulliver's `check` and, by `tests/conformance/run_shacl.py`, throug
 Not constraints, so not in SHACL: `package`, `description`, `value_descriptions` (annotations),
 and `imports` (which schemas are loaded together). A day that does not exist in its month
 (`2019-02-30`) is not caught: a pattern cannot count days.
+
+## Parts of a schema merge; a later declaration of a property replaces the earlier
+
+The files of one schema id are **merged**: the union of what they declare, a superset. Two files that
+each declare a class `Person` give one `Person` with all the properties either states. Where two files
+declare the **same property of the same class** (exactly the same names), the one that is later in
+library order (`gulliver doc library`) **replaces** the earlier one: its range, `required` and
+`multivalued` stand. An identical redeclaration changes nothing. A relationship type's source and
+target classes are merged as a union (they only widen). A schema that imports another comes later than
+it, so a local schema can adjust a property of a base schema without editing the base:
+
+```yaml
+id: acme
+imports: [base:@phase]
+classes:
+  - name: base:Option                         # the same class, in the base's namespace
+    properties:
+      - {name: baseline, range: string}       # replaces the base's `baseline: boolean`
+```
+
+`gulliver model <id> --explain` lists each replaced declaration under `schema_overwrites`.

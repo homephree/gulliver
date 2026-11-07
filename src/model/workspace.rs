@@ -35,6 +35,7 @@ mod canonical;
 mod explain;
 mod merge;
 mod query;
+mod shapes;
 mod viewpoint;
 pub use explain::Explanation;
 pub use query::{Cell, QueryAnswer, QueryOutcome, QueryRequest};
@@ -55,6 +56,8 @@ pub struct Workspace {
     models: Vec<LoadedId>,
     /// Each model id's resolved view (see the module doc), once computed.
     resolved: HashMap<String, Vec<NamedNode>>,
+    /// The merged shapes of the schemas loaded so far, and the schema ids (in merge order) they were built for.
+    shapes: Option<(Vec<String>, NamedNode)>,
 }
 
 /// An id with its merged header and the graph each part was ingested into.
@@ -139,6 +142,7 @@ impl Workspace {
             schemas: Vec::new(),
             models: Vec::new(),
             resolved: HashMap::new(),
+            shapes: None,
         })
     }
 
@@ -872,11 +876,7 @@ impl Workspace {
             .flat_map(|member| self.part_graphs(Kind::Model, member))
             .collect();
         let data = GraphView::union(self.resolved_graphs(id)?).with_parts(parts);
-        let shapes = GraphView::union(
-            self.schemas
-                .iter()
-                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone())),
-        );
+        let shapes = self.shapes_graph()?;
         let result = checks::check_model(&self.store.store, &data, &shapes);
         if !result.diagnostics.is_empty() {
             return Err(result.diagnostics);
@@ -929,7 +929,8 @@ impl Workspace {
         }
         visiting.remove(id);
         // Always one graph per id (`dev_log/PHASE-13.md`): built once, with what the id retracts left out.
-        graphs = vec![self.materialise_view(&header, &graphs)?];
+        let shapes = self.shapes_graph()?;
+        graphs = vec![self.materialise_view(&header, &graphs, &shapes)?];
         self.resolved.insert(id.to_string(), graphs.clone());
         Ok(graphs)
     }
@@ -940,6 +941,7 @@ impl Workspace {
         &self,
         header: &Header,
         graphs: &[NamedNode],
+        shapes: &GraphView,
     ) -> Result<NamedNode, DiagnosticDocument> {
         let negative = derived_graph_iri(&header.id, "retract").map_err(to_doc)?;
         let resolved = derived_graph_iri(&header.id, "resolved").map_err(to_doc)?;
@@ -963,7 +965,7 @@ impl Workspace {
             .map(|quad| (quad.subject, quad.predicate, quad.object))
             .collect();
         // A later graph's value replaces an earlier one in a single-valued slot.
-        for overwrite in self.slot_overwrites(graphs) {
+        for overwrite in self.slot_overwrites(shapes, graphs) {
             for (_, value) in overwrite.replaced {
                 removed.insert((
                     overwrite.subject.clone(),

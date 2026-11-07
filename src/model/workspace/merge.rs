@@ -22,14 +22,13 @@ pub(super) struct Overwrite {
 impl Workspace {
     /// The overwrites among `graphs`, listed earliest first (so a later graph wins). Empty when no loaded schema
     /// says any slot holds one value.
-    pub(super) fn slot_overwrites(&self, graphs: &[NamedNode]) -> Vec<Overwrite> {
+    pub(super) fn slot_overwrites(
+        &self,
+        shapes: &GraphView,
+        graphs: &[NamedNode],
+    ) -> Vec<Overwrite> {
         let store = &self.store.store;
-        let shapes = GraphView::union(
-            self.schemas
-                .iter()
-                .flat_map(|schema| schema.parts.iter().map(|part| part.graph.clone())),
-        );
-        let single = checks::single_valued_slots(store, &shapes);
+        let single = checks::single_valued_slots(store, shapes);
         if single.is_empty() {
             return Vec::new();
         }

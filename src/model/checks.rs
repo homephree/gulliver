@@ -253,6 +253,9 @@ pub fn check_schema(store: &Store, own: &GraphView, vocab: &GraphView) -> Schema
         }
     }
 
+    diagnostics
+        .diagnostics
+        .sort_by(|a, b| a.message.cmp(&b.message));
     SchemaCheck {
         element_types,
         relationship_types,
@@ -411,6 +414,10 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
         }
     }
 
+    // Store iteration order is not stable between builds of the store; a report must be (the replay guarantee).
+    diagnostics
+        .diagnostics
+        .sort_by(|a, b| a.message.cmp(&b.message));
     ModelCheck {
         element_count,
         relationship_count,

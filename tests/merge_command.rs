@@ -251,3 +251,116 @@ fn hidden_files_are_not_part_of_a_library() {
     ];
     assert_eq!(parts_in_order(&library), ["a.model.yaml"]);
 }
+
+// ---- schemas: a later declaration of the same property replaces the earlier ------------------------------------------------
+// A slot in a schema is (class, property name). Declaring it again in a later part replaces the earlier declaration
+// (range, required, multivalued); a property only one part declares is kept; relationship ends are merged.
+
+fn schema_part(dir: &Path, name: &str, class_body: &str) -> PathBuf {
+    write_in(
+        dir,
+        name,
+        &format!("id: t\nclasses:\n  - name: Thing\n    properties:\n{class_body}"),
+    )
+}
+
+const SIZE_INT: &str = "      - {name: size, range: integer}\n";
+const SIZE_STRING: &str = "      - {name: size, range: string}\n";
+const NAME: &str = "      - {name: name, range: string, required: true}\n";
+
+fn model_with_size(dir: &Path, size: &str) -> PathBuf {
+    write_in(
+        dir,
+        "m.model.yaml",
+        &format!(
+            "id: m\nschemas: [default:@t]\nelements:\n  - {{id: y, type: Thing, properties: {{name: [\"Y\"], size: [\"{size}\"]}}}}\n"
+        ),
+    )
+}
+
+fn entries(paths: &[&PathBuf]) -> Vec<String> {
+    paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn a_later_schema_part_replaces_the_earlier_declaration_of_a_property() {
+    let dir = scratch();
+    let a = schema_part(&dir, "a.schema.yaml", &format!("{NAME}{SIZE_INT}"));
+    let b = schema_part(&dir, "b.schema.yaml", SIZE_STRING);
+    let m = model_with_size(&dir, "large");
+    // b is later, so size is a string and "large" conforms.
+    run_check_command(Path::new("@m"), &entries(&[&a, &b, &m]), &[])
+        .unwrap_or_else(|d| panic!("{d:?}"));
+    // listed the other way, a is later, so size is an integer and "large" does not.
+    let message = run_check_command(Path::new("@m"), &entries(&[&b, &a, &m]), &[]).unwrap_err();
+    assert!(
+        message.diagnostics[0].message.contains("integer"),
+        "{message:?}"
+    );
+}
+
+#[test]
+fn a_later_schema_part_can_relax_a_single_valued_property() {
+    let dir = scratch();
+    let a = schema_part(&dir, "a.schema.yaml", &format!("{NAME}{SIZE_INT}"));
+    let b = schema_part(
+        &dir,
+        "b.schema.yaml",
+        "      - {name: size, range: integer, multivalued: true}\n",
+    );
+    let m = write_in(
+        &dir,
+        "m.model.yaml",
+        "id: m\nschemas: [default:@t]\nelements:\n  - {id: y, type: Thing, properties: {name: [\"Y\"], size: [\"1\", \"2\"]}}\n",
+    );
+    run_check_command(Path::new("@m"), &entries(&[&a, &b, &m]), &[])
+        .unwrap_or_else(|d| panic!("{d:?}"));
+    let message = run_check_command(Path::new("@m"), &entries(&[&b, &a, &m]), &[]).unwrap_err();
+    assert!(
+        message.diagnostics[0].message.contains("at most 1"),
+        "{message:?}"
+    );
+}
+
+#[test]
+fn a_property_only_one_schema_part_declares_is_kept() {
+    let dir = scratch();
+    let a = schema_part(&dir, "a.schema.yaml", &format!("{NAME}{SIZE_INT}"));
+    let b = schema_part(
+        &dir,
+        "b.schema.yaml",
+        "      - {name: tags, range: string, multivalued: true}\n",
+    );
+    let m = write_in(
+        &dir,
+        "m.model.yaml",
+        "id: m\nschemas: [default:@t]\nelements:\n  - {id: y, type: Thing, properties: {name: [\"Y\"], size: [\"1\"], tags: [a, b]}}\n",
+    );
+    run_check_command(Path::new("@m"), &entries(&[&a, &b, &m]), &[])
+        .unwrap_or_else(|d| panic!("{d:?}"));
+    // size is still an integer: the superset keeps a's declaration.
+    let m2 = model_with_size(&dir, "large");
+    assert!(run_check_command(Path::new("@m"), &entries(&[&a, &b, &m2]), &[]).is_err());
+}
+
+#[test]
+fn explain_lists_a_schema_overwrite_and_not_an_identical_redeclaration() {
+    let dir = scratch();
+    let a = schema_part(&dir, "a.schema.yaml", &format!("{NAME}{SIZE_INT}"));
+    let b = schema_part(&dir, "b.schema.yaml", SIZE_STRING);
+    let m = model_with_size(&dir, "large");
+    let out = run_explain_targets(&["@m".to_string()], &entries(&[&a, &b, &m]), &[]).unwrap();
+    assert!(
+        out.contains("schema_overwrites:") && out.contains("size") && out.contains("b.schema.yaml"),
+        "{out}"
+    );
+    let dir2 = scratch();
+    let a2 = schema_part(&dir2, "a.schema.yaml", &format!("{NAME}{SIZE_INT}"));
+    let b2 = schema_part(&dir2, "b.schema.yaml", SIZE_INT);
+    let m2 = model_with_size(&dir2, "1");
+    let out = run_explain_targets(&["@m".to_string()], &entries(&[&a2, &b2, &m2]), &[]).unwrap();
+    assert!(out.contains("schema_overwrites: []"), "{out}");
+}
