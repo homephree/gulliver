@@ -189,6 +189,39 @@ pub fn workspace_snapshot(
     Ok(snapshot)
 }
 
+/// The same snapshot, of a **standing** workspace: its graphs, and each id checked inside that workspace. Equal to
+/// `workspace_snapshot` of the same files in library order, after any sequence of changes (`tests/standing.rs`).
+pub fn standing_snapshot(
+    standing: &mut model::standing::Standing,
+) -> Result<std::collections::BTreeMap<String, String>, DiagnosticDocument> {
+    let workspace = standing.workspace()?;
+    let mut snapshot = std::collections::BTreeMap::new();
+    for (kind, id) in workspace.all_ids() {
+        let key = format!("{} {id}", kind.word());
+        let dump = workspace
+            .canonical_dump(kind, &id)
+            .unwrap_or_else(|errors| render_yaml(&errors));
+        snapshot.insert(format!("{key} graph"), dump);
+        let checked = match kind {
+            model::files::Kind::Schema => workspace.check_schema_id(&id).map(|schema| {
+                render_yaml(&SchemaSummary {
+                    id: schema.id,
+                    element_types: schema.element_types,
+                    relationship_types: schema.relationship_types,
+                })
+            }),
+            _ => workspace
+                .check_model_id(&id, &[])
+                .map(|checked| render_yaml(&ModelCheckSummary::from(checked))),
+        };
+        snapshot.insert(
+            format!("{key} check"),
+            checked.unwrap_or_else(|errors| render_yaml(&errors)),
+        );
+    }
+    Ok(snapshot)
+}
+
 /// The syntax `convert` writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConvertTo {

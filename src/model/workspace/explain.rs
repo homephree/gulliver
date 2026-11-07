@@ -308,7 +308,9 @@ impl Workspace {
     }
 
     /// One report per `retract:` entry of every loaded model id.
-    fn retraction_reports(&mut self) -> Result<Vec<RetractionReport>, DiagnosticDocument> {
+    pub(super) fn retraction_reports(
+        &mut self,
+    ) -> Result<Vec<RetractionReport>, DiagnosticDocument> {
         let mut reports = Vec::new();
         let ids: Vec<String> = self.models.iter().map(|m| m.header.id.clone()).collect();
         for id in ids {

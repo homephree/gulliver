@@ -37,7 +37,8 @@ mod merge;
 mod query;
 mod shapes;
 mod viewpoint;
-pub use explain::Explanation;
+pub(crate) use canonical::fnv1a_bytes as content_hash;
+pub use explain::{Explanation, RetractionReport};
 pub use query::{Cell, QueryAnswer, QueryOutcome, QueryRequest};
 pub use viewpoint::{ApplicableViewpoint, ViewpointSummary};
 
@@ -156,6 +157,20 @@ impl Workspace {
             resolved: HashMap::new(),
             shapes: HashMap::new(),
         })
+    }
+
+    /// The retractions in force, for every model id the library has: what each entry matched and which files asserted what it removed.
+    pub fn retractions(&mut self) -> Result<Vec<RetractionReport>, DiagnosticDocument> {
+        let ids: Vec<String> = self
+            .all_ids()
+            .into_iter()
+            .filter(|(kind, _)| *kind == Kind::Model)
+            .map(|(_, id)| id)
+            .collect();
+        for id in &ids {
+            self.load_models_from(id, &[])?;
+        }
+        self.retraction_reports()
     }
 
     /// Every file the library selects, in library order.

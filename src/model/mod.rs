@@ -21,6 +21,7 @@ pub mod library;
 pub mod model_compile;
 pub mod model_source;
 pub mod schema_source;
+pub mod standing;
 pub mod turtle;
 pub mod view;
 pub mod viewpoint;
