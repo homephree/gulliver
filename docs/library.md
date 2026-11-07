@@ -20,7 +20,9 @@ imports: [hosp:@hospital]                       # a model, under the local name 
 | **library path** | an ordered list of entries selecting the candidate files. |
 | **import** | brings an id into scope under a local name (its *label*). |
 | **retraction** | deliberate removal, by id: `retract: [x]`. |
-| **collision** | one name declared by more than one part. Nothing is erased: declarations union. |
+| **merge** | combining the parts of an id: the union of what they say, a superset |
+| **slot** | one value-holding place: an element's property (the element and the property name) |
+| **collision** | one name declared by more than one part. Declarations merge; a clash in a single-valued slot is won by the later part |
 
 ## What the library path is
 
@@ -72,8 +74,15 @@ that selects **nothing** is harmless — list `profiles/**/*.schema.*` before th
 are any profiles; `gulliver list` shows the entry with no files — but a path that
 does not exist at all is an error (that is a typo).
 
-Because parts union, entries never shadow one another, and their order
-carries no meaning for results.
+**Order.** The library order is the entries in the order written; each entry
+expands to its files **sorted by path** (component by component, bytes within a
+component, so digits sort before capitals before lower case and no locale is
+involved); hidden files are skipped; a file already selected is not selected
+again. This order matters in one place only: when two parts put different
+values in one single-valued slot, **the later part wins** (see "Merging parts"
+below). So a glob such as `changes/*.yaml` appends whatever file is written
+into it, and zero-padded names (`0007-…`) sort in the order they were made. A
+file named on the command line comes last.
 
 `gulliver list [--ids] [--library <entry>]...` prints the entries, what each
 selected, and every id found with the files that make it up — which is how a
@@ -182,11 +191,17 @@ id changes every derived IRI.
   a model importing both the retracting model and the original sees the
   thing again. A retract that matches nothing is an error. See
   [`yaml-model.md`](yaml-model.md).
-- **Collisions never erase.** Gulliver never picks a winner; declarations
-  union. A compatible duplicate merges silently. An incompatible one — two
-  values for a single-valued property, contradictory constraints — is a
-  violation `check` reports (`app has 2 value(s) for name, expected at most
-  1`). Nothing depends on load order.
+- **Merging parts** (`PHASE-13.md`). Loading another part of an id **merges** at the triple
+  level: the result is the union of what the parts say, a superset (two parts that each describe
+  element `y` give a `y` with all their properties, and nothing is lost by adding another part).
+  A **slot clash** is where two parts put *different* values in one single-valued slot: the same
+  element and the same property name, where the schema says the property holds one value
+  (`maxCount 1`). The **later part in library order wins**, at that slot only; the rest of the
+  element is untouched. A property that holds many values keeps every value. Two values in
+  *one* part, and a conflict between constraints, are still violations `check` reports. Nothing
+  disappears silently: `--explain` lists every `overwrites` entry (the element, the property,
+  what was kept and from which file, what it replaced and from where). An id that imports
+  another is later than what it imports, so it wins over it.
 
 ## Turtle files
 

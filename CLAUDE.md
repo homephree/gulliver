@@ -122,13 +122,12 @@ authoritative for intent; this file is authoritative for how we build.
   this model's view. `retract:` (by id: bare = own, `label:x` = imported)
   is resolved once, against the loaded set, into a negative-image graph
   (`change_set::resolve_retractions`). Scope of retraction: **it changes the
-  declaring id** — `view(i) = own(i) ∪ ⋃ view(j) − retract(i)`. An id that
-  retracts gets a materialised *resolved graph* (`Workspace::resolve`); one
-  that doesn't is just a list of graphs. It does not reach back into the id
+  declaring id** — `view(i) = own(i) ∪ ⋃ view(j) − retract(i)`. Every model id gets a
+  materialised *resolved graph* (`Workspace::resolve`). It does not reach back into the id
   it retracts from; it can reach across parts of the same id; a retract
-  matching nothing is an error. Collisions (one name declared twice)
-  never erase: declarations union, and contradictions surface as ordinary
-  check violations.
+  matching nothing is an error. Parts **merge** (union, a superset);
+  a clash in a single-valued slot (same element, same property) is won by the later part in
+  library order and reported by `--explain` (Phase 13); two values in one part are check violations.
 - **Unknown fields are errors.** Schema, model and viewpoint entries reject a
   field they do not define (`deny_unknown_fields`), naming it. A silently
   dropped field once made every relationship written under `elements:` vanish

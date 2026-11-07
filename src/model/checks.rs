@@ -443,6 +443,48 @@ pub(crate) fn reference_properties(store: &Store, shapes: &GraphView) -> HashSet
     out
 }
 
+/// For each class, the properties its instances may hold **only one value of** (`sh:maxCount 1` on a shape that
+/// targets the class or one of its ancestors). This is what makes a slot clash: two values in a single-valued
+/// slot cannot both stand, so the later part wins (`dev_log/PHASE-13.md`, "Merge").
+pub(crate) fn single_valued_slots(
+    store: &Store,
+    shapes: &GraphView,
+) -> HashMap<String, HashSet<String>> {
+    let mut direct: HashMap<String, HashSet<String>> = HashMap::new();
+    for shape in subjects_of_type(store, shapes, SH_NODE_SHAPE) {
+        let shape_node = NamedOrBlankNode::NamedNode(nn(&shape));
+        let Some(class) = objects_for(store, shapes, &shape_node, SH_TARGET_CLASS)
+            .into_iter()
+            .next()
+            .and_then(|t| as_named_node_string(&t))
+        else {
+            continue;
+        };
+        for property_shape in objects_for(store, shapes, &shape_node, SH_PROPERTY) {
+            let Some(node) = as_subject(&property_shape) else {
+                continue;
+            };
+            if count_constraint(store, shapes, &node, SH_MAX_COUNT) != Some(1) {
+                continue;
+            }
+            for path in objects_for(store, shapes, &node, SH_PATH) {
+                if let Some(path) = as_named_node_string(&path) {
+                    direct.entry(class.clone()).or_default().insert(path);
+                }
+            }
+        }
+    }
+    let mut out: HashMap<String, HashSet<String>> = HashMap::new();
+    for (class, properties) in &direct {
+        for descendant in class_and_descendants(store, shapes, class) {
+            out.entry(descendant)
+                .or_default()
+                .extend(properties.iter().cloned());
+        }
+    }
+    out
+}
+
 /// The classes a relationship type permits at each end, read from its shape:
 /// `(sources, targets)`. Empty when the shape isn't found. `schema` is the view
 /// the relationship is declared in (all parts of its schema).

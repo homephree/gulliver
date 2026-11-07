@@ -217,10 +217,10 @@ elements:
   unique across every element *and* relationship id in the file; an element
   and a relationship can't share an id either. (The same id in two *parts*
   of one model is not an error: they are the same name declared twice, a
-  collision that unions — compatible declarations merge silently, and
-  contradictory ones, such as two values for a single-valued property,
-  are reported by `check` as cardinality violations. Nothing is ever
-  overwritten.)
+  collision that merges — the parts' triples are unioned, and where two
+  parts give different values for a single-valued property of the same element, the
+  **later part in library order wins** and `--explain` says so; two values in one part
+  are still a `check` cardinality violation. See `gulliver doc library`.)
 - **`type`** — a class name, bare (resolves under whichever `schemas:`
   entry said `default`) or qualified (`otherprefix:Name`, resolves under
   whichever `schemas:` entry chose that label instead). Resolution is

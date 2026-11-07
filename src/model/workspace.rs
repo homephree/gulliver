@@ -33,6 +33,7 @@ use std::sync::Arc;
 /// resolution stays pure concatenation.
 mod canonical;
 mod explain;
+mod merge;
 mod query;
 mod viewpoint;
 pub use explain::Explanation;
@@ -912,12 +913,18 @@ impl Workspace {
             return Ok(self.part_graphs(Kind::Model, id));
         }
         let header = self.loaded(Kind::Model, id).header.clone();
-        let mut graphs = self.part_graphs(Kind::Model, id);
+        // Library order, earliest first: what the id imports, then its own parts, so a later graph wins a slot clash.
+        let mut graphs: Vec<NamedNode> = Vec::new();
         for entry in &header.imports {
             for graph in self.resolve(&entry.id, visiting)? {
                 if !graphs.contains(&graph) {
                     graphs.push(graph);
                 }
+            }
+        }
+        for graph in self.part_graphs(Kind::Model, id) {
+            if !graphs.contains(&graph) {
+                graphs.push(graph);
             }
         }
         visiting.remove(id);
@@ -948,13 +955,23 @@ impl Workspace {
             &scope.import_prefixes,
             &header.retract,
         )?;
-        let removed: HashSet<(NamedOrBlankNode, NamedNode, Term)> = self
+        let mut removed: HashSet<(NamedOrBlankNode, NamedNode, Term)> = self
             .store
             .store
             .quads_for_pattern(None, None, None, Some((&negative).into()))
             .filter_map(Result::ok)
             .map(|quad| (quad.subject, quad.predicate, quad.object))
             .collect();
+        // A later graph's value replaces an earlier one in a single-valued slot.
+        for overwrite in self.slot_overwrites(graphs) {
+            for (_, value) in overwrite.replaced {
+                removed.insert((
+                    overwrite.subject.clone(),
+                    overwrite.predicate.clone(),
+                    value,
+                ));
+            }
+        }
         for graph in graphs {
             for quad in self
                 .store

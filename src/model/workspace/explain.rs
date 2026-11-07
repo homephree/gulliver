@@ -17,6 +17,26 @@ pub struct Explanation {
     pub ids: Vec<ExplainedId>,
     pub collisions: Vec<Collision>,
     pub retractions: Vec<RetractionReport>,
+    /// Single-valued slots where a later part replaced an earlier value (`PHASE-13.md`, "Merge").
+    pub overwrites: Vec<OverwriteReport>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OverwriteReport {
+    pub model: String,
+    pub element: String,
+    pub property: String,
+    /// The file (or imported view) whose value stands, and that value.
+    pub kept_from: String,
+    pub kept: Vec<String>,
+    /// What it replaced, and where that came from.
+    pub replaced: Vec<ReplacedValue>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReplacedValue {
+    pub from: String,
+    pub value: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,10 +105,12 @@ impl Workspace {
     ) -> Result<Explanation, DiagnosticDocument> {
         self.load_models_from(root, extra_schemas)?;
         let retractions = self.retraction_reports()?;
+        let overwrites = self.overwrite_reports()?;
         Ok(Explanation {
             ids: self.explained_ids(),
             collisions: self.collisions(),
             retractions,
+            overwrites,
         })
     }
 
@@ -186,6 +208,61 @@ impl Workspace {
                 }
             })
             .collect()
+    }
+
+    /// One report per single-valued slot whose earlier value a later part (or the importing id) replaced.
+    fn overwrite_reports(&mut self) -> Result<Vec<OverwriteReport>, DiagnosticDocument> {
+        let files = self.graph_files();
+        let name = |graph: &NamedNode| {
+            files
+                .get(graph.as_str())
+                .cloned()
+                .unwrap_or_else(|| graph.as_str().to_string())
+        };
+        let value = |term: &Term| match term {
+            Term::Literal(literal) => literal.value().to_string(),
+            other => other.to_string(),
+        };
+        let mut reports = Vec::new();
+        let ids: Vec<String> = self.models.iter().map(|m| m.header.id.clone()).collect();
+        for id in ids {
+            let header = self.loaded(Kind::Model, &id).header.clone();
+            let mut graphs: Vec<NamedNode> = Vec::new();
+            for entry in &header.imports {
+                for graph in self.resolved_graphs(&entry.id)? {
+                    if !graphs.contains(&graph) {
+                        graphs.push(graph);
+                    }
+                }
+            }
+            for graph in self.part_graphs(Kind::Model, &id) {
+                if !graphs.contains(&graph) {
+                    graphs.push(graph);
+                }
+            }
+            for overwrite in self.slot_overwrites(&graphs) {
+                reports.push(OverwriteReport {
+                    model: id.clone(),
+                    element: overwrite
+                        .subject
+                        .to_string()
+                        .trim_matches(['<', '>'])
+                        .to_string(),
+                    property: overwrite.predicate.as_str().to_string(),
+                    kept_from: name(&overwrite.winner),
+                    kept: overwrite.kept.iter().map(value).collect(),
+                    replaced: overwrite
+                        .replaced
+                        .iter()
+                        .map(|(graph, term)| ReplacedValue {
+                            from: name(graph),
+                            value: value(term),
+                        })
+                        .collect(),
+                });
+            }
+        }
+        Ok(reports)
     }
 
     /// One report per `retract:` entry of every loaded model id.

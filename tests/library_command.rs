@@ -362,7 +362,9 @@ fn a_compatible_collision_unions_silently() {
 }
 
 #[test]
-fn a_conflicting_collision_is_reported_never_resolved_by_picking_a_winner() {
+fn a_conflicting_collision_is_resolved_by_the_later_part_and_explain_names_both_files() {
+    // Phase 13: two parts put different values in one single-valued slot; the later part in library order wins
+    // (it used to be a violation). Nothing disappears silently: `--explain` says what was replaced.
     let dir = scratch();
     let with = |name: &str| {
         format!(
@@ -371,28 +373,17 @@ fn a_conflicting_collision_is_reported_never_resolved_by_picking_a_winner() {
     };
     model(&dir, "h1.model.yaml", "h", &with("A"));
     let second = model(&dir, "h2.model.yaml", "h", &with("B"));
-    let diagnostics = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[])
-        .expect_err("two values for a single-valued property is a violation");
+    let library = [schema_lib(), dir_str(&dir)];
+    run_model_check_command(&second, &library, &[]).expect("the later part wins, so it conforms");
+    let explanation = gulliver::run_explain_command(&second, &library, &[]).unwrap();
+    assert!(explanation.contains("overwrites:"), "{explanation}");
     assert!(
-        diagnostics
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("2 value(s)") && d.message.contains("at most 1")),
-        "{diagnostics:?}"
-    );
-    // …and it names the two files that disagree, with what each says.
-    let message = &diagnostics.diagnostics[0].message;
-    assert!(
-        message.contains("h1.model.yaml") && message.contains("\"A\""),
-        "{message}"
+        explanation.contains("h2.model.yaml") && explanation.contains("h1.model.yaml"),
+        "{explanation}"
     );
     assert!(
-        message.contains("h2.model.yaml") && message.contains("\"B\""),
-        "{message}"
-    );
-    assert!(
-        !message.contains("gulliver:model/"),
-        "graph IRIs become paths: {message}"
+        explanation.contains("A") && explanation.contains("B"),
+        "{explanation}"
     );
 }
 
