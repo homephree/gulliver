@@ -167,6 +167,28 @@ pub fn run_convert_model_command(path: &Path) -> Result<String, DiagnosticDocume
     run_convert_target(path, model::files::Kind::Model, &[])
 }
 
+/// What a workspace built from `library` *is*, as text: for every schema and model id, the canonical form of its
+/// resolved graph (or the error that stopped it), and the result of checking it. Two workspaces are the same
+/// exactly when their snapshots are equal. This is the definition behind `dev_log/PHASE-13.md`'s replay guarantee;
+/// it is not a command.
+pub fn workspace_snapshot(
+    library: &[String],
+) -> Result<std::collections::BTreeMap<String, String>, DiagnosticDocument> {
+    let mut workspace = Workspace::open(None, library)?;
+    let mut snapshot = std::collections::BTreeMap::new();
+    for (kind, id) in workspace.all_ids() {
+        let key = format!("{} {id}", kind.word());
+        let dump = workspace
+            .canonical_dump(kind, &id)
+            .unwrap_or_else(|errors| render_yaml(&errors));
+        snapshot.insert(format!("{key} graph"), dump);
+        let checked = run_check_command(Path::new(&format!("@{id}")), library, &[])
+            .unwrap_or_else(|errors| render_yaml(&errors));
+        snapshot.insert(format!("{key} check"), checked);
+    }
+    Ok(snapshot)
+}
+
 /// The syntax `convert` writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConvertTo {

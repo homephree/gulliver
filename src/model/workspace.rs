@@ -31,6 +31,7 @@ use std::sync::Arc;
 /// The base every derived namespace hangs off — one constant, so it can
 /// later become a project setting. An absolute IRI ending in `#`, so label
 /// resolution stays pure concatenation.
+mod canonical;
 mod explain;
 mod query;
 mod viewpoint;

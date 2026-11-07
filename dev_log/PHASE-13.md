@@ -1,6 +1,6 @@
 # Phase 13 — The incremental workspace: changes are files; one resolved graph per id
 
-**A plan, written before the code.** Status: **step 0 started 2026-11-07**; the rest is not built. It turns the design thinking in `Incremental.md` (the record of how we got here) and
+**A plan, written before the code.** Status: **step 0 done (2026-11-07)**; the rest is not built. It turns the design thinking in `Incremental.md` (the record of how we got here) and
 `Notebook.md` (what sits on top) into steps. It reverses roadmap item 7 ("`repl`/`mcp` are stateless readers") in one precise way, set out below.
 Version when it lands: **0.13.0**.
 
@@ -148,7 +148,7 @@ writes that file.
 
 | # | step | exit |
 |---|---|---|
-| 0 | the canonical dump of a resolved graph, and the replay harness against the **existing** cold path (fresh vs fresh must agree; this finds nondeterminism now) | harness green; any nondeterminism found is fixed or recorded |
+| 0 | **done.** the canonical dump of a resolved graph (`Workspace::canonical_dump`, `gulliver::workspace_snapshot`), and the replay harness against the **existing** cold path (`tests/replay.rs`: fresh vs fresh must agree; this finds nondeterminism now) | harness green; any nondeterminism found is fixed or recorded. Found none: two builds of the fixtures, and of the whole laputa library (UAF, CHFT, Willowbrook, ContSys: schemas and models), give identical snapshots, blank nodes included; today the order files are listed in does not change the result (that test is restated when step 2 makes order matter) |
 | 1 | one resolved graph per id, always; remove `GraphView`'s multi-graph logic; `query` stops copying | all existing tests pass unchanged; the harness stays green |
 | 2 | the order promise (byte-order sort, tested) and the slot-overwrite rule with `--explain`; the audit of existing schemas | invariants 3 and 4; UAF and PHASe pass |
 | 3 | the long-lived workspace and `load` with early cutoff and atomic commit; `retractions` | invariants 1, 2, 5, 6, 7 |
