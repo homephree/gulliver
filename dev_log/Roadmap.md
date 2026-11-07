@@ -56,6 +56,12 @@ Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
 
 19. A default `package` for a schema file — done (`PHASE-12.md`, 0.12.0)
 
+20. The incremental workspace — planned (`PHASE-13.md`; design record `Incremental.md`, notebook layer `Notebook.md`,
+    outline of a web workbench `Workbench.md`): a change is a file; library order is the history; one resolved graph per id
+    (merge = triple union, later wins on a same-named single-valued slot; retract as today); a long-lived workspace with an
+    idempotent `load`, early cutoff and a replay guarantee; removes `GraphView`, the per-query copy and the per-command
+    `--library`/`--schema` flags. Reverses item 7 in one precise way. Step 0 (canonical dump and replay harness) under way
+
 Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a
 separate repository (see `PHASE-9.md`, "Related decisions").
