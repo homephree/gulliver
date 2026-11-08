@@ -174,12 +174,10 @@ pub fn extract(
     let sources = data.pairs_for_predicate(store, GUL_SOURCE);
     let targets = data.pairs_for_predicate(store, GUL_TARGET);
 
+    // The maps below are for lookup only. What is drawn follows the order the store returned the pairs in
+    // (first occurrence), so nothing here sorts or buffers to order, and a lazy or paged reader could follow.
     let relationship_source = pair_map(&sources);
     let relationship_target = pair_map(&targets);
-    let mut relationship_ids: HashSet<String> = HashSet::new();
-    relationship_ids.extend(relationship_source.keys().cloned());
-    relationship_ids.extend(relationship_target.keys().cloned());
-
     let typed_map = pair_map(&typed);
 
     let allowed_types: Option<HashSet<String>> = if selection.type_iris.is_empty() {
@@ -192,9 +190,20 @@ pub fn extract(
         Some(allowed)
     };
 
+    let mut node_order: Vec<String> = Vec::new();
     let mut nodes: HashMap<String, String> = HashMap::new();
-    for (id, type_iri) in &typed_map {
-        if relationship_ids.contains(id) {
+    for (subject, _) in &typed {
+        let NamedOrBlankNode::NamedNode(subject) = subject else {
+            continue;
+        };
+        let id = subject.as_str();
+        let Some(type_iri) = typed_map.get(id) else {
+            continue;
+        };
+        if nodes.contains_key(id)
+            || relationship_source.contains_key(id)
+            || relationship_target.contains_key(id)
+        {
             continue;
         }
         if let Some(allowed) = &allowed_types
@@ -212,11 +221,20 @@ pub fn extract(
         {
             continue;
         }
-        nodes.insert(id.clone(), type_iri.clone());
+        node_order.push(id.to_string());
+        nodes.insert(id.to_string(), type_iri.clone());
     }
 
     let mut edges: Vec<(String, String, String, String)> = Vec::new();
-    for id in &relationship_ids {
+    let mut seen_relationships: HashSet<&str> = HashSet::new();
+    for (subject, _) in &sources {
+        let NamedOrBlankNode::NamedNode(subject) = subject else {
+            continue;
+        };
+        let id = subject.as_str();
+        if !seen_relationships.insert(id) {
+            continue;
+        }
         let (Some(source), Some(target)) =
             (relationship_source.get(id), relationship_target.get(id))
         else {
@@ -236,7 +254,12 @@ pub fn extract(
         {
             continue;
         }
-        edges.push((id.clone(), type_iri.clone(), source.clone(), target.clone()));
+        edges.push((
+            id.to_string(),
+            type_iri.clone(),
+            source.clone(),
+            target.clone(),
+        ));
     }
 
     // An element-valued property links two elements just as a relationship does.
@@ -271,11 +294,13 @@ pub fn extract(
     if !selection.focus_iris.is_empty() {
         let visited = reachable(&nodes, &edges, &selection.focus_iris, selection.depth);
         nodes.retain(|id, _| visited.contains(id));
+        node_order.retain(|id| visited.contains(id));
         edges.retain(|(_, _, source, target)| visited.contains(source) && visited.contains(target));
     }
 
-    let view_nodes = nodes
+    let view_nodes = node_order
         .into_iter()
+        .filter_map(|id| nodes.remove(&id).map(|type_iri| (id, type_iri)))
         .map(|(id, type_iri)| {
             let label = selection
                 .label_property
