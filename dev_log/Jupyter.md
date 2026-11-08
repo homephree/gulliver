@@ -30,7 +30,13 @@ Recommended: **a separate Gulliver process, reached over a socket**. Reasons:
 
 Embedding (PyO3) stays a later option for latency; the Python API is written so that nothing depends on the transport.
 
-What this needs from Gulliver: **`gulliver serve`**, the command table (`COMMANDS`) as JSON over HTTP, in the style of `live.rs`: loopback
+**Now: a child process.** The kernel starts `gulliver mcp` (stdio), exactly as `gulliver_nb` does and as the Claude plugin does, and Claude
+runs as a child too. This is the lightweight model and it is enough while every project rebuilds in under a second (the user's measurement,
+2026-11-08): a kernel restart just rebuilds from the files. **`gulliver serve` is planned but not started**; the triggers for building it are
+a library whose rebuild is no longer sub-second, a simulation that must outlive the kernel, or the remote deployment below wanting views over
+a socket. The Python client takes either a child process or an address, so notebooks do not change when it arrives.
+
+What `serve` will need from Gulliver: **`gulliver serve`**, the command table (`COMMANDS`) as JSON over HTTP, in the style of `live.rs`: loopback
 only by default, a token, Host check, standard library only. It holds one `Standing` workspace, exactly as the REPL and `mcp` now do.
 Two things to settle there: concurrent requests (today a second command while one runs says "in use"; a server should queue them), and
 whether a workspace is per server or per library (per server, one server per project directory).
@@ -112,13 +118,58 @@ write the final query into the cell as the artifact. Three things make it work:
 
 The agent's output is always code in a cell or a file in `changes/`: reviewable, diffable, replayable. It never holds hidden state.
 
+## Projects and directories
+
+| what | is | holds |
+|---|---|---|
+| `gulliver` (exists) | the Rust repository | the kernel; `mcp`, later `serve`; the plugin's `.mcp.json` |
+| `gulliver-nb` (new repository) | **one Python package**, the only "plugin" | the client (child process or address), `Model`/`Table`/`Schema`, the IPython magics (`%load_ext gulliver_nb`), view display, the code lint, staleness and result pinning, anywidget pieces, `skills.yaml`, and a `gulliver-nb init` that writes a project directory. A JupyterLab extension, if ever built, ships from the same repository as an optional extra. Today's `workbench/gulliver_nb` moves here |
+| a **project directory** (one per body of work; not a code project) | an ordinary directory, in the models repository or beside it | `gulliver.yaml`, `changes/`, the notebooks, a `skills.yaml` override, saved views. It is where Jupyter is started; `init` makes one |
+| `gulliver-deploy` (later, private) | infrastructure as code | the JupyterHub, Cognito and systemd configuration below |
+
+So: two code repositories (Gulliver and `gulliver-nb`), the working directories as templates, and an infrastructure repository only when the remote
+deployment is built. `workbench` stays as the record of the spike (or is retired); nothing new goes in it.
+
+## Remote deployment (JupyterHub on AWS)
+
+For a small team looking at models that are not huge. Written 2026-11-08; the AWS parts are untested.
+
+```
+ browser ──► ALB (HTTPS, ACM certificate) ──► JupyterHub (one EC2 instance)
+                                               ├─ login: GenericOAuthenticator → Cognito user pool → Entra
+                                               ├─ one Jupyter server per user (own directory, own kernels)
+                                               │     kernel: gulliver_nb → gulliver mcp (child)  [later: unix socket → gulliver serve]
+                                               │     terminal: claude (child process)
+                                               └─ /srv/models: a read-only checkout of the models repository
+ EBS volume: user directories and their change files; nightly snapshots
+```
+
+- **JupyterHub, not a bare Jupyter server**: per-user servers and directories, an idle culler and OAuth login come with it. The Littlest JupyterHub (TLJH) on one instance is the simplest; Zero to JupyterHub on EKS is the step up if many users or autoscaling are ever needed, and is far more to run.
+- **Login**: Entra is a federated identity provider on the Cognito user pool (already working); one Cognito app client (authorization-code flow, scopes `openid email profile`); `GenericOAuthenticator` pointed at the pool's authorize, token and userInfo endpoints, `username_claim: email`.
+- **Whitelist in two places**: Entra's enterprise application set to *assignment required* with only the wanted people or group assigned (so others get no token), and the Hub's `allowed_users` (an email list; simplest) or `allowed_groups` from a Cognito group claim (verify that `cognito:groups` reaches the Hub, since it is in the ID token and may not be in the userInfo response). `admin_users` short.
+- **Hardening**: HTTPS only, Hub in a private subnet behind the ALB, no public SSH (SSM Session Manager), a WAF if the audience widens, an idle culler.
+- **Claude**: a child process of the user's terminal or kernel, as now. Claude through Bedrock keeps the traffic in the AWS account when the data is sensitive (the open question below).
+- **Readers and authors**: if most people only look, publish rendered views as static pages behind the same Cognito login (S3 and CloudFront, or the ALB) and keep Jupyter for the authors.
+
+| failure | restarted by | lost |
+|---|---|---|
+| a kernel | Jupyter | the kernel's variables; the files and the Gulliver workspace (rebuilt from files) are unaffected |
+| a user's Jupyter server | the Hub | open kernels |
+| the Hub | systemd (`Restart=on-failure`) | nothing; sessions reconnect |
+| the instance | auto-recovery (an ASG of one, ALB health check), EBS reattached | nothing on disk |
+| `gulliver serve`, once it exists | systemd (`Restart=always`); it rebuilds from the files | nothing |
+
+Order: (1) TLJH with the Cognito login and the allow-list, running `gulliver_nb` against a child process (no new Gulliver work); (2) the shared
+models checkout and snapshots; (3) `serve` on a unix socket and the static view publisher only if a trigger fires. Check first that the Cognito
+pool returns `email` (and groups, if wanted) and that Entra assignment-required is set on the enterprise application.
+
 ## What Gulliver itself must add
 
 Small, general, each useful without a notebook:
 
 | need | for |
 |---|---|
-| `gulliver serve` (HTTP JSON over `COMMANDS`, token, loopback, request queue) | Decision 1 |
+| `gulliver serve` (HTTP JSON over `COMMANDS`, token, loopback or unix socket, request queue): **later, on a trigger** | Decision 1 |
 | `--format json` on every command; positions (file, line) in diagnostics | the Python objects, error display |
 | `describe --digest` (complete, size-budgeted, label-qualified) | the agent, completion |
 | a command catalogue as JSON | `g.help()`, the agent |
@@ -132,7 +183,7 @@ Not needed: write operations, sessions, a shorthand parser, a second copy of any
 | step | what | needs |
 |---|---|---|
 | J0 | **done**: `workbench/gulliver_nb`, `change` + `load` + `query` over `gulliver mcp`, with a replay test | nothing |
-| J1 | `gulliver serve`, `--format json`, positions, `describe --digest`, command catalogue; measure rebuild time on the biggest library | Gulliver, about one phase |
+| J1 | `--format json`, positions, `describe --digest`, command catalogue, MCP `view` with `save_to` under the working directory; **`gulliver serve` (planned, built only when a trigger above fires)**; measure rebuild time on the biggest library | Gulliver, about one phase |
 | J2 | `gulliver` Python package: `connect`, `Model`, `Table`, `Schema`, views displayed inline, `check`/`test`; transport-independent | J1 |
 | J3 | `%%ask` cell magic, code lint, metadata, staleness, result pin and drift; `skills.yaml`; one agent (Claude) | J2 |
 | J4 | the agent in parallel: MCP wiring for the notebook directory, notebook-aware instructions, a hard-query exercise on a real model (PHASe or UAF) | J3 |
@@ -142,7 +193,7 @@ J1 is the Gulliver phase (a candidate for Phase 14); J2 to J5 live outside the k
 
 ## Open decisions for the user
 
-1. `gulliver serve` as an HTTP server in Gulliver (recommended, no new dependency if it follows `live.rs`), or the notebook drives `gulliver mcp` over stdio and we skip the server until size forces it?
+1. ~~`gulliver serve` now?~~ **Decided 2026-11-08: child process now; `serve` is in the plan (J1) but built only on a trigger.**
 2. Metadata in a normal `.ipynb` first (recommended), or go straight to the three-pane extension?
 3. Where the Python package lives: the `workbench` repository (not yet a git repo), or a new `gulliver-py` repository?
 4. First agent: Claude only for J3, with the interface open for others?
