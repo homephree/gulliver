@@ -919,12 +919,14 @@ pub enum ViewFormat {
     Mermaid,
     /// A plain page embedding the Mermaid diagram.
     Html,
+    /// The nodes and edges as JSON — the same graph as `text`, for a program that draws it (an interactive view in a notebook, say).
+    Json,
 }
 
 impl ViewFormat {
     /// The spellings accepted on the command line, in a stable order —
     /// the one list clap, REPL completion and error messages share.
-    pub const NAMES: &'static [&'static str] = &["text", "dot", "mermaid", "html"];
+    pub const NAMES: &'static [&'static str] = &["text", "dot", "mermaid", "html", "json"];
 
     /// Renders `graph` — one pass, one format.
     pub fn render(self, graph: &model::view::ViewGraph, show_type: bool) -> String {
@@ -933,6 +935,7 @@ impl ViewFormat {
             ViewFormat::Dot => model::view::to_dot(graph, show_type),
             ViewFormat::Mermaid => model::view::to_mermaid(graph, show_type),
             ViewFormat::Html => model::view::to_html(graph, show_type),
+            ViewFormat::Json => serde_json::to_string_pretty(graph).unwrap_or_default() + "\n",
         }
     }
 }
@@ -946,6 +949,7 @@ impl std::str::FromStr for ViewFormat {
             "dot" => Ok(ViewFormat::Dot),
             "mermaid" => Ok(ViewFormat::Mermaid),
             "html" => Ok(ViewFormat::Html),
+            "json" => Ok(ViewFormat::Json),
             other => Err(format!(
                 "unknown view format {other:?} — expected one of: {}",
                 ViewFormat::NAMES.join(", ")

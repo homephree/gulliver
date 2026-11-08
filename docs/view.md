@@ -70,6 +70,9 @@ model's default schema) or `prefix:Name` / `label:id`.
 
 - **text** (default) — nodes and edges as YAML, like every other read command.
   Always lists each element's type.
+- **json** — the same nodes and edges as `text`, as JSON, for a program that draws them (`gulliver-nb`'s interactive graph
+  reads this). Each node has `id` (a full IRI), `type_iri`, `label` and any `--detail-property` values; each edge has `id`,
+  `type_iri`, `source` and `target`.
 - **dot** — Graphviz. Pipe to `dot -Tsvg`.
 - **mermaid** — a `flowchart TD`; renders in GitHub/GitLab Markdown fences,
   VS Code with a Mermaid extension, or <https://mermaid.live>.

@@ -721,12 +721,12 @@ mod tests {
     }
 
     #[test]
-    fn format_flag_is_an_enum_offering_its_four_values() {
+    fn format_flag_is_an_enum_offering_its_values() {
         let spec = command_spec_past_path(&["view", "x.yaml"]).unwrap();
         let format_flag = spec.flags.iter().find(|f| f.name == "--format").unwrap();
         let FlagValue::Enum(values) = format_flag.value else {
             panic!("--format should be an enum flag");
         };
-        assert_eq!(values, &["text", "dot", "mermaid", "html"]);
+        assert_eq!(values, &["text", "dot", "mermaid", "html", "json"]);
     }
 }

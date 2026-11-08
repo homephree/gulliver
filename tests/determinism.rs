@@ -133,3 +133,42 @@ fn the_same_parts_in_a_different_library_order_give_the_same_content() {
         );
     }
 }
+
+#[test]
+fn json_view_is_the_same_graph_as_text_and_parses() {
+    let lib = fixture_str("");
+    let json = run(&[
+        "view",
+        "@hospital-baseline",
+        "--format",
+        "json",
+        "--library",
+        &lib,
+    ]);
+    let value: serde_json::Value = serde_json::from_str(&json).expect("json view is JSON");
+    let nodes = value["nodes"].as_array().expect("nodes");
+    let edges = value["edges"].as_array().expect("edges");
+    assert!(!nodes.is_empty() && !edges.is_empty());
+    assert!(nodes[0]["id"].as_str().unwrap().starts_with("http"));
+    assert!(nodes[0]["label"].is_string() && edges[0]["source"].is_string());
+    let text = run(&[
+        "view",
+        "@hospital-baseline",
+        "--format",
+        "text",
+        "--library",
+        &lib,
+    ]);
+    assert_eq!(text.matches("- id:").count(), nodes.len() + edges.len());
+    assert_eq!(
+        json,
+        run(&[
+            "view",
+            "@hospital-baseline",
+            "--format",
+            "json",
+            "--library",
+            &lib
+        ])
+    );
+}
