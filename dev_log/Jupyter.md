@@ -200,3 +200,14 @@ J1 is the Gulliver phase (a candidate for Phase 14); J2 to J5 live outside the k
 5. Pandas as an optional dependency (DataFrame when present) or a plain Table type only?
 6. Remote: is "Jupyter and Gulliver on the same host, never exposed" enough, or do you need Gulliver reachable from elsewhere (token, TLS)?
 7. Which real model is the J4 exercise: PHASe's business case, or a UAF model from laputa?
+
+## Review after first use (2026-11-08)
+
+Built and in use in `gulliver-nb`: the client over `gulliver mcp`, `%gulliver`, `%view`, `%%sparql`, `%%ask` (prompt compiled once to linted code with a
+result pin), `%%draft`, `%%new`, `%%chat`, Tables, saved views, help and completion, `init`, one shared context for the Claude magics. Gulliver
+side: `load`/`retractions`, tolerant library, `--strict`, deterministic model views.
+
+What is clumsy: redoing an `%%ask` means editing the cell; outputs mix text, warnings and rich display; a conversation lives in cells; views
+are static (html page, mermaid, dot, text). Which of these need a JupyterLab extension, and what to do about views, is the open question
+(see the conversation of this date): in short, **anywidget** (buttons and interactive views in an output, no build chain) first, an extension only
+for cell chrome and a side panel; and **a `view --format json` (the ViewGraph) with a Cytoscape-style interactive renderer** for views.
