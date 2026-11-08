@@ -49,6 +49,7 @@ pub fn run_schema_command(
     library: &[String],
 ) -> Result<SchemaSummary, DiagnosticDocument> {
     let mut workspace = Workspace::open(Some((path, model::files::Kind::Schema)), library)?;
+    workspace.require_complete()?;
     let schema = workspace.check_schema_file(path)?;
     Ok(SchemaSummary {
         id: schema.id,
@@ -95,6 +96,7 @@ pub fn run_model_check_command(
     schema_ids: &[String],
 ) -> Result<ModelCheckSummary, DiagnosticDocument> {
     let mut workspace = Workspace::open(Some((model_path, model::files::Kind::Model)), library)?;
+    workspace.require_complete()?;
     let checked = workspace.check_model_file(model_path, schema_ids)?;
     Ok(ModelCheckSummary::from(checked))
 }
@@ -176,6 +178,7 @@ pub fn workspace_snapshot(
 ) -> Result<std::collections::BTreeMap<String, String>, DiagnosticDocument> {
     let mut workspace = Workspace::open(None, library)?;
     let mut snapshot = std::collections::BTreeMap::new();
+    record_skipped(&workspace, &mut snapshot);
     for (kind, id) in workspace.all_ids() {
         let key = format!("{} {id}", kind.word());
         let dump = workspace
@@ -189,6 +192,17 @@ pub fn workspace_snapshot(
     Ok(snapshot)
 }
 
+/// Files the library selected but could not read are part of what a workspace is.
+fn record_skipped(
+    workspace: &Workspace,
+    snapshot: &mut std::collections::BTreeMap<String, String>,
+) {
+    if !workspace.skipped().is_empty() {
+        let lines: Vec<String> = workspace.skipped().iter().map(|s| s.summary()).collect();
+        snapshot.insert("skipped".into(), lines.join("\n"));
+    }
+}
+
 /// The same snapshot, of a **standing** workspace: its graphs, and each id checked inside that workspace. Equal to
 /// `workspace_snapshot` of the same files in library order, after any sequence of changes (`tests/standing.rs`).
 pub fn standing_snapshot(
@@ -196,6 +210,9 @@ pub fn standing_snapshot(
 ) -> Result<std::collections::BTreeMap<String, String>, DiagnosticDocument> {
     let workspace = standing.workspace()?;
     let mut snapshot = std::collections::BTreeMap::new();
+    record_skipped(workspace, &mut snapshot);
+    // `check` fails on a library with a file that would not parse, in either workspace.
+    let incomplete = workspace.require_complete().err();
     for (kind, id) in workspace.all_ids() {
         let key = format!("{} {id}", kind.word());
         let dump = workspace
@@ -203,6 +220,7 @@ pub fn standing_snapshot(
             .unwrap_or_else(|errors| render_yaml(&errors));
         snapshot.insert(format!("{key} graph"), dump);
         let checked = match kind {
+            _ if incomplete.is_some() => Err(incomplete.clone().unwrap_or_default()),
             model::files::Kind::Schema => workspace.check_schema_id(&id).map(|schema| {
                 render_yaml(&SchemaSummary {
                     id: schema.id,
@@ -398,7 +416,7 @@ pub fn run_check_targets(
     schema_ids: &[String],
 ) -> Result<String, DiagnosticDocument> {
     let mut outputs = Vec::new();
-    for mut opened in target::open_all(targets, hint, library)? {
+    for mut opened in target::open_all_with(targets, hint, library, target::Policy::Fail)? {
         for (index, (kind, id)) in opened.subjects.clone().into_iter().enumerate() {
             let mut isolated = opened.isolated(index)?;
             let workspace: &mut Workspace = match isolated.as_mut() {
@@ -506,6 +524,17 @@ pub fn run_library_list(flags: &[String], ids_only: bool) -> Result<String, Diag
         },
         &cwd,
     )?;
+    if !listing.skipped.is_empty() && target::strict_forced() {
+        return Err(DiagnosticDocument::from_iter(
+            listing
+                .skipped
+                .iter()
+                .map(|s| diagnostic::Diagnostic::new(s.clone())),
+        ));
+    }
+    for skipped in &listing.skipped {
+        diagnostic::warn(skipped.clone());
+    }
     if ids_only {
         let mut lines: Vec<String> = listing
             .ids

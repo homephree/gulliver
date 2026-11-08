@@ -145,21 +145,63 @@ fn refreshing_with_nothing_changed_rebuilds_nothing() {
 }
 
 #[test]
-fn a_file_that_does_not_parse_leaves_the_old_workspace_and_is_retried() {
+fn a_file_that_does_not_parse_is_set_aside_and_the_rest_keeps_working() {
     let p = project();
     let mut standing = Standing::open_in(&p.dir, &p.flags).unwrap();
     let before = standing_snapshot(&mut standing).unwrap();
-    write_in(&p.dir, "changes/0001-broken.model.yaml", "::: not yaml :::");
-    assert!(standing.refresh().is_err());
-    assert_eq!(standing.generation(), 0, "nothing was swapped");
+    write_in(
+        &p.dir,
+        "changes/0001-broken.model.yaml",
+        "::: not yet yaml :::",
+    );
+    let refresh = standing.refresh().expect("the workspace still builds");
+    assert!(refresh.changed);
+    assert_eq!(standing.workspace().unwrap().skipped().len(), 1);
+    assert!(standing.workspace().unwrap().require_complete().is_err());
+    let broken = standing_snapshot(&mut standing).unwrap();
+    assert!(
+        broken["skipped"].contains("0001-broken.model.yaml"),
+        "{broken:?}"
+    );
+    assert_equal_to_fresh(&p, &mut standing, "a broken file is part of the state");
     write_in(&p.dir, "changes/0001-broken.model.yaml", &model("", SIZE_3));
     assert!(
         standing.refresh().unwrap().changed,
-        "the next refresh tries again"
+        "the next refresh picks up the fix"
     );
-    assert_ne!(
-        differences(&before, &standing_snapshot(&mut standing).unwrap()).len(),
-        0
+    assert!(standing.workspace().unwrap().skipped().is_empty());
+    let fixed = standing_snapshot(&mut standing).unwrap();
+    assert!(!fixed.contains_key("skipped"));
+    assert_ne!(differences(&before, &fixed).len(), 0);
+}
+
+#[test]
+fn a_fix_loads_while_another_file_is_still_broken_and_a_new_broken_file_is_refused() {
+    let p = project();
+    write_in(
+        &p.dir,
+        "changes/0001-broken.model.yaml",
+        "::: not yet yaml :::",
+    );
+    let mut standing = Standing::open_in(&p.dir, &p.flags).unwrap();
+    let good = write_in(&p.dir, "good.model.yaml", &model("", SIZE_3));
+    let report = standing
+        .load(&[good.to_string_lossy().into_owned()])
+        .expect("a file that was already broken is not this load's fault");
+    assert!(
+        report
+            .still_failing
+            .iter()
+            .any(|m| m.contains("0001-broken")),
+        "{report:?}"
+    );
+    let bad = write_in(&p.dir, "worse.model.yaml", "::: also not yaml :::");
+    let error = standing
+        .load(&[bad.to_string_lossy().into_owned()])
+        .unwrap_err();
+    assert!(
+        error.diagnostics[0].message.contains("worse.model.yaml"),
+        "{error:?}"
     );
 }
 
@@ -410,4 +452,22 @@ fn a_load_that_adds_a_new_problem_is_still_refused_when_one_already_exists() {
         "{error:?}"
     );
     assert!(standing.loaded_entries().is_empty());
+}
+
+#[test]
+fn a_repl_warns_about_a_file_it_could_not_read_and_carries_on() {
+    let dir = scratch();
+    write_in(
+        &dir,
+        "gulliver.yaml",
+        "library: [\"t.schema.yaml\", \"changes/*.yaml\"]\n",
+    );
+    write_in(&dir, "t.schema.yaml", SCHEMA);
+    write_in(&dir, "changes/0001-broken.model.yaml", "::: not yaml :::");
+    let out = repl(&dir, "list --ids\ncheck @t\n");
+    assert!(
+        out.contains("schema t") && out.contains("warning: skipped"),
+        "{out}"
+    );
+    assert!(out.contains("0001-broken"), "check names the file: {out}");
 }

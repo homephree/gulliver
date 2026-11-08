@@ -79,6 +79,9 @@ pub struct DescribeArgs {
     /// Where to find an `@id` or glob's files — see `check`'s `library`.
     #[serde(default)]
     pub library: Vec<String>,
+    /// Fail, rather than warn, if a library file could not be read.
+    #[serde(default)]
+    pub strict: bool,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -89,6 +92,9 @@ pub struct ViewArgs {
     /// Same meaning as `check`'s own `library`.
     #[serde(default)]
     pub library: Vec<String>,
+    /// Fail, rather than warn, if a library file could not be read.
+    #[serde(default)]
+    pub strict: bool,
     /// Same meaning as `check`'s own `schemas` — only matters for a
     /// hand-authored `.ttl`/`.turtle` model.
     #[serde(default)]
@@ -177,6 +183,9 @@ pub struct QueryArgs {
     pub file: Option<String>,
     #[serde(default)]
     pub library: Vec<String>,
+    /// Fail, rather than warn, if a library file could not be read.
+    #[serde(default)]
+    pub strict: bool,
     /// Only matters for a hand-authored `.ttl`/`.turtle` model, as `view`'s.
     #[serde(default)]
     pub schemas: Vec<String>,
@@ -227,6 +236,9 @@ pub struct ConvertArgs {
     /// Where to find an `@id` or glob's files — see `check`'s `library`.
     #[serde(default)]
     pub library: Vec<String>,
+    /// Fail, rather than warn, if a library file could not be read.
+    #[serde(default)]
+    pub strict: bool,
     /// `"ttl"` (default), `"yaml"` or `"json"`: the syntax to write.
     #[serde(default)]
     pub to: Option<String>,
@@ -238,6 +250,9 @@ pub struct ListArgs {
     /// `gulliver.yaml`'s `library:`, else `GULLIVER_LIBRARY`.
     #[serde(default)]
     pub library: Vec<String>,
+    /// Fail, rather than warn, if a library file could not be read.
+    #[serde(default)]
+    pub strict: bool,
     /// Only the ids, one `kind id` per line, sorted — no files, titles or entries.
     #[serde(default)]
     pub ids: bool,
@@ -363,6 +378,13 @@ const LIBRARY_FLAG: FlagSpec = flag(
      itself included; its directory is not searched.",
 );
 
+const STRICT_FLAG: FlagSpec = flag(
+    "--strict",
+    None,
+    FlagValue::None,
+    "Fail, instead of warning, if a library file could not be read (`check` and `test` always fail; `load` refuses a new one).",
+);
+
 const SCHEMA_FLAG: FlagSpec = flag(
     "--schema",
     None,
@@ -390,8 +412,8 @@ const CHECK_SWITCH: FlagSpec = flag(
 const CHECK_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, SCHEMA_FLAG, EXPLAIN_FLAG];
 const SCHEMA_FLAGS: &[FlagSpec] = &[CHECK_SWITCH, LIBRARY_FLAG];
 const MODEL_FLAGS: &[FlagSpec] = &[CHECK_SWITCH, LIBRARY_FLAG, SCHEMA_FLAG, EXPLAIN_FLAG];
-const LIBRARY_ONLY: &[FlagSpec] = &[LIBRARY_FLAG];
 const CONVERT_FLAGS: &[FlagSpec] = &[
+    STRICT_FLAG,
     flag(
         "--to",
         None,
@@ -401,9 +423,12 @@ const CONVERT_FLAGS: &[FlagSpec] = &[
     ),
     LIBRARY_FLAG,
 ];
+const DESCRIBE_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, STRICT_FLAG];
+
 const RETRACTIONS_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG];
 
 const LIST_FLAGS: &[FlagSpec] = &[
+    STRICT_FLAG,
     flag(
         "--ids",
         None,
@@ -414,6 +439,7 @@ const LIST_FLAGS: &[FlagSpec] = &[
 ];
 
 const QUERY_FLAGS: &[FlagSpec] = &[
+    STRICT_FLAG,
     flag(
         "--sparql",
         None,
@@ -480,6 +506,7 @@ const TEST_FLAGS: &[FlagSpec] = &[
 ];
 
 const VIEW_FLAGS: &[FlagSpec] = &[
+    STRICT_FLAG,
     flag(
         "--own",
         Some('o'),
@@ -655,23 +682,24 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "describe",
         words: ["describe"],
-        usage: "describe <path> [--library <entry>]...",
+        usage: "describe <path> [--library <entry>]... [--strict]",
         args: DescribeArgs,
         description: "Shows a schema's or model's own declared content as YAML (a `.ttl` file's \
                       raw text, as-is) — auto-detecting which kind it is — without checking \
                       it, and without resolving a model's own `imports:`. `@id` or a glob \
                       shows each part in turn.",
-        flags: LIBRARY_ONLY,
+        flags: DESCRIBE_FLAGS,
         takes_path: true,
         mcp: true,
         from_words: |args| {
-            let parsed = parse_line(LIBRARY_ONLY, args)?;
+            let parsed = parse_line(DESCRIBE_FLAGS, args)?;
             let [path] = parsed.positionals.as_slice() else {
                 return Err(ArgError::Usage);
             };
             Ok(Command::Describe(DescribeArgs {
                 path: path.clone(),
                 library: parsed.values("--library"),
+                strict: parsed.has("--strict"),
             }))
         },
         from_json: |value| json(value).map(Command::Describe),
@@ -722,6 +750,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 sparql: parsed.value("--sparql"),
                 file: parsed.value("--file"),
                 library: parsed.values("--library"),
+                strict: parsed.has("--strict"),
                 schemas: parsed.values("--schema"),
                 own: parsed.has("--own"),
                 edges: parsed.has("--edges"),
@@ -796,6 +825,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 kind: kind.clone(),
                 path: path.clone(),
                 library: parsed.values("--library"),
+                strict: parsed.has("--strict"),
                 to: parsed.value("--to"),
             }))
         },
@@ -819,6 +849,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             }
             Ok(Command::List(ListArgs {
                 library: parsed.values("--library"),
+                strict: parsed.has("--strict"),
                 ids: parsed.has("--ids"),
             }))
         },
@@ -999,7 +1030,21 @@ impl Command {
         ))
     }
 
+    /// Whether the command was told `--strict`.
+    fn strict_requested(&self) -> bool {
+        match self {
+            Command::Describe(a) => a.strict,
+            Command::View(a) => a.strict,
+            Command::Query(a) => a.strict,
+            Command::Convert(a) => a.strict,
+            Command::List(a) => a.strict,
+            _ => false,
+        }
+    }
+
     pub fn execute(self) -> Outcome {
+        crate::diagnostic::take_warnings(); // those of an earlier command are not this one's
+        let _strict = crate::target::force_strict(self.strict_requested());
         let failed = |d: crate::diagnostic::DiagnosticDocument| Output(render_yaml(&d));
         match self {
             Command::Check(args) => {
@@ -1014,7 +1059,7 @@ impl Command {
                 };
                 run().map(Output).map_err(failed)
             }
-            Command::Describe(DescribeArgs { path, library }) => {
+            Command::Describe(DescribeArgs { path, library, .. }) => {
                 crate::run_describe_target(Path::new(&path), &library)
                     .map(Output)
                     .map_err(failed)
@@ -1040,6 +1085,7 @@ impl Command {
                 port,
                 no_open,
                 no_type,
+                ..
             }) => crate::run_view_command(
                 Path::new(&path),
                 &crate::ViewOptions {
@@ -1075,6 +1121,7 @@ impl Command {
                 own,
                 edges,
                 format,
+                ..
             }) => crate::run_query_command(
                 Path::new(&path),
                 &crate::QueryOptions {
@@ -1119,6 +1166,7 @@ impl Command {
                 path,
                 library,
                 to,
+                ..
             }) => kind_of_word(&kind)
                 .and_then(|kind| {
                     let to = match to.as_deref() {
@@ -1133,7 +1181,7 @@ impl Command {
                 })
                 .map(Output)
                 .map_err(failed),
-            Command::List(ListArgs { library, ids }) => crate::run_library_list(&library, ids)
+            Command::List(ListArgs { library, ids, .. }) => crate::run_library_list(&library, ids)
                 .map(Output)
                 .map_err(failed),
             Command::Load(LoadArgs { entries }) => {
@@ -1288,6 +1336,7 @@ fn view_from_words(args: &[&str]) -> Result<ViewArgs, ArgError> {
     Ok(ViewArgs {
         path: path.clone(),
         library: parsed.values("--library"),
+        strict: parsed.has("--strict"),
         schemas: parsed.values("--schema"),
         own: parsed.has("--own"),
         types: parsed.values("--type"),

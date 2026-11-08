@@ -57,6 +57,50 @@ impl Target {
     }
 }
 
+/// What a command does about library files that would not parse. A command that only reads warns and carries on; one that
+/// verifies (`check`, `test`) fails, so that a pass means the whole library was readable. `--strict` makes any command fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    Warn,
+    Fail,
+}
+
+thread_local! {
+    static FORCE_STRICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While the guard lives, every command on this thread fails on a skipped file (the `--strict` flag).
+pub struct StrictGuard(bool);
+
+pub fn force_strict(on: bool) -> StrictGuard {
+    StrictGuard(FORCE_STRICT.with(|f| f.replace(on || f.get())))
+}
+
+impl Drop for StrictGuard {
+    fn drop(&mut self) {
+        FORCE_STRICT.with(|f| f.set(self.0));
+    }
+}
+
+/// Whether `--strict` is in force for the command now running.
+pub fn strict_forced() -> bool {
+    FORCE_STRICT.with(std::cell::Cell::get)
+}
+
+fn settle(opened: Opened, policy: Policy) -> Result<Opened, DiagnosticDocument> {
+    let skipped = opened.workspace.skipped();
+    if skipped.is_empty() {
+        return Ok(opened);
+    }
+    if policy == Policy::Fail || strict_forced() {
+        opened.workspace.require_complete()?;
+    }
+    for file in skipped {
+        crate::diagnostic::warn(file.summary());
+    }
+    Ok(opened)
+}
+
 /// A workspace opened over what a target names, and the ids it resolved to.
 pub struct Opened {
     pub workspace: Lease,
@@ -154,6 +198,23 @@ fn id_subject(
 /// When a REPL or server has installed a standing workspace, that is what the target is resolved in (a file or
 /// a glob it names joins the library). Naming a `library` of your own is a one-off: a workspace of its own.
 pub fn open(
+    arg: &str,
+    hint: Option<Kind>,
+    library: &[String],
+) -> Result<Opened, DiagnosticDocument> {
+    open_with(arg, hint, library, Policy::Warn)
+}
+
+pub fn open_with(
+    arg: &str,
+    hint: Option<Kind>,
+    library: &[String],
+    policy: Policy,
+) -> Result<Opened, DiagnosticDocument> {
+    settle(open_unsettled(arg, hint, library)?, policy)
+}
+
+fn open_unsettled(
     arg: &str,
     hint: Option<Kind>,
     library: &[String],
@@ -256,10 +317,19 @@ pub fn open_all(
     hint: Option<Kind>,
     library: &[String],
 ) -> Result<Vec<Opened>, DiagnosticDocument> {
+    open_all_with(args, hint, library, Policy::Warn)
+}
+
+pub fn open_all_with(
+    args: &[String],
+    hint: Option<Kind>,
+    library: &[String],
+    policy: Policy,
+) -> Result<Vec<Opened>, DiagnosticDocument> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for arg in args {
-        let mut opened = open(arg, hint, library)?;
+        let mut opened = open_with(arg, hint, library, policy)?;
         opened
             .subjects
             .retain(|subject| seen.insert(subject.clone()));

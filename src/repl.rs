@@ -359,7 +359,12 @@ fn dispatch(tokens: &[String]) {
             .refused_in_standing()
             .map_or_else(|| command.execute(), Err)
         {
-            Ok(output) | Err(output) => print!("{}", output.render()),
+            Ok(output) | Err(output) => {
+                print!("{}", output.render());
+                for warning in crate::diagnostic::take_warnings() {
+                    println!("warning: {warning}");
+                }
+            }
         },
         Err(ArgError::Usage) => println!("usage: {}", spec.usage),
         Err(ArgError::Invalid(message)) => println!("{message}"),

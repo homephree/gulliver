@@ -329,6 +329,25 @@ pub struct Part {
     pub namespace: Option<String>,
 }
 
+/// A library file that could not be read as a schema, model or viewpoint, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skipped {
+    pub path: PathBuf,
+    pub diagnostics: DiagnosticDocument,
+}
+
+impl Skipped {
+    /// One line for a warning or a listing: the file and the first line of the reason.
+    pub fn summary(&self) -> String {
+        let reason = self
+            .diagnostics
+            .diagnostics
+            .first()
+            .map_or("", |d| d.message.lines().next().unwrap_or(""));
+        format!("skipped {}: {reason}", self.path.display())
+    }
+}
+
 /// Every selected file, grouped by what it declares: `(kind, id)` → parts.
 #[derive(Debug, Clone, Default)]
 pub struct Index {
@@ -340,15 +359,32 @@ impl Index {
     /// that won't parse is an error naming it — you chose it. Parts of one
     /// id that state different namespaces are an error naming both.
     pub fn build(files: &mut FileCache, library: &Library) -> Result<Index, DiagnosticDocument> {
+        let (index, skipped) = Self::build_tolerant(files, library)?;
+        match skipped.into_iter().next() {
+            Some(first) => Err(first.diagnostics),
+            None => Ok(index),
+        }
+    }
+
+    /// The same, except that a file that won't parse is set aside, with the reason, and the rest are indexed. Which
+    /// id such a file belongs to cannot be known (its header is what failed), so callers decide what a skipped file
+    /// means: a warning for a command that only reads, a failure for one that verifies.
+    pub fn build_tolerant(
+        files: &mut FileCache,
+        library: &Library,
+    ) -> Result<(Index, Vec<Skipped>), DiagnosticDocument> {
         let mut index = Index::default();
+        let mut skipped = Vec::new();
         for path in library.files() {
             let Some(kind) = kind_of(&path) else {
                 continue;
             };
-            index.add(files, path, kind)?;
+            if let Err(diagnostics) = index.add(files, path.clone(), kind) {
+                skipped.push(Skipped { path, diagnostics });
+            }
         }
         index.check_agreement()?;
-        Ok(index)
+        Ok((index, skipped))
     }
 
     /// Adds `path` as a part of whatever id it declares, **as `kind`**, if it
@@ -453,6 +489,9 @@ fn header(
 pub struct LibraryListing {
     pub entries: Vec<ListedEntry>,
     pub ids: Vec<ListedId>,
+    /// Files the library selects that could not be read; the ids above leave them out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -482,8 +521,9 @@ pub struct ListedId {
 pub fn list(request: &LibraryRequest, cwd: &Path) -> Result<LibraryListing, DiagnosticDocument> {
     let library = Library::resolve(request, cwd)?;
     let mut files = FileCache::default();
-    let index = Index::build(&mut files, &library)?;
+    let (index, skipped) = Index::build_tolerant(&mut files, &library)?;
     Ok(LibraryListing {
+        skipped: skipped.iter().map(Skipped::summary).collect(),
         entries: library
             .entries
             .iter()

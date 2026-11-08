@@ -175,3 +175,10 @@ about 2,500 to 3,500 lines touched in all, a third of it removal. Step 1 is wort
 ## Not in this phase
 Notebook rendering, the LLM and the skills file (`Notebook.md`); merging two elements into one (a Python helper over merge and retract); a
 `watch` mode beyond "a watcher calls `load`".
+
+## Addendum (2026-11-08): a file that will not parse
+
+Found in use: one unreadable change file stopped every command and every `load`, so it could not be fixed from the notebook. The workspace
+now sets such files aside (`Index::build_tolerant`, `Workspace::skipped`); `check` and `test` still fail on them, other commands warn, and
+`--strict` forces failure (docs/library.md). `load` refuses only *new* problems, whether diagnostics or unreadable files. The snapshot
+includes `skipped`, so replay still equals a fresh build.

@@ -351,7 +351,7 @@ pub fn run_test_command(
     }
     let files = load_test_files(&options.tests)?;
     let arg = path.to_string_lossy().into_owned();
-    let mut opened = target::open(&arg, None, &options.library)?;
+    let mut opened = target::open_with(&arg, None, &options.library, target::Policy::Fail)?;
     let [(kind, id)] = opened.subjects.as_slice() else {
         return Err(single(format!(
             "{arg:?} names {} ids — test runs against one at a time",

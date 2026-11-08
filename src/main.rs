@@ -114,16 +114,22 @@ fn run_command(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match (spec.from_words)(rest) {
-        Ok(parsed) => match parsed.execute() {
-            Ok(output) => {
-                print!("{}", output.render());
-                ExitCode::SUCCESS
+        Ok(parsed) => {
+            let outcome = parsed.execute();
+            for warning in gulliver::diagnostic::take_warnings() {
+                eprintln!("warning: {warning}");
             }
-            Err(output) => {
-                print!("{}", output.render());
-                ExitCode::FAILURE
+            match outcome {
+                Ok(output) => {
+                    print!("{}", output.render());
+                    ExitCode::SUCCESS
+                }
+                Err(output) => {
+                    print!("{}", output.render());
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Err(ArgError::Usage) => {
             eprintln!("usage: {}", spec.usage);
             ExitCode::from(2)

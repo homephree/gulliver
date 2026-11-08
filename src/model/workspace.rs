@@ -19,7 +19,7 @@ use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::model::checks::{self, GraphView, SchemaCheck};
 use crate::model::entry::{Entry, parse_entry};
 use crate::model::files::{FileCache, Kind, ModelFile, SchemaFile};
-use crate::model::library::{Index, Library, LibraryRequest};
+use crate::model::library::{Index, Library, LibraryRequest, Skipped};
 use crate::model::{
     ArchitectureStore, Model, ModelError, Schema, change_set, model_compile, turtle, view,
 };
@@ -52,6 +52,8 @@ pub struct Workspace {
     files: FileCache,
     library: Library,
     index: Index,
+    /// Library files that would not parse, left out of the index.
+    skipped: Vec<Skipped>,
     /// Loaded ids, in the order they were discovered.
     schemas: Vec<LoadedId>,
     models: Vec<LoadedId>,
@@ -143,7 +145,7 @@ impl Workspace {
             &cwd,
         )?;
         let mut files = FileCache::default();
-        let mut index = Index::build(&mut files, &library)?;
+        let (mut index, skipped) = Index::build_tolerant(&mut files, &library)?;
         if let Some((path, kind)) = root {
             index.include(&mut files, path, kind)?;
         }
@@ -152,11 +154,31 @@ impl Workspace {
             files,
             library,
             index,
+            skipped,
             schemas: Vec::new(),
             models: Vec::new(),
             resolved: HashMap::new(),
             shapes: HashMap::new(),
         })
+    }
+
+    /// Library files that could not be read and were left out of this workspace.
+    pub fn skipped(&self) -> &[Skipped] {
+        &self.skipped
+    }
+
+    /// Fails, with the original reasons, if any library file had to be skipped: what a command that verifies calls, so
+    /// that "it checks" means the whole library is readable.
+    pub fn require_complete(&self) -> Result<(), DiagnosticDocument> {
+        let mut problems = DiagnosticDocument::default();
+        for skipped in &self.skipped {
+            problems.extend(skipped.diagnostics.diagnostics.iter().cloned());
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems)
+        }
     }
 
     /// The retractions in force, for every model id the library has: what each entry matched and which files asserted what it removed.

@@ -77,3 +77,22 @@ impl FromIterator<Diagnostic> for DiagnosticDocument {
         }
     }
 }
+
+// ---- warnings: things a command did not fail on but the reader should see ----------------------------------------------------
+
+static WARNINGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Records a warning for the command now running (the same text twice is kept once). The front end prints them after the output:
+/// on stderr from the command line, after the reply in a REPL, as a second block over MCP.
+pub fn warn(message: impl Into<String>) {
+    let message = message.into();
+    let mut warnings = WARNINGS.lock().unwrap_or_else(|e| e.into_inner());
+    if !warnings.contains(&message) {
+        warnings.push(message);
+    }
+}
+
+/// The warnings recorded since the last call, in the order they were recorded.
+pub fn take_warnings() -> Vec<String> {
+    std::mem::take(&mut *WARNINGS.lock().unwrap_or_else(|e| e.into_inner()))
+}

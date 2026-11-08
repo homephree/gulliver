@@ -217,3 +217,17 @@ A Turtle file has no header, so its id is its filename without the kind
 infix and extension (`archlang-lite.schema.ttl` is `archlang-lite`). A
 Turtle model cannot say which schemas it uses, so name them with `--schema
 <id>` (resolved through the library, like any id).
+
+## A file that will not parse
+
+A library file that cannot be read (bad YAML, a value of the wrong shape) is **set aside** and the rest of the library is used. Which id it
+belongs to cannot be known, since its header is what failed, so what happens next depends on the command:
+
+- `view`, `query`, `describe`, `convert`, `list` **warn** (`warning: skipped <file>: <reason>`, on stderr from the command line, after the
+  reply in a REPL, as a second block over MCP) and carry on. The exit status is 0.
+- `check` and `test` **fail**, with the file's own diagnostics, so a pass always means the whole library was readable.
+- `--strict` on any other command makes it fail the same way.
+- In a REPL or MCP session, `load` refuses a file that does not parse (and any new diagnostic) but accepts a file while another is
+  already broken; the ones still broken are listed as `still_failing`.
+
+The file you name on the command line is always an error if it does not parse: you chose it.

@@ -181,6 +181,20 @@ impl Standing {
                 }
             }
         }
+        // A file that will not parse is a problem like any other: refused if this load made it one, reported if it
+        // already was.
+        let old_skipped: Vec<String> = self
+            .workspace
+            .as_ref()
+            .map(|w| w.skipped().iter().map(|s| s.summary()).collect())
+            .unwrap_or_default();
+        for skipped in candidate.skipped() {
+            if check && !old_skipped.contains(&skipped.summary()) {
+                problems.extend(skipped.diagnostics.diagnostics.iter().cloned());
+            } else {
+                remaining.push(skipped.summary());
+            }
+        }
         if !problems.is_empty() {
             return Err(problems);
         }
