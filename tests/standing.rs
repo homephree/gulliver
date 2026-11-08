@@ -323,3 +323,91 @@ fn a_repl_refuses_a_library_of_its_own() {
         "the plain command still works: {out}"
     );
 }
+
+// ---- a load may not make things worse, but it may leave alone what was already wrong ---------------------------------------------
+
+const PERSON_SCHEMA: &str = "id: t\nclasses:\n  - name: Person\n  - name: Thing\n    properties:\n      - {name: owner, range: Person}\n";
+const BAD_MODEL: &str = "id: m\nschemas: [default:@t]\nelements:\n  - {id: s, type: Thing}\n  - {id: y, type: Thing, references: {owner: [s]}}\n";
+
+fn failing_project() -> Project {
+    let dir = scratch();
+    write_in(&dir, "t.schema.yaml", PERSON_SCHEMA);
+    write_in(&dir, "m.model.yaml", BAD_MODEL);
+    let flags = vec![
+        dir.join("t.schema.yaml").to_string_lossy().into_owned(),
+        dir.join("m.model.yaml").to_string_lossy().into_owned(),
+    ];
+    Project { dir, flags }
+}
+
+#[test]
+fn a_fix_loads_while_the_id_it_touches_still_fails() {
+    let p = failing_project();
+    let mut standing = Standing::open_in(&p.dir, &p.flags).unwrap();
+    // The model fails its check (owner points at a Thing, not a Person). A schema change that does not cure it, and adds nothing wrong, loads.
+    let other = write_in(
+        &p.dir,
+        "a.schema.yaml",
+        "id: t\nclasses:\n  - name: Thing\n    properties:\n      - {name: size, range: integer}\n",
+    );
+    let refresh = standing
+        .load(&[other.to_string_lossy().into_owned()])
+        .expect("the schema is fine; the model's old problem is not this load's");
+    assert!(refresh.changed);
+    // The model is a part of its own id: changing it while it still fails the same way is also allowed, and the problem is reported.
+    let again = write_in(
+        &p.dir,
+        "b.model.yaml",
+        "id: m\nschemas: [default:@t]\nelements:\n  - {id: z, type: Thing}\n",
+    );
+    let refresh = standing
+        .load(&[again.to_string_lossy().into_owned()])
+        .expect("an unchanged diagnostic is not a reason to refuse");
+    assert!(
+        refresh
+            .still_failing
+            .iter()
+            .any(|m| m.contains("expected one of")),
+        "{refresh:?}"
+    );
+}
+
+#[test]
+fn the_cure_is_loadable_and_clears_the_diagnostic() {
+    let p = failing_project();
+    let mut standing = Standing::open_in(&p.dir, &p.flags).unwrap();
+    let cure = write_in(
+        &p.dir,
+        "cure.schema.yaml",
+        "id: t\nclasses:\n  - name: Thing\n    properties:\n      - {name: owner, range: Thing}\n",
+    );
+    standing
+        .load(&[cure.to_string_lossy().into_owned()])
+        .expect("overwriting the owner slot makes the model valid");
+    assert!(
+        standing
+            .workspace()
+            .unwrap()
+            .check_model_id("m", &[])
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_load_that_adds_a_new_problem_is_still_refused_when_one_already_exists() {
+    let p = failing_project();
+    let mut standing = Standing::open_in(&p.dir, &p.flags).unwrap();
+    let worse = write_in(
+        &p.dir,
+        "worse.model.yaml",
+        "id: m\nschemas: [default:@t]\nelements:\n  - {id: w, type: Nope}\n",
+    );
+    let error = standing
+        .load(&[worse.to_string_lossy().into_owned()])
+        .unwrap_err();
+    assert!(
+        error.diagnostics.iter().any(|d| d.message.contains("Nope")),
+        "{error:?}"
+    );
+    assert!(standing.loaded_entries().is_empty());
+}

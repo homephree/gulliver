@@ -19,6 +19,7 @@ use crate::model::files::Kind;
 use crate::model::library::{Library, LibraryRequest};
 use crate::model::workspace::{RetractionReport, Workspace, content_hash};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub struct Standing {
@@ -46,6 +47,9 @@ pub struct Refresh {
     pub reordered: bool,
     /// The ids the added and modified files are parts of, as `kind id`.
     pub ids: Vec<String>,
+    /// Diagnostics on those ids that were already there before the load and are still there (a load is refused only
+    /// for new ones, so a fix can be loaded while something else is still wrong).
+    pub still_failing: Vec<String>,
 }
 
 impl Standing {
@@ -151,24 +155,36 @@ impl Standing {
             .chain(&report.modified)
             .map(PathBuf::from)
             .collect();
+        // A load may not make things worse, but it may leave alone what was already wrong: the file that fixes a
+        // failing model or schema has to be loadable while that id still fails. So only diagnostics the old
+        // workspace did not already give are refused; the ones that remain are reported.
+        let touched_ids: Vec<(Kind, String)> =
+            candidate.ids_declared_by(&touched).into_iter().collect();
+        let mut known: HashSet<String> = HashSet::new();
+        if check && let Some(old) = self.workspace.as_mut() {
+            for (kind, id) in &touched_ids {
+                if let Err(found) = check_id(old, *kind, id) {
+                    known.extend(found.diagnostics.into_iter().map(|d| d.message));
+                }
+            }
+        }
         let mut problems = DiagnosticDocument::default();
-        for (kind, id) in candidate
-            .ids_declared_by(&touched)
-            .into_iter()
-            .filter(|_| check)
-        {
-            let checked = match kind {
-                Kind::Model => candidate.check_model_id(&id, &[]).map(|_| ()),
-                Kind::Schema => candidate.check_schema_id(&id).map(|_| ()),
-                Kind::Viewpoint => Ok(()),
-            };
-            if let Err(found) = checked {
-                problems.extend(found.diagnostics);
+        let mut remaining = Vec::new();
+        for (kind, id) in touched_ids.iter().filter(|_| check) {
+            if let Err(found) = check_id(&mut candidate, *kind, id) {
+                for diagnostic in found.diagnostics {
+                    if known.contains(&diagnostic.message) {
+                        remaining.push(diagnostic.message);
+                    } else {
+                        problems.extend([diagnostic]);
+                    }
+                }
             }
         }
         if !problems.is_empty() {
             return Err(problems);
         }
+        report.still_failing = remaining;
         report.ids = ids_of(&candidate, &report);
         self.workspace = Some(candidate);
         self.also = also;
@@ -218,6 +234,14 @@ impl Standing {
     }
 }
 
+fn check_id(workspace: &mut Workspace, kind: Kind, id: &str) -> Result<(), DiagnosticDocument> {
+    match kind {
+        Kind::Model => workspace.check_model_id(id, &[]).map(|_| ()),
+        Kind::Schema => workspace.check_schema_id(id).map(|_| ()),
+        Kind::Viewpoint => Ok(()),
+    }
+}
+
 fn in_use() -> DiagnosticDocument {
     DiagnosticDocument::from_iter([Diagnostic::new(
         "the standing workspace is in use by another command",
@@ -260,6 +284,7 @@ fn diff(old: &[(PathBuf, u64)], new: &[(PathBuf, u64)], generation: u64) -> Refr
         modified,
         reordered,
         ids: Vec::new(),
+        still_failing: Vec::new(),
     }
 }
 
