@@ -63,6 +63,23 @@ ones available, and where in the query it is.
 ?c   gul:package "Domain::View" .        # where a class sits, if the schema says
 ```
 
+A schema declares the properties of a class as SHACL: the class has a node shape (`sh:targetClass`), and each property is a blank node
+under `sh:property` with its `sh:path` and, where stated, `sh:datatype` (a value type), `sh:class` (the class an element-valued property
+points to), `sh:minCount` and `sh:maxCount` (1 for required, or single-valued). To list what a class declares, including what it inherits:
+
+```
+SELECT ?class ?path ?min ?max ?datatype ?range WHERE {
+  default:Strategy rdfs:subClassOf* ?class .                  # the class and its ancestors
+  ?shape sh:targetClass ?class ; sh:property ?prop .
+  ?prop sh:path ?path .
+  OPTIONAL { ?prop sh:minCount ?min }  OPTIONAL { ?prop sh:maxCount ?max }
+  OPTIONAL { ?prop sh:datatype ?datatype }  OPTIONAL { ?prop sh:class ?range }
+} ORDER BY ?class ?path
+```
+
+Run it against the **schema** (`query @phase`, or `--own` for the schema's own parts only). A property that a local schema part adds to a class
+appears here too, with `?class` the class it was added to.
+
 Property values are **strings**; compare numerically with a cast
 (`xsd:integer(?v) > 3`).
 
