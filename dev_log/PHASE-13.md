@@ -1,6 +1,6 @@
 # Phase 13 — The incremental workspace: changes are files; one resolved graph per id
 
-**A plan, written before the code.** Status: **steps 0 to 5 done (2026-11-07)**; step 5 (the Python helper) lives in `../workbench/gulliver_nb`; step 1's remaining part (the query reading the resolved graph without a per-query copy) waits for the long-lived workspace; the rest is not built. It turns the design thinking in `Incremental.md` (the record of how we got here) and
+**A plan, written before the code.** Status: **done, released as 0.13.0 (2026-11-08)**; the incremental rebuild stays deferred until measured; steps 0 to 5 built; step 5 (the Python helper) lives in `../workbench/gulliver_nb`; step 1's remaining part (the query reading the resolved graph without a per-query copy) waits for the long-lived workspace; the rest is not built. It turns the design thinking in `Incremental.md` (the record of how we got here) and
 `Notebook.md` (what sits on top) into steps. It reverses roadmap item 7 ("`repl`/`mcp` are stateless readers") in one precise way, set out below.
 Version when it lands: **0.13.0**.
 
