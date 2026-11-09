@@ -39,6 +39,8 @@ pub struct RawSelection {
     pub depth: Option<usize>,
     pub label_property: Option<String>,
     pub detail_properties: Vec<String>,
+    /// Include every literal property of each element (`--properties`).
+    pub all_properties: bool,
     /// Keep only elements whose full IRI is in this set (a query's answer); `None` keeps all.
     pub only: Option<HashSet<String>>,
 }
@@ -63,6 +65,8 @@ pub struct Selection {
     pub label_property: Option<String>,
     /// Properties whose values are listed under each node (text format only).
     pub detail_properties: Vec<String>,
+    /// Include every literal property of each node, not just the named ones.
+    pub all_properties: bool,
     /// Keep only these elements (full IRIs) — what `--select` computes; `None` keeps all.
     pub only: Option<HashSet<String>>,
     /// A viewpoint's selection, applied in addition to everything above: a
@@ -307,7 +311,7 @@ pub fn extract(
                 .as_deref()
                 .and_then(|property| label_value(store, data, &id, &type_iri, property))
                 .unwrap_or_else(|| short_name(&id).to_string());
-            let details = selection
+            let mut details: std::collections::BTreeMap<String, Vec<String>> = selection
                 .detail_properties
                 .iter()
                 .filter_map(|property| {
@@ -315,6 +319,11 @@ pub fn extract(
                     (!values.is_empty()).then(|| (property.clone(), values))
                 })
                 .collect();
+            if selection.all_properties {
+                for (name, values) in all_literals(store, data, &id) {
+                    details.entry(name).or_insert(values);
+                }
+            }
             ViewNode {
                 id,
                 type_iri,
@@ -578,6 +587,31 @@ fn label_values(
     values
 }
 
+/// Every literal property of the node `id`, by the predicate's short name (a name carried by the
+/// element's own type namespace or by another schema's, as an inherited property is), values sorted.
+fn all_literals(store: &Store, data: &GraphView, id: &str) -> Vec<(String, Vec<String>)> {
+    let subject = NamedOrBlankNode::NamedNode(nn(id));
+    let mut found: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+        Default::default();
+    for graph in data.graphs() {
+        for quad in store
+            .quads_for_pattern(Some(subject.as_ref()), None, None, Some(graph.into()))
+            .filter_map(Result::ok)
+        {
+            if let Term::Literal(literal) = quad.object {
+                found
+                    .entry(short_name(quad.predicate.as_str()).to_string())
+                    .or_default()
+                    .insert(literal.value().to_string());
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(name, values)| (name, values.into_iter().collect()))
+        .collect()
+}
+
 fn label_value(
     store: &Store,
     data: &GraphView,
@@ -634,6 +668,7 @@ pub fn to_dot(graph: &ViewGraph, show_type: bool) -> String {
             show_type,
             "\\n",
         );
+        let label = label + &detail_lines(node, dot_escape, "\\n");
         out.push_str(&format!(
             "  \"{}\" [label=\"{label}\"];\n",
             dot_escape(&node.id)
@@ -663,6 +698,22 @@ fn node_label(name: &str, type_name: &str, show_type: bool, line_break: &str) ->
     }
 }
 
+/// The lines drawn under a node's name for its details (`--properties`, `--detail-property`): one
+/// `name: value, value` line each, a long one cut with an ellipsis. Each arrives escaped by `escape`.
+fn detail_lines(node: &ViewNode, escape: fn(&str) -> String, line_break: &str) -> String {
+    const MAX: usize = 48;
+    let mut out = String::new();
+    for (name, values) in &node.details {
+        let mut line = format!("{name}: {}", values.join(", "));
+        if line.chars().count() > MAX {
+            line = line.chars().take(MAX - 1).collect::<String>() + "…";
+        }
+        out.push_str(line_break);
+        out.push_str(&escape(&line));
+    }
+    out
+}
+
 /// Escapes text for the inside of a double-quoted DOT string: backslash and
 /// quote are backslash-escaped, and a real newline becomes DOT's `\n`.
 fn dot_escape(text: &str) -> String {
@@ -687,7 +738,7 @@ pub fn to_mermaid(graph: &ViewGraph, show_type: bool) -> String {
                 &escape_mermaid(short_name(&node.type_iri)),
                 show_type,
                 "\\n"
-            )
+            ) + &detail_lines(node, escape_mermaid, "\\n")
         ));
     }
     for edge in &graph.edges {

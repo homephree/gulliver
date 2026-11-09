@@ -123,6 +123,10 @@ pub struct ViewArgs {
     /// (e.g. `description`, `source`) — repeatable.
     #[serde(default)]
     pub detail_property: Vec<String>,
+    /// Include every literal property of each element: listed under the node in `text` and
+    /// `json`, and drawn inside the node in `dot`, `mermaid` and `html`.
+    #[serde(default)]
+    pub properties: bool,
     /// A SPARQL SELECT choosing which elements to draw: it binds `?e` (else its first variable)
     /// to element IRIs and only those are kept. Give this or `select_file`.
     #[serde(default)]
@@ -551,6 +555,14 @@ const VIEW_FLAGS: &[FlagSpec] = &[
          `description`) — repeatable.",
     ),
     flag(
+        "--properties",
+        Some('p'),
+        FlagValue::None,
+        "Include every literal property of each element: listed under the node in `text` and \
+         `json`, and drawn inside the node in `dot`, `mermaid` and `html`. Named \
+         `--detail-property` values are drawn there too.",
+    ),
+    flag(
         "--select",
         None,
         FlagValue::Text,
@@ -708,7 +720,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         tool: "view",
         words: ["view"],
         usage: "view <target> [--own] [--library <entry>]... [--schema <id>]... [--viewpoint <id> | --viewpoints] [--type <type>]... [--focus <id>]... \
-                [--depth <n>] [--label-property <name>] [--detail-property <name>]... [--select <sparql> | --select-file <path>] [--format text|dot|mermaid|html] \
+                [--depth <n>] [--label-property <name>] [--detail-property <name>]... [--properties] [--select <sparql> | --select-file <path>] [--format text|dot|mermaid|html] \
                 [--no-type] [--save-to <path>] [--live] [--serve [--port <n>] [--no-open]]",
         args: ViewArgs,
         description: "Draws a model — by default unioned with its whole resolved import closure \
@@ -1074,6 +1086,7 @@ impl Command {
                 depth,
                 label_property,
                 detail_property,
+                properties,
                 select,
                 select_file,
                 viewpoint,
@@ -1097,6 +1110,7 @@ impl Command {
                     depth,
                     label_property,
                     detail_properties: detail_property,
+                    all_properties: properties,
                     select,
                     select_file,
                     viewpoint,
@@ -1344,6 +1358,7 @@ fn view_from_words(args: &[&str]) -> Result<ViewArgs, ArgError> {
         depth: number("--depth")?,
         label_property: parsed.value("--label-property"),
         detail_property: parsed.values("--detail-property"),
+        properties: parsed.has("--properties"),
         select: parsed.value("--select"),
         select_file: parsed.value("--select-file"),
         viewpoint: parsed.value("--viewpoint"),

@@ -81,10 +81,11 @@ field in a viewpoint is an error, not ignored.
 ## Showing what is in a view
 
 `--format text` prints the nodes and edges as YAML. `--detail-property <name>`
-(repeatable; MCP `detail_property`) adds that property's values under each node
-that has it — for example a description and a source — so a text view can
-document its own contents. It affects the text format only, and is a flag of the
-command, not a field of the viewpoint.
+(repeatable; MCP `detail_property`) adds that property's values to each node
+that has it — for example a description and a source — and `--properties` adds all
+of them. They are listed under the node in `text` and `json` and drawn inside the
+box in `dot`, `mermaid` and `html`. They are flags of the command, not fields of
+the viewpoint.
 
 ## Checking one
 

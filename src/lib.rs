@@ -589,6 +589,8 @@ pub struct ViewOptions {
     pub label_property: Option<String>,
     /// Properties listed under each node in the text format (repeatable).
     pub detail_properties: Vec<String>,
+    /// Every literal property of each element (`--properties`).
+    pub all_properties: bool,
     /// A SPARQL SELECT that chooses which elements are drawn: it binds `?e` (else its first
     /// variable) to element IRIs, and only those are kept (`docs/query.md`). Give this or
     /// `select_file`.
@@ -667,6 +669,7 @@ pub(crate) fn render_view_once(
         depth: options.depth,
         label_property: options.label_property.clone(),
         detail_properties: options.detail_properties.clone(),
+        all_properties: options.all_properties,
         only: None,
     };
     let select = query_text(

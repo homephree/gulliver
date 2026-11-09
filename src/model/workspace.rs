@@ -413,6 +413,7 @@ impl Workspace {
             depth: raw.depth,
             label_property: None,
             detail_properties: Vec::new(),
+            all_properties: false,
             only: raw.only.clone(),
             viewpoint: None,
         };
@@ -1199,6 +1200,7 @@ fn resolve_selection(
         depth: raw.depth,
         label_property: raw.label_property,
         detail_properties: raw.detail_properties,
+        all_properties: raw.all_properties,
         only: raw.only,
         viewpoint: None,
     })
