@@ -69,3 +69,77 @@ mod tests {
         assert!(parse_entry("x:@").is_err());
     }
 }
+
+/// Deserializes a `schemas:` or `imports:` field written either as a list of entry strings (`["default:@phase", "b:@base", "@x"]`) or as a map
+/// from label to id (`{default: phase, b: base}`), which needs no `@` (a YAML value cannot start with one) and no `:@`. Both give the entry
+/// strings `parse_entry` reads, in the order written, so nothing downstream knows there are two forms.
+pub fn deserialize_entries<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::{MapAccess, SeqAccess, Visitor};
+    use std::fmt;
+
+    struct Entries;
+    impl<'de> Visitor<'de> for Entries {
+        type Value = Vec<String>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a list of `label:@id` entries, or a map from label to id")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(entry) = seq.next_element::<String>()? {
+                out.push(entry);
+            }
+            Ok(out)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some((label, id)) = map.next_entry::<String, String>()? {
+                // `{b: base}` and `{b: "@base"}` both mean `b:@base`.
+                out.push(format!("{label}:@{}", id.strip_prefix('@').unwrap_or(&id)));
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_any(Entries)
+}
+
+#[cfg(test)]
+mod entry_form_tests {
+    use super::*;
+
+    #[derive(serde::Deserialize)]
+    struct Holder {
+        #[serde(deserialize_with = "deserialize_entries")]
+        entries: Vec<String>,
+    }
+
+    fn parse(json: &str) -> Vec<String> {
+        serde_json::from_str::<Holder>(json).unwrap().entries
+    }
+
+    #[test]
+    fn a_list_and_a_map_give_the_same_entry_strings_in_the_order_written() {
+        assert_eq!(
+            parse(r#"{"entries": ["default:@phase", "b:@base", "@x"]}"#),
+            ["default:@phase", "b:@base", "@x"]
+        );
+        assert_eq!(
+            parse(r#"{"entries": {"default": "phase", "b": "base"}}"#),
+            ["default:@phase", "b:@base"]
+        );
+        assert_eq!(parse(r#"{"entries": {"b": "@base"}}"#), ["b:@base"]);
+        assert!(parse(r#"{"entries": []}"#).is_empty() && parse(r#"{"entries": {}}"#).is_empty());
+    }
+
+    #[test]
+    fn both_forms_are_read_back_by_parse_entry() {
+        for text in parse(r#"{"entries": {"default": "phase", "b": "base"}}"#) {
+            assert!(parse_entry(&text).is_ok(), "{text}");
+        }
+    }
+}

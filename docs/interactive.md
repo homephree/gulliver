@@ -24,7 +24,7 @@ point these at it.
 | `list [--ids]` | the library path's entries and every id found (`--ids`: just `kind id` lines) | `list` |
 | `doc [topic]` | built-in documentation | `doc` |
 
-A **target** is a file, a glob, or `@id` (see `gulliver doc library`).
+A **target** is a file, a glob, or an id: `@id`, or the bare word `id` when no file has that name (see `gulliver doc library`).
 `check` works out whether it is a schema or a model: the filename says it
 (`*.schema.*` is a schema, `*.model.*` a model — Turtle too); a file with
 neither infix is a schema if its YAML/JSON parses as one, else a model. An id

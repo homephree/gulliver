@@ -118,7 +118,10 @@ gulliver view @hospital --format mermaid
 gulliver schema @uaf-1-3 @archlang-lite             # several; one result each, separated by ---
 ```
 
-A file means the id it is a part of. `@id` needs the library to find it
+A file means the id it is a part of. A bare word that could only be an id (letters, digits, `_`, `-`) and names no file here is the id
+too: `gulliver view hospital` is `gulliver view @hospital`. `@id` is the explicit form and the way to force an id when a file of that
+name exists. (Quote `'@id'` in PowerShell, where a bare `@` starts a splat, and keep `@id` in a code span in GitHub text, where it
+is a user mention.) An id needs the library to find it
 (`--library`, a `gulliver.yaml`, or `GULLIVER_LIBRARY`); an id that is both a
 schema and a model needs `schema:@id` or `model:@id`. Quote globs so the shell
 doesn't expand them first (an expanded list of files works too as targets). That

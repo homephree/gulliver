@@ -68,7 +68,8 @@ authoritative for intent; this file is authoritative for how we build.
   because they're "validation."
 - **Models and schemas reach each other by id, never by path; an id is the
   union of its parts.** A `schemas:`/`imports:` entry is `"<label>:@<id>"`
-  (or `"@<id>"`, the label then being the id) — a *local name* for one
+  (or `"@<id>"`, quoted because YAML cannot start a value with `@`; the label then being the id), or the whole field a map `{label: id}`
+  (`entry::deserialize_entries`; both forms give the same entry strings) — a *local name* for one
   remote id, like `import abc as xyz`. The **library path**
   (`model::library`: `--library` flags, else a `gulliver.yaml` project file,
   else `GULLIVER_LIBRARY`; the named file itself is always on it, its directory
@@ -224,7 +225,7 @@ src/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
     files.rs               # FileCache (each file parsed once, by canonical path), Kind, kind-by-filename
     library.rs             # library path (entries, globs), Index of ids → parts, `list`
-    entry.rs               # parse `label:@id` / `@id` entries
+    entry.rs               # parse `label:@id` / `@id` entries; read the list or the map form
     viewpoint.rs           # ViewpointSource: a saved `view` selection (*.viewpoint.yaml)
     workspace.rs           # Workspace: open library, load ids (graph per part), resolved views, check, view
     standing.rs            # Standing: a workspace that follows the files (refresh, atomic load); `install` makes the REPL/MCP one ambient; `Lease` lends it to a command

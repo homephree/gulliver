@@ -47,7 +47,11 @@ pub struct ModelSource {
     /// `fhir`. A label maps to exactly one id. These schemas are also what
     /// the model is checked against. Resolved through the library path; see
     /// `dev_log/PHASE-9.md`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::model::entry::deserialize_entries"
+    )]
     pub schemas: Vec<String>,
     /// Derived from `schemas` by the workspace before compiling (never read
     /// from YAML): `label -> schema namespace`, and the label standing for
@@ -64,7 +68,11 @@ pub struct ModelSource {
     /// local name for that one id: `target: hosp:summary-service` reaches the
     /// import labelled `hosp`. Scope is explicit and not transitive. A bare
     /// reference means this model's own id (all its parts).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::model::entry::deserialize_entries"
+    )]
     pub imports: Vec<String>,
     /// Derived from `imports` by the workspace before compiling:
     /// `label -> that id's namespace`. `#[serde(skip)]` for the same reason

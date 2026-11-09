@@ -67,8 +67,8 @@ with the fields that do, never silently ignored. A bare `type:` needs a default 
 ```yaml
 id: <string>
 namespace: <IRI>                          # optional — derived from the id when left out
-schemas: [<default|label>:@<id>, ...]     # schemas this model is based on
-imports: [<label>:@<id> | @<id>, ...]     # optional, defaults to [] — other models to compose with
+schemas: [<default|label>:@<id>, ...]     # schemas this model is based on; or a map  {default: <id>, <label>: <id>}
+imports: [<label>:@<id> | "@<id>", ...]   # optional, defaults to [] — other models to compose with; or a map  {<label>: <id>}
 elements: [...]        # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 retract: [<id> | <label>:<id>, ...]   # optional, defaults to []
@@ -104,9 +104,25 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to []
   prefix, make them parts of one schema id. These schemas are also what
   `gulliver model` checks the model against.
 
+  **Two ways to write the list.** The entry strings above, or a map from label
+  to id, which needs no `@`:
+
+  ```yaml
+  schemas: {default: phase, links: phase-links}     # the same as [default:@phase, links:@phase-links]
+  imports: {base: hospital-baseline}                # the same as [base:@hospital-baseline]
+  ```
+
+  Both mean the same, keep the order written, and `describe`/`convert` write the
+  list form. A map has no way to say "the label is the id" (`@x`); write
+  `{x: x}`.
+
+  **Quote an entry that starts with `@`.** YAML reserves `@` at the start of a
+  value, so `imports: [@hospital]` does not parse. Write `["@hospital"]` (or
+  `[hospital:@hospital]`, or the map `{hospital: hospital}`).
+
 - **`imports`** — other *models*, by id, this model composes data from. Each
   entry is `"<label>:@<id>"`, or `"@<id>"` in which case the label is the
-  id (`[@hospital]` is `[hospital:@hospital]`). That model's elements and
+  id (`["@hospital"]` is `[hospital:@hospital]`; quoted, because YAML cannot start a value with `@`). That model's elements and
   relationships — and, in turn, what *it* imports — join this model's own
   view before checking: the same union a schema's import closure performs,
   applied to instances instead of vocabulary. This is what makes a change
@@ -264,7 +280,8 @@ elements:
   The key is a plain string rule, like `type:` and `links:`: a bare key uses the type's schema, `label:name`
   uses the schema that label names, and Gulliver never searches the schemas to work out which is meant. The
   label must be one of this model's `schemas:` labels (`default` included); another is reported at once,
-  naming the labels there are. Quote a qualified key in YAML (`"b:name"`). If you forget the label, `check`
+  naming the labels there are. Gulliver's parser reads `b:name:` unquoted (the colon is not followed by a space), so quoting is optional;
+  quote it if the file also goes through another YAML tool. If you forget the label, `check`
   says what it found instead: the element has a value for the same name in the wrong namespace.
 
 - **`references`** — a map from property name to a list of element ids, for a

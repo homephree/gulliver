@@ -18,7 +18,7 @@ and are checked the same way once loaded.
 ```yaml
 id: <string>
 namespace: <IRI>            # optional — derived from the id when left out
-imports: [<label>:@<id>]    # optional, defaults to [] — see "Referencing another schema"
+imports: [<label>:@<id>]    # optional, defaults to [] — see "Referencing another schema"; or a map  {<label>: <id>}
 package: <string>           # optional — the default `package` of this file's classes
 classes: [...]         # optional, defaults to []
 relationships: [...]   # optional, defaults to []
@@ -57,7 +57,9 @@ enums: [...]            # optional, defaults to []
   schema is compiled; `describe` still prints only what was authored.
 - **`imports`** — other schemas, by id, whose vocabulary this schema's own
   declarations may reference. Each entry is `"<label>:@<id>"`, or `"@<id>"`
-  in which case the label is the id. The label is *this file's own local
+  in which case the label is the id (quote it: YAML cannot start a value with
+  `@`). It may also be written as a map, `imports: {arch: archlang-epr}`, which
+  needs no `@`, with the same meaning. The label is *this file's own local
   name* for that schema — see below. Where `<id>` is found is the library
   path's business, not written here; a schema that imports something no file
   on the library declares is reported as such, naming who asked.

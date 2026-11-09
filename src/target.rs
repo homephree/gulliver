@@ -10,6 +10,7 @@
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::model::files::{self, Kind};
 use crate::model::standing::{self, Lease};
+use crate::model::turtle::is_valid_label;
 use crate::model::workspace::Workspace;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub enum Target {
 }
 
 impl Target {
+    /// What an argument names: `@id` or `kind:@id` (an id), a pattern with `*`/`?` (a glob), a bare word that is a valid id and no existing
+    /// file (an id: `acme` for `@acme`), or otherwise a file. `@` is only needed to force an id where a file of that name exists.
     pub fn parse(arg: &str) -> Target {
         // An IME or "smart" keyboard can turn `@` into the fullwidth `＠`
         // (U+FF20); it is never meant as part of a path.
@@ -52,6 +55,14 @@ impl Target {
         }
         if arg.contains(['*', '?']) && !Path::new(arg).exists() {
             return Target::Glob(arg.to_string());
+        }
+        // A bare word that could only be an id (letters, digits, `_`, `-`: no `/`, `.`, `*`, `:`) and names no file here is the id
+        // `@word`. `@id` stays the explicit form, and the way to say "an id, even though a file of that name exists".
+        if is_valid_label(arg) && !Path::new(arg).exists() {
+            return Target::Id {
+                kind: None,
+                id: arg.to_string(),
+            };
         }
         Target::File(PathBuf::from(arg))
     }
@@ -395,5 +406,22 @@ mod tests {
             Target::parse("a/b.model.yaml"),
             Target::File("a/b.model.yaml".into())
         );
+    }
+
+    #[test]
+    fn a_bare_word_that_could_only_be_an_id_is_an_id_unless_a_file_has_that_name() {
+        let expected = |id: &str| Target::Id {
+            kind: None,
+            id: id.into(),
+        };
+        assert_eq!(Target::parse("bowtie-asis"), expected("bowtie-asis"));
+        assert_eq!(Target::parse("acme_2"), expected("acme_2"));
+        // Anything with a path character, a dot or a colon is not a bare id.
+        for not_an_id in ["a/b", "acme.yaml", "./acme", "C:acme", "a b", ""] {
+            assert!(
+                !matches!(Target::parse(not_an_id), Target::Id { .. }),
+                "{not_an_id:?}"
+            );
+        }
     }
 }

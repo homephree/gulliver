@@ -35,7 +35,11 @@ pub struct SchemaSource {
     /// The label is this file's own local name for that id: `extends:
     /// arch:Node` reaches the entry labelled `arch`. Scope is explicit and
     /// not transitive; the check still sees the whole closure.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::model::entry::deserialize_entries"
+    )]
     pub imports: Vec<String>,
     /// Derived by the workspace before compiling (never read from YAML):
     /// `label -> namespace` for this schema's own declarations (the
