@@ -95,6 +95,11 @@ would like the same name can still be composed. Rules:
   scope" means you can *refer to* it, not that the rest is hidden.)
 - A label may not be this schema's own id, and `default` is reserved.
 
+
+**A subclass in another namespace.** A class that extends a class of an imported schema keeps its own
+namespace, and a *model* gives it the properties it inherits by writing those keys with the parent's
+label (`"b:name"`), not bare. See "Property keys" in [`yaml-model.md`](yaml-model.md).
+
 ## Qualified references
 
 Anywhere this doc says "names a class" (`extends`, a property `range`, a

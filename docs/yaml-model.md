@@ -243,6 +243,30 @@ elements:
   string (e.g. `count: ["3"]`, `opened: ["2019-04"]`) — `model check` parses
   it back and reports a violation if it doesn't parse as that type.
 
+- **Property keys: bare, or `label:name`.** A bare key (`name`) is a property of the element's own
+  type's schema, so it lands in that schema's namespace. A class that **extends a class of another
+  schema** also has the properties it inherits from that parent, and those belong to the *parent's*
+  namespace: the parent's shape looks for them there, so a bare key written under the subclass would
+  never satisfy it. Write such a key with the label this model gave the parent's schema in `schemas:`:
+
+  ```yaml
+  schemas: [default:@widgets, b:@base]        # Widget (in widgets) extends b:Thing (in base)
+  elements:
+    - id: w1
+      type: Widget
+      properties:
+        "b:name": ["Sprocket"]                # inherited from base, so it is written with base's label
+        colour: ["red"]                       # declared by Widget itself: bare
+      references:
+        ownedBy: [o1]                         # same rule for a reference key
+  ```
+
+  The key is a plain string rule, like `type:` and `links:`: a bare key uses the type's schema, `label:name`
+  uses the schema that label names, and Gulliver never searches the schemas to work out which is meant. The
+  label must be one of this model's `schemas:` labels (`default` included); another is reported at once,
+  naming the labels there are. Quote a qualified key in YAML (`"b:name"`). If you forget the label, `check`
+  says what it found instead: the element has a value for the same name in the wrong namespace.
+
 - **`references`** — a map from property name to a list of element ids, for a
   property whose schema `range` is a *class* (an element-valued property).
   A bare id is an element of this model; `label:id` is one from an import.

@@ -582,8 +582,9 @@ fn check_property_shape(
         && values.len() < min
     {
         diagnostics.push(Diagnostic::new(format!(
-            "{focus_label} has {} value(s) for {path_iri}, expected at least {min}",
-            values.len()
+            "{focus_label} has {} value(s) for {path_iri}, expected at least {min}{}",
+            values.len(),
+            same_name_in_another_namespace(store, model, focus_node, &path_iri)
         )));
     }
     if let Some(max) = count_constraint(store, shapes, property_shape, SH_MAX_COUNT)
@@ -1180,6 +1181,38 @@ fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<Stri
 /// an id, so a file) asserts each value, so a conflict between parts can be
 /// traced to the files that disagree. The workspace swaps each graph IRI for
 /// its file's path. Empty when nothing is found.
+/// A hint for a missing value: the element has a value under the same name but in another namespace. That is
+/// the signature of a property inherited from a schema other than the element's own type's, written without the
+/// label that says which schema (`label:name`), so it landed in the wrong namespace. Empty when there is none.
+fn same_name_in_another_namespace(
+    store: &Store,
+    view: &GraphView,
+    subject: &NamedOrBlankNode,
+    path_iri: &str,
+) -> String {
+    let local = |iri: &str| iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
+    let wanted = local(path_iri);
+    let mut found: Vec<String> = Vec::new();
+    for graph in view.graphs() {
+        for quad in store
+            .quads_for_pattern(Some(subject.as_ref()), None, None, Some(graph.into()))
+            .filter_map(Result::ok)
+        {
+            let predicate = quad.predicate.as_str().to_string();
+            if predicate != path_iri && local(&predicate) == wanted && !found.contains(&predicate) {
+                found.push(predicate);
+            }
+        }
+    }
+    if found.is_empty() {
+        return String::new();
+    }
+    format!(
+        "; it has a value for {} instead, which is a different property. If {path_iri} is inherited from another schema, write the key with that schema's label from `schemas:` (for example `label:{wanted}`)",
+        found.join(", ")
+    )
+}
+
 fn asserted_in(
     store: &Store,
     view: &GraphView,

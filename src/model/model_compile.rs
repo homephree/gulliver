@@ -101,11 +101,25 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
             }
         }
         for property_name in element.properties.keys().chain(element.references.keys()) {
-            if !is_valid_local_name(property_name) {
-                diagnostics.push(Diagnostic::new(format!(
+            // A key is a bare `name` (in the namespace of the element's own type) or `label:name`
+            // (in the namespace of the schema this model calls `label`): the way to write a property
+            // a class inherits from a schema other than its own. The same rule `links:` follows.
+            match property_name.split_once(':') {
+                None if is_valid_local_name(property_name) => {}
+                Some((label, name)) if is_valid_label(label) && is_valid_local_name(name) => {
+                    if !source.prefixes.contains_key(label) {
+                        let known: Vec<&str> = source.prefixes.keys().map(String::as_str).collect();
+                        diagnostics.push(Diagnostic::new(format!(
+                            "property name {property_name:?} on element {:?} uses the schema label {label:?}, which this model's `schemas:` does not declare (labels: {})",
+                            element.id,
+                            known.join(", ")
+                        )));
+                    }
+                }
+                _ => diagnostics.push(Diagnostic::new(format!(
                     "property name {property_name:?} on element {:?} is not a valid identifier",
                     element.id
-                )));
+                ))),
             }
         }
     }
@@ -275,7 +289,7 @@ fn emit_turtle(source: &ModelSource) -> String {
         // schema's shapes anyway, so no property of its would be checked
         // regardless.
         for (property_name, values) in &element.properties {
-            let predicate = resolved.property_predicate(property_name);
+            let predicate = element_predicate(property_name, &resolved, &source.prefixes);
             for value in values {
                 writeln!(
                     out,
@@ -286,7 +300,7 @@ fn emit_turtle(source: &ModelSource) -> String {
             }
         }
         for (property_name, targets) in &element.references {
-            let predicate = resolved.property_predicate(property_name);
+            let predicate = element_predicate(property_name, &resolved, &source.prefixes);
             for target in targets {
                 let target_ref = resolved_endpoint(target, &source.import_prefixes);
                 writeln!(out, "{subject} {predicate} {target_ref} .").unwrap();
@@ -361,6 +375,23 @@ impl ResolvedReference {
             PredicateBase::Prefixed(prefix) => format!("{prefix}:{property_name}"),
             PredicateBase::Placeholder(base) => format!("<{base}/{property_name}>"),
         }
+    }
+}
+
+/// The predicate for an element's property or reference key. A bare `name` lands in the namespace of the
+/// element's own type; `label:name` lands in the namespace of the schema this model calls `label`, so a
+/// subclass declared in one schema can be given a property its parent declares in another (the shape wants
+/// the parent's predicate, not the subclass's). Pure string work, like everything here: a label this model
+/// does not declare is reported by validation before this is reached.
+fn element_predicate(
+    key: &str,
+    resolved: &ResolvedReference,
+    prefixes: &BTreeMap<String, String>,
+) -> String {
+    match key.split_once(':') {
+        Some((label, name)) if prefixes.contains_key(label) => format!("{label}:{name}"),
+        Some((label, name)) => format!("<gulliver:unresolved-type/{label}:{name}>"),
+        None => resolved.property_predicate(key),
     }
 }
 
@@ -453,6 +484,47 @@ mod tests {
             elements: vec![],
             relationships: vec![],
             links: vec![],
+        }
+    }
+
+    fn element_with(property: &str) -> ElementSource {
+        ElementSource {
+            id: "w".to_string(),
+            type_name: "Widget".to_string(),
+            properties: [(property.to_string(), vec!["x".to_string()])]
+                .into_iter()
+                .collect(),
+            references: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_qualified_property_key_lands_in_the_namespace_of_that_label() {
+        let mut source = base_source();
+        source
+            .prefixes
+            .insert("b".to_string(), "https://example.org/base#".to_string());
+        source.elements = vec![element_with("b:name"), element_with("colour")];
+        source.elements[1].id = "v".to_string();
+        let turtle = compile_to_turtle(&source).expect("compiles");
+        assert!(turtle.contains(":w b:name \"x\""), "{turtle}");
+        assert!(turtle.contains(":v sch:colour \"x\""), "{turtle}");
+    }
+
+    #[test]
+    fn a_property_key_with_an_undeclared_label_or_a_bad_name_is_reported() {
+        for key in ["zz:name", "b:", ":name", "a:b:c", "b:na me"] {
+            let mut source = base_source();
+            source
+                .prefixes
+                .insert("b".to_string(), "https://example.org/base#".to_string());
+            source.elements = vec![element_with(key)];
+            let err = compile_to_turtle(&source).expect_err(key);
+            let text = format!("{err:?}");
+            assert!(
+                text.contains("does not declare") || text.contains("not a valid identifier"),
+                "{key}: {text}"
+            );
         }
     }
 

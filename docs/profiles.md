@@ -76,6 +76,11 @@ element can be referenced by many interfaces, and it has its own identity
 and its own tagged values. The first is right when the stereotype really is
 a subtype.
 
+> **A profile class that extends another schema's class** (`extends: b:Thing`) and its elements: the properties it inherits
+> belong to the parent's namespace, so an element writes them as `"b:name": [...]`, using the label its model gave the
+> parent's schema. A bare key lands in the profile's own namespace and does not satisfy the parent's required properties.
+> See "Property keys" in [`yaml-model.md`](yaml-model.md).
+
 ## Where rules live, and where bindings live
 
 This is the distinction that matters most, and it's easy to get backwards:
