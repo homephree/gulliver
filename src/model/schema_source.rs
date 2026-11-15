@@ -125,6 +125,10 @@ pub struct RelationshipSource {
     pub name: String,
     pub source: Vec<String>,
     pub target: Vec<String>,
+    /// Properties each relationship of this type may carry (a start date, a strength): the same
+    /// declaration as a class's, written on the relationship entry in a model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<PropertySource>,
     /// What this is, in prose — documentation only; compiled to `rdfs:comment`
     /// (`sh:description` on a property) and never checked.
     #[serde(default, skip_serializing_if = "Option::is_none")]

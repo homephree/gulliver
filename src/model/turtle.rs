@@ -19,7 +19,7 @@
 //! several parts union).
 
 use crate::diagnostic::Diagnostic;
-use crate::model::schema_source::SchemaSource;
+use crate::model::schema_source::{PropertySource, SchemaSource};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -107,30 +107,11 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
                 format!("class {:?} extends {parent:?}, which", class.name)
             });
         }
-        for property in &class.properties {
-            if !is_valid_local_name(&property.name) {
-                diagnostics.push(Diagnostic::new(format!(
-                    "property name {:?} on class {:?} is not a valid identifier",
-                    property.name, class.name
-                )));
-                continue;
-            }
-            if !is_builtin_range(&property.range) {
-                let (prefix, local) = split_qualified(&property.range, &source.default);
-                if !is_valid_label(prefix) || !is_valid_local_name(local) {
-                    diagnostics.push(Diagnostic::new(format!(
-                        "property {:?} on class {:?} has range {:?}, which is not a valid reference",
-                        property.name, class.name, property.range
-                    )));
-                }
-                // Whether the name exists is `check_schema`'s question, not ours:
-                // it may be declared in another part of this schema, or in an
-                // import — see the module doc comment.
-            }
-        }
+        check_properties(&class.properties, "class", &class.name, &source.default, &mut diagnostics);
     }
 
     for relationship in &source.relationships {
+        check_properties(&relationship.properties, "relationship", &relationship.name, &source.default, &mut diagnostics);
         if relationship.source.is_empty() {
             diagnostics.push(Diagnostic::new(format!(
                 "relationship {:?} has no source types",
@@ -256,28 +237,7 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
             .unwrap();
         }
         for property in &class.properties {
-            write!(
-                out,
-                " ;\n    sh:property [ sh:path {default}:{} ; {}",
-                property.name,
-                range_constraint(&property.range, &source.prefixes, default, enum_values)
-            )
-            .unwrap();
-            if property.required {
-                write!(out, " ; sh:minCount 1").unwrap();
-            }
-            if !property.multivalued {
-                write!(out, " ; sh:maxCount 1").unwrap();
-            }
-            if let Some(description) = &property.description {
-                write!(
-                    out,
-                    " ; sh:description {}",
-                    turtle_string_literal(description)
-                )
-                .unwrap();
-            }
-            write!(out, " ]").unwrap();
+            write_property_shape(&mut out, property, source, default, &enum_values);
         }
         writeln!(out, " .\n").unwrap();
     }
@@ -293,16 +253,76 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
             )
             .unwrap();
         }
-        writeln!(
+        write!(
             out,
-            "{this_rel}Shape a sh:NodeShape ;\n    sh:targetClass {this_rel} ;\n    sh:property [ sh:path gul:source ; sh:or ( {} ) ] ;\n    sh:property [ sh:path gul:target ; sh:or ( {} ) ] .\n",
+            "{this_rel}Shape a sh:NodeShape ;\n    sh:targetClass {this_rel} ;\n    sh:property [ sh:path gul:source ; sh:or ( {} ) ] ;\n    sh:property [ sh:path gul:target ; sh:or ( {} ) ]",
             endpoint_list(&relationship.source, &source.prefixes, default),
             endpoint_list(&relationship.target, &source.prefixes, default),
         )
         .unwrap();
+        for property in &relationship.properties {
+            write_property_shape(&mut out, property, source, default, &enum_values);
+        }
+        writeln!(out, " .\n").unwrap();
     }
 
     out
+}
+
+/// The shared checks on the properties declared on a class or a relationship type: a valid name, and a range that is
+/// a built-in or a valid reference (whether that name exists is `check_schema`'s question).
+fn check_properties(
+    properties: &[PropertySource],
+    owner_kind: &str,
+    owner: &str,
+    default: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for property in properties {
+        if !is_valid_local_name(&property.name) {
+            diagnostics.push(Diagnostic::new(format!(
+                "property name {:?} on {owner_kind} {owner:?} is not a valid identifier",
+                property.name
+            )));
+            continue;
+        }
+        if !is_builtin_range(&property.range) {
+            let (prefix, local) = split_qualified(&property.range, default);
+            if !is_valid_label(prefix) || !is_valid_local_name(local) {
+                diagnostics.push(Diagnostic::new(format!(
+                    "property {:?} on {owner_kind} {owner:?} has range {:?}, which is not a valid reference",
+                    property.name, property.range
+                )));
+            }
+        }
+    }
+}
+
+/// ` ;\n    sh:property [ sh:path … ]` for one declared property.
+fn write_property_shape(
+    out: &mut String,
+    property: &PropertySource,
+    source: &SchemaSource,
+    default: &str,
+    enum_values: &HashMap<&str, &[String]>,
+) {
+    write!(
+        out,
+        " ;\n    sh:property [ sh:path {default}:{} ; {}",
+        property.name,
+        range_constraint(&property.range, &source.prefixes, default, enum_values)
+    )
+    .unwrap();
+    if property.required {
+        write!(out, " ; sh:minCount 1").unwrap();
+    }
+    if !property.multivalued {
+        write!(out, " ; sh:maxCount 1").unwrap();
+    }
+    if let Some(description) = &property.description {
+        write!(out, " ; sh:description {}", turtle_string_literal(description)).unwrap();
+    }
+    write!(out, " ]").unwrap();
 }
 
 fn curie(prefix: &str, local: &str) -> String {
@@ -502,6 +522,7 @@ mod tests {
             name: "serving".to_string(),
             source: vec!["BusinessActor".to_string()],
             target: vec!["Capability".to_string()],
+            properties: vec![],
             description: None,
         }];
 
@@ -655,6 +676,7 @@ mod tests {
             name: "serving".to_string(),
             source: vec!["Nonexistent".to_string()],
             target: vec!["Capability".to_string()],
+            properties: vec![],
             description: None,
         }];
         assert!(compile_to_turtle(&source).is_ok());

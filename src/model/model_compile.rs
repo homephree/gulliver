@@ -100,31 +100,33 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
                 });
             }
         }
-        for property_name in element.properties.keys().chain(element.references.keys()) {
-            // A key is a bare `name` (in the namespace of the element's own type) or `label:name`
-            // (in the namespace of the schema this model calls `label`): the way to write a property
-            // a class inherits from a schema other than its own. The same rule `links:` follows.
-            match property_name.split_once(':') {
-                None if is_valid_local_name(property_name) => {}
-                Some((label, name)) if is_valid_label(label) && is_valid_local_name(name) => {
-                    if !source.prefixes.contains_key(label) {
-                        let known: Vec<&str> = source.prefixes.keys().map(String::as_str).collect();
-                        diagnostics.push(Diagnostic::new(format!(
-                            "property name {property_name:?} on element {:?} uses the schema label {label:?}, which this model's `schemas:` does not declare (labels: {})",
-                            element.id,
-                            known.join(", ")
-                        )));
-                    }
-                }
-                _ => diagnostics.push(Diagnostic::new(format!(
-                    "property name {property_name:?} on element {:?} is not a valid identifier",
-                    element.id
-                ))),
-            }
-        }
+        check_property_keys(
+            element.properties.keys().chain(element.references.keys()),
+            "element",
+            &element.id,
+            source,
+            &mut diagnostics,
+        );
     }
 
     for relationship in &source.relationships {
+        check_property_keys(
+            relationship.properties.keys().chain(relationship.references.keys()),
+            "relationship",
+            &relationship.id,
+            source,
+            &mut diagnostics,
+        );
+        for (property_name, targets) in &relationship.references {
+            for target in targets {
+                check_endpoint_is_safe(target, &mut diagnostics, || {
+                    format!(
+                        "reference {target:?} in {property_name:?} on relationship {:?}",
+                        relationship.id
+                    )
+                });
+            }
+        }
         if !is_valid_model_id(&relationship.id) {
             diagnostics.push(Diagnostic::new(format!(
                 "relationship id {:?} is not a valid identifier",
@@ -328,6 +330,19 @@ fn emit_turtle(source: &ModelSource) -> String {
             resolved.type_ref
         )
         .unwrap();
+        for (property_name, values) in &relationship.properties {
+            let predicate = element_predicate(property_name, &resolved, &source.prefixes);
+            for value in values {
+                writeln!(out, "{subject} {predicate} {} .", turtle_string_literal(value)).unwrap();
+            }
+        }
+        for (property_name, targets) in &relationship.references {
+            let predicate = element_predicate(property_name, &resolved, &source.prefixes);
+            for target in targets {
+                let target_ref = resolved_endpoint(target, &source.import_prefixes);
+                writeln!(out, "{subject} {predicate} {target_ref} .").unwrap();
+            }
+        }
     }
 
     for link in &source.links {
@@ -457,6 +472,35 @@ fn split_qualified<'a>(reference: &'a str, default: &'a str) -> (&'a str, &'a st
     }
 }
 
+/// A property key is a bare `name` (in the namespace of the owner's own type) or `label:name` (in the namespace of the
+/// schema this model calls `label`): the way to write a property a class inherits from a schema other than its own.
+/// The same rule `links:` follows. `owner_kind` is "element" or "relationship".
+fn check_property_keys<'a>(
+    keys: impl Iterator<Item = &'a String>,
+    owner_kind: &str,
+    owner: &str,
+    source: &ModelSource,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for property_name in keys {
+        match property_name.split_once(':') {
+            None if is_valid_local_name(property_name) => {}
+            Some((label, name)) if is_valid_label(label) && is_valid_local_name(name) => {
+                if !source.prefixes.contains_key(label) {
+                    let known: Vec<&str> = source.prefixes.keys().map(String::as_str).collect();
+                    diagnostics.push(Diagnostic::new(format!(
+                        "property name {property_name:?} on {owner_kind} {owner:?} uses the schema label {label:?}, which this model's `schemas:` does not declare (labels: {})",
+                        known.join(", ")
+                    )));
+                }
+            }
+            _ => diagnostics.push(Diagnostic::new(format!(
+                "property name {property_name:?} on {owner_kind} {owner:?} is not a valid identifier"
+            ))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,6 +596,8 @@ mod tests {
             type_name: "serving".to_string(),
             source: "actor1".to_string(),
             target: "cap1".to_string(),
+            properties: Default::default(),
+            references: Default::default(),
         }];
 
         let turtle = compile_to_turtle(&source).expect("should compile");
@@ -663,6 +709,8 @@ mod tests {
             type_name: "serving".to_string(),
             source: "e1".to_string(),
             target: "ghost".to_string(),
+            properties: Default::default(),
+            references: Default::default(),
         }];
         let turtle = compile_to_turtle(&source).expect("should still compile");
         assert!(turtle.contains("gul:target :ghost"));

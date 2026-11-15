@@ -164,4 +164,11 @@ pub struct RelationshipSource {
     pub source: String,
     /// Same resolution rule as `source` above.
     pub target: String,
+    /// Literal-valued properties of the relationship, as on an element (the schema declares them
+    /// on the relationship type).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub properties: BTreeMap<String, Vec<String>>,
+    /// Properties whose value is an element, as on an element.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub references: BTreeMap<String, Vec<String>>,
 }

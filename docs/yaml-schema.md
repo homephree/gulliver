@@ -199,6 +199,20 @@ relationships:
   relationship. Neither list may be empty. Listing more than one type means
   "any one of these" (compiled to a SHACL `sh:or` with one alternative per
   entry) — it is not a way to require several types simultaneously.
+- **`properties`** — optional. The properties a relationship of this type may carry, declared exactly as on a
+  class (`name`, `range`, `required`, `multivalued`, `description`). A relationship is a node with an
+  identity of its own, so this is where a link with attributes lives: when the link has a start date or a
+  strength, make it a relationship type with those properties. A link that is only a fact about its owner
+  stays a reference property.
+
+  ```yaml
+  relationships:
+    - name: employedBy
+      source: [Person]
+      target: [Org]
+      properties:
+        - {name: since, range: date, required: true}
+  ```
 
 ## Enumerations — `enums`
 

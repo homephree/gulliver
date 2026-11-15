@@ -327,9 +327,11 @@ relationships:
     type: serving
     source: summary-service
     target: ambulance-clinician
+    properties: {since: ["2019-04"]}      # optional; declared on the relationship type
 ```
 
-- **Only these fields**, as for elements: `id`, `type`, `source`, `target`.
+- **Only these fields**: `id`, `type`, `source`, `target`, and optionally `properties` and `references`, written exactly as on an element (see above). They
+  must be declared on the relationship type in the schema; the same checks apply (required, range, a bare key or `label:name`).
 - **`id`** — same identifier rule and uniqueness scope as an element's `id`.
 - **`type`** — a relationship-type name, bare or qualified, resolved exactly
   the same way as an element's `type`.
