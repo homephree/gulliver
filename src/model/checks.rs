@@ -272,6 +272,161 @@ pub struct ModelCheck {
     pub diagnostics: DiagnosticDocument,
 }
 
+/// Two checks on triples no shape targets:
+///
+/// * a relationship type written as a property (`references: {memberOf: [t1]}`) is a link, so its ends must be what the type's
+///   source and target say — unless the element's own class declares a property of that name, which then wins (and its own shape
+///   has already checked it);
+/// * a predicate in a schema's namespace that the element's class (with its ancestors) does not declare is reported as a warning,
+///   once per class and key, naming where the name is declared if it is. It is a warning because a Turtle model may carry
+///   what it likes.
+fn check_links_and_keys(
+    store: &Store,
+    model: &GraphView,
+    shapes: &GraphView,
+    instances: &[(String, String)],
+    relationship_types: &HashSet<String>,
+    diagnostics: &mut DiagnosticDocument,
+) {
+    let declared = slots_by_class(store, shapes, false);
+    let mut types_of: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (subject, type_iri) in instances {
+        types_of.entry(subject).or_default().push(type_iri);
+    }
+    let owns = |subject: &str, predicate: &str| {
+        types_of.get(subject).is_some_and(|types| {
+            types
+                .iter()
+                .any(|t| declared.get(*t).is_some_and(|slots| slots.contains(predicate)))
+        })
+    };
+
+    // Relationship types used as properties.
+    let mut descendants: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut sorted_types: Vec<&String> = relationship_types.iter().collect();
+    sorted_types.sort();
+    for relationship in sorted_types {
+        let pairs = model.pairs_for_predicate(store, relationship);
+        if pairs.is_empty() {
+            continue;
+        }
+        let (sources, targets) = relationship_endpoints(store, shapes, relationship);
+        let mut accepted_for = |classes: &[String]| -> HashSet<String> {
+            classes
+                .iter()
+                .flat_map(|class| {
+                    descendants
+                        .entry(class.clone())
+                        .or_insert_with(|| class_and_descendants(store, shapes, class))
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        let accepted_sources = accepted_for(&sources);
+        let accepted_targets = accepted_for(&targets);
+        let local = |iri: &str| iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
+        for (subject, object) in pairs {
+            let NamedOrBlankNode::NamedNode(subject_node) = &subject else {
+                continue;
+            };
+            let subject_iri = subject_node.as_str();
+            if owns(subject_iri, relationship) {
+                continue;
+            }
+            let wrong_source = !sources.is_empty()
+                && !types_of
+                    .get(subject_iri)
+                    .is_some_and(|types| types.iter().any(|t| accepted_sources.contains(*t)));
+            if wrong_source {
+                diagnostics.push(Diagnostic::new(format!(
+                    "{subject_iri} uses the relationship type {relationship} as a property, but it is not a {} (a source of {})",
+                    sources.iter().map(|c| local(c)).collect::<Vec<_>>().join(" or "),
+                    local(relationship)
+                )));
+            }
+            if !targets.is_empty() {
+                check_value_class(
+                    store,
+                    model,
+                    &object,
+                    &targets,
+                    &accepted_targets,
+                    relationship,
+                    subject_iri,
+                    diagnostics,
+                );
+            }
+        }
+    }
+
+    // Undeclared keys.
+    let mut namespaces: HashSet<String> = HashSet::new();
+    for iri in subjects_of_type(store, shapes, RDFS_CLASS)
+        .into_iter()
+        .chain(relationship_types.iter().cloned())
+    {
+        let end = iri.rfind(['#', '/']).map_or(0, |i| i + 1);
+        namespaces.insert(iri[..end].to_string());
+    }
+    let mut unknown: std::collections::BTreeMap<(String, String), Vec<String>> = Default::default();
+    for (subject, type_iri) in instances {
+        let subject_node = NamedOrBlankNode::NamedNode(nn(subject));
+        let mut predicates: HashSet<String> = HashSet::new();
+        for graph in model.graphs() {
+            for quad in store
+                .quads_for_pattern(Some(subject_node.as_ref()), None, None, Some(graph.into()))
+                .filter_map(Result::ok)
+            {
+                predicates.insert(quad.predicate.as_str().to_string());
+            }
+        }
+        let declared_here = declared.get(type_iri);
+        for predicate in predicates {
+            let end = predicate.rfind(['#', '/']).map_or(0, |i| i + 1);
+            if !namespaces.contains(&predicate[..end])
+                || declared_here.is_some_and(|slots| slots.contains(&predicate))
+                || owns(subject, &predicate)
+                || relationship_types.contains(&predicate)
+            {
+                continue;
+            }
+            unknown
+                .entry((type_iri.clone(), predicate))
+                .or_default()
+                .push(subject.clone());
+        }
+    }
+    for ((type_iri, predicate), mut subjects) in unknown {
+        subjects.sort();
+        subjects.dedup();
+        let local = |iri: &str| iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
+        let wanted = local(&predicate);
+        let mut elsewhere: Vec<String> = declared
+            .iter()
+            .filter(|(_, slots)| slots.iter().any(|slot| local(slot) == wanted))
+            .map(|(class, _)| local(class))
+            .collect();
+        elsewhere.sort();
+        elsewhere.dedup();
+        let hint = if elsewhere.is_empty() {
+            String::new()
+        } else {
+            format!(" (a property of {}; write it with that schema's label if that is what you meant)", elsewhere.join(", "))
+        };
+        let shown = subjects.iter().take(3).map(|s| local(s)).collect::<Vec<_>>().join(", ");
+        crate::diagnostic::warn(format!(
+            "{} {} of type {} {} {predicate}, which {} does not declare{hint}",
+            subjects.len(),
+            if subjects.len() == 1 { "element" } else { "elements" },
+            local(&type_iri),
+            if subjects.len() == 1 { "has" } else { "have" },
+            local(&type_iri),
+        ) + &format!(" (e.g. {shown})"));
+    }
+}
+
 /// Validates a model against a shapes view: every model instance's declared
 /// type must be a class or relationship type the shapes view declares, and
 /// every SHACL shape in that view is evaluated against the instances it
@@ -414,6 +569,8 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
         }
     }
 
+    check_links_and_keys(store, model, shapes, &instances, &all_relationship_types, &mut diagnostics);
+
     // Store iteration order is not stable between builds of the store; a report must be (the replay guarantee).
     diagnostics
         .diagnostics
@@ -450,12 +607,30 @@ pub(crate) fn reference_properties(store: &Store, shapes: &GraphView) -> HashSet
     out
 }
 
+/// Every predicate whose model triple links two elements: the element-valued properties, and the relationship types (a
+/// relationship type written as a property is a link just as a relationship node is).
+pub(crate) fn link_predicates(store: &Store, shapes: &GraphView) -> HashSet<String> {
+    let mut out = reference_properties(store, shapes);
+    out.extend(subjects_of_type(store, shapes, GUL_RELATIONSHIP_TYPE));
+    out
+}
+
 /// For each class, the properties its instances may hold **only one value of** (`sh:maxCount 1` on a shape that
 /// targets the class or one of its ancestors). This is what makes a slot clash: two values in a single-valued
 /// slot cannot both stand, so the later part wins (`dev_log/PHASE-13.md`, "Merge").
 pub(crate) fn single_valued_slots(
     store: &Store,
     shapes: &GraphView,
+) -> HashMap<String, HashSet<String>> {
+    slots_by_class(store, shapes, true)
+}
+
+/// For each class, every property its instances may hold: the `sh:path` of each property shape that targets the class or one of its
+/// ancestors. With `only_single`, just those with `sh:maxCount 1`.
+pub(crate) fn slots_by_class(
+    store: &Store,
+    shapes: &GraphView,
+    only_single: bool,
 ) -> HashMap<String, HashSet<String>> {
     let mut direct: HashMap<String, HashSet<String>> = HashMap::new();
     for shape in subjects_of_type(store, shapes, SH_NODE_SHAPE) {
@@ -471,7 +646,7 @@ pub(crate) fn single_valued_slots(
             let Some(node) = as_subject(&property_shape) else {
                 continue;
             };
-            if count_constraint(store, shapes, &node, SH_MAX_COUNT) != Some(1) {
+            if only_single && count_constraint(store, shapes, &node, SH_MAX_COUNT) != Some(1) {
                 continue;
             }
             for path in objects_for(store, shapes, &node, SH_PATH) {

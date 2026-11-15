@@ -17,7 +17,7 @@
 //! only for the already-filtered, already-small surviving node set.
 
 use crate::model::checks::{
-    GraphView, RDF_TYPE, class_and_descendants, nn, objects_for, reference_properties,
+    GraphView, RDF_TYPE, class_and_descendants, link_predicates, nn, objects_for, reference_properties,
     relationship_endpoints,
 };
 use oxigraph::model::{NamedOrBlankNode, Term};
@@ -270,7 +270,7 @@ pub fn extract(
     }
 
     // An element-valued property links two elements just as a relationship does.
-    let mut linked: Vec<String> = reference_properties(store, vocab).into_iter().collect();
+    let mut linked: Vec<String> = link_predicates(store, vocab).into_iter().collect();
     linked.sort();
     for property in linked {
         if let Some(allowed) = selection

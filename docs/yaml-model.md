@@ -298,6 +298,14 @@ elements:
       location: [calderdale-site]
   ```
 
+  A key may also name a **relationship type** (`references: {memberOf: [t1]}`), a
+  shorthand for a relationship that needs no node of its own. It is the same
+  direct triple, and `check` holds its ends to the type's `source` and `target`
+  (a property of that name on the element's own class wins). It can carry no
+  properties; for that, write the relationship under `relationships:`. A key
+  that is neither is reported by `check` as a warning (`N elements of type T
+  have <key>, which T does not declare`), once per type and key.
+
   It compiles to a direct triple (`:ward-7 default:location :calderdale-site`),
   so a query follows it with no relationship node, and `view` draws it as an edge
   labelled with the property name. `check` reports a target that doesn't exist,

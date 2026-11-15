@@ -237,7 +237,7 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
             .unwrap();
         }
         for property in &class.properties {
-            write_property_shape(&mut out, property, source, default, &enum_values);
+            write_property_shape(&mut out, property, source, default, enum_values);
         }
         writeln!(out, " .\n").unwrap();
     }
@@ -261,7 +261,7 @@ fn emit_turtle(source: &SchemaSource, enum_values: &HashMap<&str, &[String]>) ->
         )
         .unwrap();
         for property in &relationship.properties {
-            write_property_shape(&mut out, property, source, default, &enum_values);
+            write_property_shape(&mut out, property, source, default, enum_values);
         }
         writeln!(out, " .\n").unwrap();
     }

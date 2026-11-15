@@ -136,3 +136,4 @@ A property whose schema range is a class (`references:` in a model, see
 [`yaml-model.md`](yaml-model.md)) links two elements, so a view draws it as an edge
 between them, labelled with the property name, when both ends are drawn. A viewpoint
 can keep or drop such an edge by listing the property under `relationships:`.
+A relationship type written as a property (`references: {heldBy: [x]}`) is drawn the same way.
