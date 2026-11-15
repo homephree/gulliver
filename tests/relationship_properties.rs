@@ -82,3 +82,16 @@ fn a_bad_property_name_on_a_relationship_is_reported_with_the_relationship() {
     assert!(!checked.status.success());
     assert!(out(&checked).contains("on relationship \"e1\""), "{}", out(&checked));
 }
+
+#[test]
+fn view_draws_a_relationships_properties_on_its_edge_and_bundled_short_flags_work() {
+    let dir = project();
+    let plain = run(&dir, &["view", "ok.model.yaml", "--format", "mermaid"]);
+    assert!(!out(&plain).contains("since"), "{}", out(&plain));
+    for flags in [["-p"], ["-op"]] {
+        let drawn = run(&dir, &["view", "ok.model.yaml", "--format", "mermaid", flags[0]]);
+        assert!(out(&drawn).contains("employedBy\\nrole: Lead\\nsince: 2019-04"), "{}", out(&drawn));
+    }
+    let text = run(&dir, &["view", "ok.model.yaml", "--format", "text", "-po"]);
+    assert!(out(&text).contains("since:\n    - 2019-04"), "{}", out(&text));
+}

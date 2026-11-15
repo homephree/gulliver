@@ -56,7 +56,7 @@ Retractions (`retract:`) are honoured: a retracted element isn't drawn.
 | `--depth <n>` | with `--focus`, stop after `n` hops (cycles are fine) |
 | `--select <sparql>` / `--select-file <path>` | a SPARQL SELECT chooses which elements are drawn — see "Choosing elements with a query" below; `-` as the file reads standard input |
 | `--detail-property <name>` | (repeatable) show this property's values with each node: listed under it in `--format text` and `json`, and drawn inside the box in `dot`, `mermaid` and `html`, e.g. `description`, `source` |
-| `-p`, `--properties` | show **every** literal property of each element the same way (`name: value` lines in the box, a long line cut with an ellipsis). A box with many properties is big: combine with `--type` or `--focus` |
+| `-p`, `--properties` | show **every** literal property of each element the same way (`name: value` lines in the box, a long line cut with an ellipsis). A relationship's own literal properties are drawn on its edge, under the type name. A box with many properties is big: combine with `--type` or `--focus`. Short flags bundle: `-op` is `-o -p` (only the last may take a value, as in `-pt Person`) |
 | `--label-property <name>` | label each node with this property's value (e.g. `name`) instead of its id |
 | `--no-type` | leave off the `«Type»` line above each node's name |
 
@@ -72,7 +72,7 @@ model's default schema) or `prefix:Name` / `label:id`.
 - **text** (default) — nodes and edges as YAML, like every other read command.
   Always lists each element's type.
 - **json** — the same nodes and edges as `text`, as JSON, for a program that draws them (`gulliver-nb`'s interactive graph
-  reads this). Each node has `id` (a full IRI), `type_iri`, `label` and any `--detail-property` or `--properties` values; each edge has `id`,
+  reads this). Each node has `id` (a full IRI), `type_iri`, `label` and any `--detail-property` or `--properties` values; each edge has `id`, its `details` (a relationship's own properties, under `--properties`),
   `type_iri`, `source` and `target`.
 - **dot** — Graphviz. Pipe to `dot -Tsvg`.
 - **mermaid** — a `flowchart TD`; renders in GitHub/GitLab Markdown fences,

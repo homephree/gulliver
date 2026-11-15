@@ -156,6 +156,9 @@ pub struct ViewEdge {
     pub source: String,
     /// A kept node's `id`.
     pub target: String,
+    /// A relationship's own literal properties (`--properties`), drawn under its label.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub details: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -334,11 +337,20 @@ pub fn extract(
         .collect();
     let view_edges = edges
         .into_iter()
-        .map(|(id, type_iri, source, target)| ViewEdge {
-            id,
-            type_iri,
-            source,
-            target,
+        .map(|(id, type_iri, source, target)| {
+            // Only a relationship node has triples of its own; a reference edge's id is not a node.
+            let details = if selection.all_properties {
+                all_literals(store, data, &id).into_iter().collect()
+            } else {
+                Default::default()
+            };
+            ViewEdge {
+                id,
+                type_iri,
+                source,
+                target,
+                details,
+            }
         })
         .collect();
     ViewGraph {
@@ -487,6 +499,7 @@ pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) 
                 type_iri,
                 source,
                 target,
+                details: Default::default(),
             })
             .collect(),
     }
@@ -680,6 +693,7 @@ pub fn to_dot(graph: &ViewGraph, show_type: bool) -> String {
             dot_escape(&edge.source),
             dot_escape(&edge.target),
             dot_escape(short_name(&edge.type_iri))
+                + &detail_lines_of(&edge.details, dot_escape, "\\n")
         ));
     }
     out.push_str("}\n");
@@ -701,9 +715,17 @@ fn node_label(name: &str, type_name: &str, show_type: bool, line_break: &str) ->
 /// The lines drawn under a node's name for its details (`--properties`, `--detail-property`): one
 /// `name: value, value` line each, a long one cut with an ellipsis. Each arrives escaped by `escape`.
 fn detail_lines(node: &ViewNode, escape: fn(&str) -> String, line_break: &str) -> String {
+    detail_lines_of(&node.details, escape, line_break)
+}
+
+fn detail_lines_of(
+    details: &std::collections::BTreeMap<String, Vec<String>>,
+    escape: fn(&str) -> String,
+    line_break: &str,
+) -> String {
     const MAX: usize = 48;
     let mut out = String::new();
-    for (name, values) in &node.details {
+    for (name, values) in details {
         let mut line = format!("{name}: {}", values.join(", "));
         if line.chars().count() > MAX {
             line = line.chars().take(MAX - 1).collect::<String>() + "…";
@@ -742,10 +764,11 @@ pub fn to_mermaid(graph: &ViewGraph, show_type: bool) -> String {
         ));
     }
     for edge in &graph.edges {
+        let label = escape_mermaid(short_name(&edge.type_iri))
+            + &detail_lines_of(&edge.details, escape_mermaid, "\\n");
         out.push_str(&format!(
-            "    {} -->|{}| {}\n",
+            "    {} -->|\"{label}\"| {}\n",
             mermaid_id(&edge.source),
-            escape_mermaid(short_name(&edge.type_iri)),
             mermaid_id(&edge.target)
         ));
     }

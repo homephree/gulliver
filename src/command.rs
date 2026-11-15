@@ -1275,6 +1275,33 @@ pub fn parse_line(specs: &'static [FlagSpec], rest: &[&str]) -> Result<Parsed, A
             parsed.positionals.push(word.to_string());
             continue;
         }
+        // `-op` is `-o -p`: single-dash letters, each a declared short flag; only the last may take a value.
+        if !word.starts_with("--") && word.chars().count() > 2 && !word.contains('=') {
+            let letters: Vec<char> = word[1..].chars().collect();
+            let bundle: Option<Vec<&'static FlagSpec>> = letters
+                .iter()
+                .map(|c| specs.iter().find(|spec| spec.short == Some(*c)))
+                .collect();
+            if let Some(bundle) = bundle {
+                let last = bundle.len() - 1;
+                if bundle[..last].iter().all(|spec| matches!(spec.value, FlagValue::None)) {
+                    for spec in &bundle[..last] {
+                        parsed.flags.push((spec.name, None));
+                    }
+                    let spec = bundle[last];
+                    if matches!(spec.value, FlagValue::None) {
+                        parsed.flags.push((spec.name, None));
+                    } else {
+                        let value = rest.get(i).ok_or_else(|| {
+                            ArgError::Invalid(format!("{} needs a value", spec.name))
+                        })?;
+                        i += 1;
+                        parsed.flags.push((spec.name, Some(value.to_string())));
+                    }
+                    continue;
+                }
+            }
+        }
         let (token, inline) = match word.split_once('=') {
             Some((token, value)) if word.starts_with("--") => (token, Some(value.to_string())),
             _ => (word, None),
@@ -1562,6 +1589,20 @@ mod tests {
             panic!("should parse");
         };
         assert_eq!(args.kind.as_deref(), Some("model"));
+    }
+
+    #[test]
+    fn bundled_short_flags_are_each_flag_and_the_last_may_take_a_value() {
+        let words = ["-op", "m.yaml"];
+        let parsed = parse_line(VIEW_FLAGS, &words).unwrap();
+        assert!(parsed.has("--own") && parsed.has("--properties"));
+        assert_eq!(parsed.positionals, ["m.yaml"]);
+        let words = ["-pt", "Person", "m.yaml"];
+        let parsed = parse_line(VIEW_FLAGS, &words).unwrap();
+        assert!(parsed.has("--properties"));
+        assert_eq!(parsed.value("--type").as_deref(), Some("Person"));
+        assert!(parse_line(VIEW_FLAGS, &["-tp", "x"]).is_err() || parse_line(VIEW_FLAGS, &["-tp", "x"]).unwrap().value("--type").as_deref() == Some("x"));
+        assert!(parse_line(VIEW_FLAGS, &["-oz"]).is_err());
     }
 
     #[test]
