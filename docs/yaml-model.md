@@ -246,17 +246,23 @@ elements:
   resulting class is actually declared by some given schema is `model
   check`'s question, not compilation's — see "What gets checked, and when"
   below.
-- **`properties`** — a map from property name to a list of string values.
-  **Every property value is a list, even a single-valued property** —
-  `name: ["Some value"]`, not `name: "Some value"`. This keeps the on-disk
-  shape uniform regardless of a property's cardinality, and lets the
-  schema's own `sh:minCount`/`sh:maxCount` (from that property's declaration
-  — see [`yaml-schema.md`](yaml-schema.md)) be the one place cardinality is
-  enforced, checked when you run `model check`, not duplicated here.
+
+  **One type or several.** `type: Objective` or `type: [Objective, Need]`: the element is an
+  instance of each, every type's shape applies to it, and the first names the namespace its
+  bare property keys are in. At least one type must be concrete (an abstract class may be
+  there beside it, as a mixin). A view draws `«Need, Objective»` (types in name order, so a
+  drawing is the same every time) and `--type Need` keeps the element.
+- **`properties`** — a map from property name to a value or a list of values:
+  `name: Some value` and `name: ["Some value"]` are the same. Either way the schema's own
+  `sh:minCount`/`sh:maxCount` (from that property's declaration — see
+  [`yaml-schema.md`](yaml-schema.md)) is the one place cardinality is enforced, checked when
+  you run `check`, not here. The same holds for `references:` (`manager: bob` or
+  `manager: [bob]`). Gulliver writes the list form back out.
 
   **Values are always strings.** A property whose schema `range` is
   `integer`, `boolean`, `decimal`, `date` or `datetime` is still written as a
-  string (e.g. `count: ["3"]`, `opened: ["2019-04"]`) — `model check` parses
+  string (e.g. `count: ["3"]`, `opened: ["2019-04"]`; a bare `3` or `true` is read as that text,
+  but quote a number that must keep its written form, as `1.10` alone reads as `1.1`) — `model check` parses
   it back and reports a violation if it doesn't parse as that type.
 
 - **Property keys: bare, or `label:name`.** A bare key (`name`) is a property of the element's own

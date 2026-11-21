@@ -137,15 +137,18 @@ pub struct ElementSource {
     /// `model_compile::compile_to_turtle` — see that module's doc comment
     /// for what "resolved" means here (never rejected, always produces
     /// *some* IRI).
-    #[serde(rename = "type")]
-    pub type_name: String,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ///
+    /// One name, or a list of them (`type: [Objective, Need]`): the first is the element's primary type, which says whose
+    /// namespace its bare property keys are in; every one is an `rdf:type` of it.
+    #[serde(rename = "type", deserialize_with = "one_or_many", serialize_with = "serialize_types")]
+    pub types: Vec<String>,
+    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, Vec<String>>,
     /// Properties whose value is another element: property name -> ids (a bare id
     /// in this model, or `label:id` from an import). The schema declares such a
     /// property with a class as its `range`. Emitted as a direct triple to the
     /// element, not as a literal, so a query follows it without a relationship node.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
     pub references: BTreeMap<String, Vec<String>>,
 }
 
@@ -166,9 +169,77 @@ pub struct RelationshipSource {
     pub target: String,
     /// Literal-valued properties of the relationship, as on an element (the schema declares them
     /// on the relationship type).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, Vec<String>>,
     /// Properties whose value is an element, as on an element.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
     pub references: BTreeMap<String, Vec<String>>,
+}
+
+/// Accepts `"x"` or `["x", "y"]`.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Ok(OneOrMany::deserialize(d)?.into_vec())
+}
+
+/// A map whose values are each `"x"` or `["x", "y"]`: a property written with one value needs no brackets.
+fn values_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+    Ok(BTreeMap::<String, OneOrMany>::deserialize(d)?
+        .into_iter()
+        .map(|(key, values)| (key, values.into_vec()))
+        .collect())
+}
+
+/// One value or a list of them, each a scalar read as text (`7`, `true` and `2019-04` are all fine).
+struct OneOrMany(Vec<String>);
+
+impl OneOrMany {
+    fn into_vec(self) -> Vec<String> {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for OneOrMany {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{SeqAccess, Visitor};
+        struct Many;
+        impl<'de> Visitor<'de> for Many {
+            type Value = OneOrMany;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a value, or a list of values")
+            }
+            fn visit_str<E>(self, v: &str) -> Result<OneOrMany, E> {
+                Ok(OneOrMany(vec![v.to_string()]))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<OneOrMany, E> {
+                Ok(OneOrMany(vec![v.to_string()]))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<OneOrMany, E> {
+                Ok(OneOrMany(vec![v.to_string()]))
+            }
+            // A bare number keeps its shortest form (`1.10` reads as `1.1`); quote it to keep it as written.
+            fn visit_f64<E>(self, v: f64) -> Result<OneOrMany, E> {
+                Ok(OneOrMany(vec![v.to_string()]))
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<OneOrMany, E> {
+                Ok(OneOrMany(vec![v.to_string()]))
+            }
+            // The elements are read as text, so each keeps the form it was written in.
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<OneOrMany, A::Error> {
+                let mut out = Vec::new();
+                while let Some(value) = seq.next_element::<String>()? {
+                    out.push(value);
+                }
+                Ok(OneOrMany(out))
+            }
+        }
+        d.deserialize_any(Many)
+    }
+}
+
+/// One type is written as a plain name, several as a list.
+fn serialize_types<S: serde::Serializer>(types: &[String], s: S) -> Result<S::Ok, S::Error> {
+    match types {
+        [one] => s.serialize_str(one),
+        many => serde::Serialize::serialize(many, s),
+    }
 }

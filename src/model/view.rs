@@ -139,7 +139,11 @@ pub struct ViewNode {
     /// Full IRI — stable identity, unique even across the union of
     /// several graphs (a model's own parts and what it imports).
     pub id: String,
+    /// The node's first type (in IRI order, so a drawing is the same every time).
     pub type_iri: String,
+    /// Its other types, when it has several (`type: [A, B]` in a model), in IRI order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_types: Vec<String>,
     /// Display text: `label_property`'s value if requested and present,
     /// otherwise this node's own short (local) id.
     pub label: String,
@@ -185,7 +189,19 @@ pub fn extract(
     // (first occurrence), so nothing here sorts or buffers to order, and a lazy or paged reader could follow.
     let relationship_source = pair_map(&sources);
     let relationship_target = pair_map(&targets);
-    let typed_map = pair_map(&typed);
+    // An element may have several types; they are kept in IRI order so what is drawn does not depend on the store's order.
+    let mut typed_map: HashMap<String, Vec<String>> = HashMap::new();
+    for (subject, object) in &typed {
+        if let (NamedOrBlankNode::NamedNode(subject), Term::NamedNode(object)) = (subject, object) {
+            let types = typed_map.entry(subject.as_str().to_string()).or_default();
+            if !types.iter().any(|t| t == object.as_str()) {
+                types.push(object.as_str().to_string());
+            }
+        }
+    }
+    for types in typed_map.values_mut() {
+        types.sort();
+    }
 
     let allowed_types: Option<HashSet<String>> = if selection.type_iris.is_empty() {
         None
@@ -198,13 +214,13 @@ pub fn extract(
     };
 
     let mut node_order: Vec<String> = Vec::new();
-    let mut nodes: HashMap<String, String> = HashMap::new();
+    let mut nodes: HashMap<String, Vec<String>> = HashMap::new();
     for (subject, _) in &typed {
         let NamedOrBlankNode::NamedNode(subject) = subject else {
             continue;
         };
         let id = subject.as_str();
-        let Some(type_iri) = typed_map.get(id) else {
+        let Some(types) = typed_map.get(id) else {
             continue;
         };
         if nodes.contains_key(id)
@@ -214,12 +230,12 @@ pub fn extract(
             continue;
         }
         if let Some(allowed) = &allowed_types
-            && !allowed.contains(type_iri)
+            && !types.iter().any(|t| allowed.contains(t))
         {
             continue;
         }
         if let Some(allowed) = selection.viewpoint.as_ref().and_then(|v| v.types.as_ref())
-            && !allowed.contains(type_iri)
+            && !types.iter().any(|t| allowed.contains(t))
         {
             continue;
         }
@@ -229,7 +245,7 @@ pub fn extract(
             continue;
         }
         node_order.push(id.to_string());
-        nodes.insert(id.to_string(), type_iri.clone());
+        nodes.insert(id.to_string(), types.clone());
     }
 
     let mut edges: Vec<(String, String, String, String)> = Vec::new();
@@ -250,7 +266,7 @@ pub fn extract(
         if !nodes.contains_key(source) || !nodes.contains_key(target) {
             continue;
         }
-        let Some(type_iri) = typed_map.get(id) else {
+        let Some(type_iri) = typed_map.get(id).and_then(|types| types.first()) else {
             continue;
         };
         if let Some(allowed) = selection
@@ -307,8 +323,10 @@ pub fn extract(
 
     let view_nodes = node_order
         .into_iter()
-        .filter_map(|id| nodes.remove(&id).map(|type_iri| (id, type_iri)))
-        .map(|(id, type_iri)| {
+        .filter_map(|id| nodes.remove(&id).map(|types| (id, types)))
+        .map(|(id, mut types)| {
+            let type_iri = types.remove(0);
+            let also_types = types;
             let label = selection
                 .label_property
                 .as_deref()
@@ -330,6 +348,7 @@ pub fn extract(
             ViewNode {
                 id,
                 type_iri,
+                also_types,
                 label,
                 details,
             }
@@ -485,6 +504,7 @@ pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) 
             label: short_name(&id).to_string(),
             id,
             type_iri,
+            also_types: Vec::new(),
             details: Default::default(),
         })
         .collect();
@@ -533,8 +553,8 @@ fn pair_map(pairs: &[(NamedOrBlankNode, Term)]) -> HashMap<String, String> {
 /// best-effort, matching how a dangling reference elsewhere in Gulliver
 /// is reported downstream (here: it just contributes nothing) rather
 /// than rejected up front.
-fn reachable(
-    nodes: &HashMap<String, String>,
+fn reachable<T>(
+    nodes: &HashMap<String, T>,
     edges: &[(String, String, String, String)],
     focus: &[String],
     depth: Option<usize>,
@@ -677,7 +697,7 @@ pub fn to_dot(graph: &ViewGraph, show_type: bool) -> String {
         // into a literal backslash-n.
         let label = node_label(
             &dot_escape(&node.label),
-            &dot_escape(short_name(&node.type_iri)),
+            &dot_escape(&type_names(node)),
             show_type,
             "\\n",
         );
@@ -710,6 +730,15 @@ fn node_label(name: &str, type_name: &str, show_type: bool, line_break: &str) ->
     } else {
         name.to_string()
     }
+}
+
+/// A node's type names as drawn: `Objective` or, for an element of several types, `Need, Objective`.
+fn type_names(node: &ViewNode) -> String {
+    std::iter::once(&node.type_iri)
+        .chain(&node.also_types)
+        .map(|iri| short_name(iri))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The lines drawn under a node's name for its details (`--properties`, `--detail-property`): one
@@ -757,7 +786,7 @@ pub fn to_mermaid(graph: &ViewGraph, show_type: bool) -> String {
             mermaid_id(&node.id),
             node_label(
                 &escape_mermaid(&node.label),
-                &escape_mermaid(short_name(&node.type_iri)),
+                &escape_mermaid(&type_names(node)),
                 show_type,
                 "\\n"
             ) + &detail_lines(node, escape_mermaid, "\\n")
@@ -1084,6 +1113,7 @@ mod tests {
             nodes: vec![ViewNode {
                 id: "https://x#a".to_string(),
                 type_iri: "https://s#Thing".to_string(),
+                also_types: vec![],
                 label: "say \"hi\"".to_string(),
                 details: Default::default(),
             }],

@@ -478,8 +478,15 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
             _ => None,
         })
         .collect();
+    // An element of several types may carry an abstract one (a mixin): only an element with no concrete type is wrong.
+    let mut has_concrete_type: HashSet<&str> = HashSet::new();
     for (subject, type_iri) in &instances {
-        if abstract_classes.contains(type_iri) {
+        if !abstract_classes.contains(type_iri) {
+            has_concrete_type.insert(subject);
+        }
+    }
+    for (subject, type_iri) in &instances {
+        if abstract_classes.contains(type_iri) && !has_concrete_type.contains(subject.as_str()) {
             let local = |iri: &str| iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
             let mut concrete: Vec<String> = class_and_descendants(store, shapes, type_iri)
                 .into_iter()

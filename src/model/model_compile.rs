@@ -84,12 +84,14 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
         if !ids.insert(element.id.as_str()) {
             diagnostics.push(Diagnostic::new(format!("duplicate id: {}", element.id)));
         }
-        check_reference_is_safe(
-            &element.type_name,
-            &source.default,
-            &mut diagnostics,
-            || format!("type {:?} on element {:?}", element.type_name, element.id),
-        );
+        if element.types.is_empty() {
+            diagnostics.push(Diagnostic::new(format!("element {:?} has no type", element.id)));
+        }
+        for type_name in &element.types {
+            check_reference_is_safe(type_name, &source.default, &mut diagnostics, || {
+                format!("type {type_name:?} on element {:?}", element.id)
+            });
+        }
         for (property_name, targets) in &element.references {
             for target in targets {
                 check_endpoint_is_safe(target, &mut diagnostics, || {
@@ -279,8 +281,14 @@ fn emit_turtle(source: &ModelSource) -> String {
 
     for element in &source.elements {
         let subject = format!(":{}", element.id);
-        let resolved = resolved_reference(&element.type_name, &source.prefixes, &source.default);
-        writeln!(out, "{subject} a {} .", resolved.type_ref).unwrap();
+        let primary = element.types.first().map_or("", String::as_str);
+        let resolved = resolved_reference(primary, &source.prefixes, &source.default);
+        let type_refs: Vec<String> = element
+            .types
+            .iter()
+            .map(|t| resolved_reference(t, &source.prefixes, &source.default).type_ref)
+            .collect();
+        writeln!(out, "{subject} a {} .", type_refs.join(", ")).unwrap();
 
         // Property predicates live in the *class's* own prefix, not the
         // model's — they must match the exact IRI the schema's `sh:path`
@@ -534,7 +542,7 @@ mod tests {
     fn element_with(property: &str) -> ElementSource {
         ElementSource {
             id: "w".to_string(),
-            type_name: "Widget".to_string(),
+            types: vec!["Widget".to_string()],
             properties: [(property.to_string(), vec!["x".to_string()])]
                 .into_iter()
                 .collect(),
@@ -578,7 +586,7 @@ mod tests {
         source.elements = vec![
             ElementSource {
                 id: "cap1".to_string(),
-                type_name: "Capability".to_string(),
+                types: vec!["Capability".to_string()],
                 properties: [("name".to_string(), vec!["Do the thing".to_string()])]
                     .into_iter()
                     .collect(),
@@ -586,7 +594,7 @@ mod tests {
             },
             ElementSource {
                 id: "actor1".to_string(),
-                type_name: "BusinessActor".to_string(),
+                types: vec!["BusinessActor".to_string()],
                 properties: Default::default(),
                 references: Default::default(),
             },
@@ -622,7 +630,7 @@ mod tests {
         source.namespace = String::new();
         source.elements = vec![ElementSource {
             id: "e1".to_string(),
-            type_name: "Capability".to_string(),
+            types: vec!["Capability".to_string()],
             properties: Default::default(),
             references: Default::default(),
         }];
@@ -641,7 +649,7 @@ mod tests {
             .insert("fhir".to_string(), "https://example.org/fhir#".to_string());
         source.elements = vec![ElementSource {
             id: "patient1".to_string(),
-            type_name: "fhir:Patient".to_string(),
+            types: vec!["fhir:Patient".to_string()],
             properties: Default::default(),
             references: Default::default(),
         }];
@@ -656,7 +664,7 @@ mod tests {
         let mut source = base_source();
         source.elements = vec![ElementSource {
             id: "e1".to_string(),
-            type_name: "ghost:Nonexistent".to_string(),
+            types: vec!["ghost:Nonexistent".to_string()],
             properties: Default::default(),
             references: Default::default(),
         }];
@@ -675,13 +683,13 @@ mod tests {
         source.elements = vec![
             ElementSource {
                 id: "x".to_string(),
-                type_name: "Capability".to_string(),
+                types: vec!["Capability".to_string()],
                 properties: Default::default(),
                 references: Default::default(),
             },
             ElementSource {
                 id: "x".to_string(),
-                type_name: "Capability".to_string(),
+                types: vec!["Capability".to_string()],
                 properties: Default::default(),
                 references: Default::default(),
             },
@@ -700,7 +708,7 @@ mod tests {
         let mut source = base_source();
         source.elements = vec![ElementSource {
             id: "e1".to_string(),
-            type_name: "Capability".to_string(),
+            types: vec!["Capability".to_string()],
             properties: Default::default(),
             references: Default::default(),
         }];
@@ -721,7 +729,7 @@ mod tests {
         let mut source = base_source();
         source.elements = vec![ElementSource {
             id: "e1".to_string(),
-            type_name: "not a valid name".to_string(),
+            types: vec!["not a valid name".to_string()],
             properties: Default::default(),
             references: Default::default(),
         }];

@@ -47,7 +47,8 @@ Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
     core, `docs/profiles.md`: a stereotype's inherited `name` resolved to the profile's
     namespace and the core's required `name` went unfound). Workaround meanwhile: give the
     profile the core's namespace
-18. Several types per element — later, not designed. `type:` may be a list. The checker
+18. Several types per element — built (0.14.3): `type: [A, B]`, one `rdf:type` each; an abstract type may sit beside a concrete one; `view` draws `«A, B»`.
+    (Original note, kept for the reasoning:) `type:` may be a list. The checker
     already applies every type's shape to a node with several types (checked with a Turtle
     model); what is missing is the YAML spelling, the rule for abstract classes (an abstract
     mixin cannot be an element's type today), and how `view` draws more than one type. May

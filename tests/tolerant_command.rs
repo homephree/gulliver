@@ -19,7 +19,7 @@ fn project() -> String {
     write_in(
         &dir,
         "broken.model.yaml",
-        "id: m\nelements:\n  - {id: z, type: Thing, properties: {name: \"scalar\"}}\n",
+        "id: m\nelements:\n  - {id: z, type: Thing, nope: 1}\n",
     );
     dir.to_string_lossy().into_owned()
 }
