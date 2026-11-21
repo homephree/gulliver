@@ -1,3 +1,7 @@
+# Example of design: an ArchiMate/FHIR vertical slice
+
+*An early illustration (before Phase 1) of how packages, a configuration and a compiled operational model fit together. The metamodel names are examples; Gulliver itself ships no ArchiMate or FHIR schema (see `PHASE-9.md`).*
+
 Here is a deliberately small Gulliver vertical slice. The key distinction is that Gulliver would not “simulate ArchiMate” directly. It resolves an architecture configuration and compiles the operationally relevant parts into a simulation model.
 
 ## 1. Metamodel packages

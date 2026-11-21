@@ -1,6 +1,6 @@
 # The incremental workspace — a cache that replays from files
 
-**A design note. Nothing here is built, and nothing is decided until the user says so.** Written 2026-11-07. It supersedes the
+**A design note, written 2026-11-07 before the code. Built as Phase 13 (0.13.0): see `PHASE-13.md` for what was built and what stayed deferred.** It supersedes the
 "stateless readers" decision of roadmap item 7 in one precise way, and it is the foundation for `Notebook.md`.
 
 ## The principle

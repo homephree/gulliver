@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
+Status as of 0.14.4 (2026-11-21). `CLAUDE.md` carries the same list in brief.
 
 1. Initial hello-world CLI — done (`PHASE-1.md`)
 2. Read a simple schema — done (`PHASE-2.md`)
@@ -57,11 +57,11 @@ Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
 
 19. A default `package` for a schema file — done (`PHASE-12.md`, 0.12.0)
 
-20. The incremental workspace — planned (`PHASE-13.md`; design record `Incremental.md`, notebook layer `Notebook.md`,
+20. The incremental workspace — built (0.13.0; `PHASE-13.md`; design record `Incremental.md`, notebook layer `Notebook.md`,
     outline of a web workbench `Workbench.md`): a change is a file; library order is the history; one resolved graph per id
     (merge = triple union, later wins on a same-named single-valued slot; retract as today); a long-lived workspace with an
     idempotent `load`, early cutoff and a replay guarantee; removes `GraphView`, the per-query copy and the per-command
-    `--library`/`--schema` flags. Reverses item 7 in one precise way. Step 0 (canonical dump and replay harness) under way
+    `--library`/`--schema` flags. Reverses item 7 in one precise way. The incremental rebuild stays deferred until measured
 
 21. Link modelling — 0.14.x (November 2026). Built: relationship properties (0.14.0: a relationship type declares `properties:`, a
     relationship carries `properties:`/`references:`, the type's shape checks them); relationship properties drawn on the view edge

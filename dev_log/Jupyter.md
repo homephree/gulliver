@@ -1,6 +1,6 @@
 # Gulliver in Jupyter: the plan
 
-**A plan; nothing in it is built except J0, and nothing is decided until the user says so.** Written 2026-11-08, after Phase 13 (0.13.0).
+**A plan, written 2026-11-08.** Status (2026-11-21): the Python package exists as the separate `gulliver-nb` repository (see its changelog for what is built); the remote deployment section is untested and unbuilt. Written 2026-11-08, after Phase 13 (0.13.0).
 It replaces the "Order of work" in `Notebook.md` (which stays as the record of the compile-once idea) and builds on `PHASE-13.md`.
 
 ## What is wanted

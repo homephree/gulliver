@@ -1,6 +1,6 @@
 # Phase 2 — Read a Simple Schema
 
-**Roadmap item 2.** Design doc only — no code yet.
+**Roadmap item 2.** Done. This is the decision record: Option 2 (RDF/SHACL) was chosen and built; `RDF wrapping design.md` is the resulting architecture.
 
 **Decision (2026-08): Option 2 is chosen** — Gulliver wraps an RDF toolset
 (oxigraph + SHACL) behind its own wrappers, rather than defining a native Rust

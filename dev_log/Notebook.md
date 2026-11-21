@@ -1,6 +1,6 @@
 # Gulliver in a notebook — an outline design (second version)
 
-**Outline only; nothing is built, nothing is decided until the user says so.** Written 2026-11-07. It replaces the first version, which
+**An outline, written 2026-11-07. Superseded by `Jupyter.md`**, which replaces its order of work (this file stays as the record of the compile-once idea); the Python package it describes now exists as `gulliver-nb`. Written 2026-11-07. It replaces the first version, which
 wrongly gave Gulliver a shorthand parser and a pending-edit session. The corrections, from the user:
 
 - The shorthand is **for the LLM, not for Gulliver**: English-like skills that the LLM *compiles* into proper Gulliver calls, which may be

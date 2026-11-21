@@ -1,6 +1,6 @@
 # The workbench — an outline design
 
-**Outline only. Nothing here is built, and nothing is decided until the user says so.** Written 2026-11-05 after iterating the PHASe
+**An early outline (2026-11-05), not built as written.** The notebook route in `Jupyter.md` took its place; the spike's lessons (section "P0") still apply. Written 2026-11-05 after iterating the PHASe
 schema (a separate repository) and finding that the bottleneck is the loop, not any one command.
 
 ## The problem

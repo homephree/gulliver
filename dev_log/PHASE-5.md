@@ -1,6 +1,6 @@
 # Phase 5 — Compose Models with `add` (and Retraction)
 
-**Roadmap item 5.** Design doc only — no code yet.
+**Roadmap item 5.** Done. This is the design record, written before the code; `CLAUDE.md` says what is true of the code now.
 
 Phase 3–4 gave a model's `imports:` a narrow job: a **presence check**. It
 verifies every declared schema id — and everything it transitively imports —

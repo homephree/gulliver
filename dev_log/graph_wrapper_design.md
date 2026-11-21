@@ -1,3 +1,7 @@
+# Graph wrapper: hints on using an RDF library
+
+*An early note, kept for the reasoning. The decision it fed is `PHASE-2.md`; the architecture is `RDF wrapping design.md`.*
+
 Another #LLM provides these hints to use RDF libraries as an abstraction of model elements. The advantage of doing this is that I don't have to write my own inquiry language and quite a lot of views and transformations will be available by libraries.
 
 This is its advice:

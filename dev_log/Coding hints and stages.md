@@ -1,3 +1,7 @@
+# Coding hints and stages
+
+*An early note (before Phase 1): the intended implementation order and dependency set. The code and `CLAUDE.md` are current; this is the starting plan.*
+
 Build Gulliver first as a **schema-driven model compiler and checker**, leaving scenarios and simulation until the semantic core is trustworthy.
 
 ## Minimal dependencies
