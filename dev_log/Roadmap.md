@@ -63,6 +63,32 @@ Status as of Phase 9 and viewpoints. `CLAUDE.md` carries the same list in brief.
     idempotent `load`, early cutoff and a replay guarantee; removes `GraphView`, the per-query copy and the per-command
     `--library`/`--schema` flags. Reverses item 7 in one precise way. Step 0 (canonical dump and replay harness) under way
 
+21. Link modelling — 0.14.x (November 2026). Built: relationship properties (0.14.0: a relationship type declares `properties:`, a
+    relationship carries `properties:`/`references:`, the type's shape checks them); relationship properties drawn on the view edge
+    under `-p` (0.14.1); a relationship type written as a property (`references: {memberOf: [t1]}`) is a link — drawn by `view`, its
+    ends checked, an undeclared key a warning (0.14.2); `type`/`properties`/`references` accept one value or a list, and several types
+    per element (0.14.3, item 18); `@` ids take wildcards (0.14.4). The decisions behind them: a class property with a class range is
+    sugar for a named relationship type; storage stays direct triples for references and relationship types and a node for a
+    relationship that needs an identity or properties (`RDF wrapping design.md`). Still open, none urgent:
+    - **Shortcut triple.** Every explicit relationship also emits `source type target`, so the direct form is always queryable and
+      a query written for one shape stops missing the other. The node stays the source of truth.
+    - **Schema `references:`.** Whether a schema should split `properties:` into `properties:` and `references:` to match a model.
+      Recommended against (one list, the range says which); the user floated it, undecided.
+    - **Undeclared keys as errors.** A warning today; a `--strict`-style switch to make it fail.
+    - **Validation on `view`/`query`/`describe`.** They read a model without checking it. Either a warning line when the target fails
+      `check`, or an opt-in `--check`.
+    - **`view --serve` detail pages.** Click a node or edge for a page of its type, properties, neighbours and (for a relationship)
+      its ends. Render the pages with the diagram into the shared state so the server never touches the store; a delegated click
+      handler on the SVG (Mermaid's own `click` is off at its default security level); a `/node?id=` route. About 250 lines.
+      Linking to the IRI itself waits for a resolver.
+    - **`-p` and references.** References are drawn as edges, so `-p` does not list them; one flag could list them too.
+    - **`build_view_graph` without intermediate collections.** Iterate and borrow `&str` instead of building maps and `String`s;
+      the lookups by id stay (the store is not an index by id for this purpose).
+    - **Order-sensitive `%view` flags.** Reported, not reproduced; needs an example that fails.
+    - **Bare numbers.** A single unquoted `1.10` reads as `1.1`; only lists and quoted values keep the written form.
+    - **`view` of a wildcard.** `@acme-*` names several ids; `view` and `query` take one and say how many matched. Drawing the union
+      is the natural reading for `view`.
+
 Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a
 separate repository (see `PHASE-9.md`, "Related decisions").
