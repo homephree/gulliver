@@ -181,15 +181,24 @@ fn properties_lists_every_literal_and_draws_them_inside_the_node() {
         format,
         ..ViewOptions::default()
     };
-    let text = run_view_command(&fixture("epr-fhir-exchange.model.yaml"), &options(ViewFormat::Text)).unwrap();
+    let text = run_view_command(
+        &fixture("epr-fhir-exchange.model.yaml"),
+        &options(ViewFormat::Text),
+    )
+    .unwrap();
     assert!(text.contains("Electronic Patient Record"), "{text}");
     for format in [ViewFormat::Mermaid, ViewFormat::Dot] {
-        let drawn = run_view_command(&fixture("epr-fhir-exchange.model.yaml"), &options(format)).unwrap();
+        let drawn =
+            run_view_command(&fixture("epr-fhir-exchange.model.yaml"), &options(format)).unwrap();
         assert!(drawn.contains("name: Electronic Patient Record"), "{drawn}");
     }
     let plain = run_view_command(
         &fixture("epr-fhir-exchange.model.yaml"),
-        &ViewOptions { library: fx(), format: ViewFormat::Mermaid, ..ViewOptions::default() },
+        &ViewOptions {
+            library: fx(),
+            format: ViewFormat::Mermaid,
+            ..ViewOptions::default()
+        },
     )
     .unwrap();
     assert!(!plain.contains("name:"), "{plain}");

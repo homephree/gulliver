@@ -30,17 +30,34 @@ fn text(bytes: &[u8]) -> String {
 fn project(elements: &str) -> std::path::PathBuf {
     let dir = scratch();
     write_in(&dir, "two.schema.yaml", SCHEMA);
-    write_in(&dir, "m.model.yaml", &format!("id: m\nschemas: [default:@two]\nelements:\n{elements}"));
+    write_in(
+        &dir,
+        "m.model.yaml",
+        &format!("id: m\nschemas: [default:@two]\nelements:\n{elements}"),
+    );
     dir
 }
 
 #[test]
 fn a_single_value_needs_no_brackets() {
-    let one = project("  - {id: a, type: Objective, properties: {goal: G}, references: {owner: b}}\n  - {id: b, type: Objective}\n");
-    let list = project("  - {id: a, type: Objective, properties: {goal: [G]}, references: {owner: [b]}}\n  - {id: b, type: Objective}\n");
-    let (one, list) = (run(&one, &["convert", "model", "@m", "--to", "ttl"]), run(&list, &["convert", "model", "@m", "--to", "ttl"]));
+    let one = project(
+        "  - {id: a, type: Objective, properties: {goal: G}, references: {owner: b}}\n  - {id: b, type: Objective}\n",
+    );
+    let list = project(
+        "  - {id: a, type: Objective, properties: {goal: [G]}, references: {owner: [b]}}\n  - {id: b, type: Objective}\n",
+    );
+    let (one, list) = (
+        run(&one, &["convert", "model", "@m", "--to", "ttl"]),
+        run(&list, &["convert", "model", "@m", "--to", "ttl"]),
+    );
     assert!(one.status.success(), "{}", text(&one.stdout));
-    let body = |out: &Output| text(&out.stdout).lines().skip(1).collect::<Vec<_>>().join("\n"); // the first line names the scratch file
+    let body = |out: &Output| {
+        text(&out.stdout)
+            .lines()
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }; // the first line names the scratch file
     assert_eq!(body(&one), body(&list));
     assert!(body(&one).contains(":a two:owner :b"), "{}", body(&one));
 }
@@ -52,12 +69,23 @@ fn a_type_list_gives_the_element_each_type_and_each_types_shape_applies() {
     );
     let checked = run(&dir, &["check", "@m"]);
     let out = text(&checked.stdout);
-    assert!(out.contains("#c has 0 value(s)") && out.contains("urgency"), "{out}");
-    assert!(!out.contains("abstract"), "an abstract type beside a concrete one is allowed: {out}");
+    assert!(
+        out.contains("#c has 0 value(s)") && out.contains("urgency"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("abstract"),
+        "an abstract type beside a concrete one is allowed: {out}"
+    );
     let drawn = text(&run(&dir, &["view", "@m", "--format", "mermaid"]).stdout);
     assert!(drawn.contains("«Need, Objective»"), "{drawn}");
     let only_need = text(&run(&dir, &["view", "@m", "-t", "Need", "--format", "text"]).stdout);
-    assert!(only_need.contains("label: b") && only_need.contains("label: c") && !only_need.contains("label: d"), "{only_need}");
+    assert!(
+        only_need.contains("label: b")
+            && only_need.contains("label: c")
+            && !only_need.contains("label: d"),
+        "{only_need}"
+    );
 }
 
 #[test]

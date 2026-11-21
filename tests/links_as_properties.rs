@@ -62,11 +62,19 @@ fn a_relationship_type_written_as_a_property_is_drawn_like_a_relationship() {
 fn its_ends_are_checked_like_a_relationships() {
     let dir = project();
     let checked = run(&dir, &["check", "@repro-bad"]);
-    assert!(text(&checked.stdout).contains("expected one of") && text(&checked.stdout).contains("Team"), "{}", text(&checked.stdout));
+    assert!(
+        text(&checked.stdout).contains("expected one of") && text(&checked.stdout).contains("Team"),
+        "{}",
+        text(&checked.stdout)
+    );
     assert!(!checked.status.success());
     let fine = run(&dir, &["check", "@repro-a"]);
     assert!(fine.status.success(), "{}", text(&fine.stdout));
-    assert!(!text(&fine.stderr).contains("warning"), "{}", text(&fine.stderr));
+    assert!(
+        !text(&fine.stderr).contains("warning"),
+        "{}",
+        text(&fine.stderr)
+    );
 }
 
 #[test]
@@ -74,6 +82,12 @@ fn an_undeclared_key_is_a_warning_not_a_failure() {
     let dir = project();
     let checked = run(&dir, &["check", "@repro-bad"]);
     let err = text(&checked.stderr);
-    assert!(err.contains("noSuchThing") && err.contains("alsoNotDeclared"), "{err}");
-    assert!(!err.contains("memberOf, which"), "a relationship type is not an undeclared key: {err}");
+    assert!(
+        err.contains("noSuchThing") && err.contains("alsoNotDeclared"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("memberOf, which"),
+        "a relationship type is not an undeclared key: {err}"
+    );
 }

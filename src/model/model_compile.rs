@@ -85,7 +85,10 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
             diagnostics.push(Diagnostic::new(format!("duplicate id: {}", element.id)));
         }
         if element.types.is_empty() {
-            diagnostics.push(Diagnostic::new(format!("element {:?} has no type", element.id)));
+            diagnostics.push(Diagnostic::new(format!(
+                "element {:?} has no type",
+                element.id
+            )));
         }
         for type_name in &element.types {
             check_reference_is_safe(type_name, &source.default, &mut diagnostics, || {
@@ -113,7 +116,10 @@ pub fn compile_to_turtle(source: &ModelSource) -> Result<String, Vec<Diagnostic>
 
     for relationship in &source.relationships {
         check_property_keys(
-            relationship.properties.keys().chain(relationship.references.keys()),
+            relationship
+                .properties
+                .keys()
+                .chain(relationship.references.keys()),
             "relationship",
             &relationship.id,
             source,
@@ -341,7 +347,12 @@ fn emit_turtle(source: &ModelSource) -> String {
         for (property_name, values) in &relationship.properties {
             let predicate = element_predicate(property_name, &resolved, &source.prefixes);
             for value in values {
-                writeln!(out, "{subject} {predicate} {} .", turtle_string_literal(value)).unwrap();
+                writeln!(
+                    out,
+                    "{subject} {predicate} {} .",
+                    turtle_string_literal(value)
+                )
+                .unwrap();
             }
         }
         for (property_name, targets) in &relationship.references {

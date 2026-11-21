@@ -107,11 +107,23 @@ pub fn compile_to_turtle(source: &SchemaSource) -> Result<String, Vec<Diagnostic
                 format!("class {:?} extends {parent:?}, which", class.name)
             });
         }
-        check_properties(&class.properties, "class", &class.name, &source.default, &mut diagnostics);
+        check_properties(
+            &class.properties,
+            "class",
+            &class.name,
+            &source.default,
+            &mut diagnostics,
+        );
     }
 
     for relationship in &source.relationships {
-        check_properties(&relationship.properties, "relationship", &relationship.name, &source.default, &mut diagnostics);
+        check_properties(
+            &relationship.properties,
+            "relationship",
+            &relationship.name,
+            &source.default,
+            &mut diagnostics,
+        );
         if relationship.source.is_empty() {
             diagnostics.push(Diagnostic::new(format!(
                 "relationship {:?} has no source types",
@@ -320,7 +332,12 @@ fn write_property_shape(
         write!(out, " ; sh:maxCount 1").unwrap();
     }
     if let Some(description) = &property.description {
-        write!(out, " ; sh:description {}", turtle_string_literal(description)).unwrap();
+        write!(
+            out,
+            " ; sh:description {}",
+            turtle_string_literal(description)
+        )
+        .unwrap();
     }
     write!(out, " ]").unwrap();
 }

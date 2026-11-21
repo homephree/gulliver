@@ -17,8 +17,8 @@
 //! only for the already-filtered, already-small surviving node set.
 
 use crate::model::checks::{
-    GraphView, RDF_TYPE, class_and_descendants, link_predicates, nn, objects_for, reference_properties,
-    relationship_endpoints,
+    GraphView, RDF_TYPE, class_and_descendants, link_predicates, nn, objects_for,
+    reference_properties, relationship_endpoints,
 };
 use oxigraph::model::{NamedOrBlankNode, Term};
 use oxigraph::store::Store;

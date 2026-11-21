@@ -802,21 +802,21 @@ mod tests {
         write(
             &dir,
             "gulliver.yaml",
-            "namespace_base: \"https://github.com/homephree/laputa\"\n",
+            "namespace_base: \"https://example.org/ns\"\n",
         );
         let library = Library::resolve(&LibraryRequest::default(), &dir).unwrap();
         assert_eq!(
             library.namespace_base.as_deref(),
-            Some("https://github.com/homephree/laputa")
+            Some("https://example.org/ns")
         );
         assert!(library.entries.is_empty(), "no `library:` is fine");
         assert_eq!(
             crate::model::workspace::derived_namespace(
-                "https://github.com/homephree/laputa/",
+                "https://example.org/ns/",
                 Kind::Schema,
                 "archlang"
             ),
-            "https://github.com/homephree/laputa/schema/archlang#"
+            "https://example.org/ns/schema/archlang#"
         );
     }
 

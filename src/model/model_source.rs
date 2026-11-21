@@ -140,15 +140,27 @@ pub struct ElementSource {
     ///
     /// One name, or a list of them (`type: [Objective, Need]`): the first is the element's primary type, which says whose
     /// namespace its bare property keys are in; every one is an `rdf:type` of it.
-    #[serde(rename = "type", deserialize_with = "one_or_many", serialize_with = "serialize_types")]
+    #[serde(
+        rename = "type",
+        deserialize_with = "one_or_many",
+        serialize_with = "serialize_types"
+    )]
     pub types: Vec<String>,
-    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "values_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub properties: BTreeMap<String, Vec<String>>,
     /// Properties whose value is another element: property name -> ids (a bare id
     /// in this model, or `label:id` from an import). The schema declares such a
     /// property with a class as its `range`. Emitted as a direct triple to the
     /// element, not as a literal, so a query follows it without a relationship node.
-    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "values_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub references: BTreeMap<String, Vec<String>>,
 }
 
@@ -169,10 +181,18 @@ pub struct RelationshipSource {
     pub target: String,
     /// Literal-valued properties of the relationship, as on an element (the schema declares them
     /// on the relationship type).
-    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "values_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub properties: BTreeMap<String, Vec<String>>,
     /// Properties whose value is an element, as on an element.
-    #[serde(default, deserialize_with = "values_map", skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "values_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub references: BTreeMap<String, Vec<String>>,
 }
 
@@ -182,7 +202,9 @@ fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D:
 }
 
 /// A map whose values are each `"x"` or `["x", "y"]`: a property written with one value needs no brackets.
-fn values_map<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+fn values_map<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
     Ok(BTreeMap::<String, OneOrMany>::deserialize(d)?
         .into_iter()
         .map(|(key, values)| (key, values.into_vec()))

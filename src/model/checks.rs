@@ -295,9 +295,11 @@ fn check_links_and_keys(
     }
     let owns = |subject: &str, predicate: &str| {
         types_of.get(subject).is_some_and(|types| {
-            types
-                .iter()
-                .any(|t| declared.get(*t).is_some_and(|slots| slots.contains(predicate)))
+            types.iter().any(|t| {
+                declared
+                    .get(*t)
+                    .is_some_and(|slots| slots.contains(predicate))
+            })
         })
     };
 
@@ -413,17 +415,31 @@ fn check_links_and_keys(
         let hint = if elsewhere.is_empty() {
             String::new()
         } else {
-            format!(" (a property of {}; write it with that schema's label if that is what you meant)", elsewhere.join(", "))
+            format!(
+                " (a property of {}; write it with that schema's label if that is what you meant)",
+                elsewhere.join(", ")
+            )
         };
-        let shown = subjects.iter().take(3).map(|s| local(s)).collect::<Vec<_>>().join(", ");
-        crate::diagnostic::warn(format!(
-            "{} {} of type {} {} {predicate}, which {} does not declare{hint}",
-            subjects.len(),
-            if subjects.len() == 1 { "element" } else { "elements" },
-            local(&type_iri),
-            if subjects.len() == 1 { "has" } else { "have" },
-            local(&type_iri),
-        ) + &format!(" (e.g. {shown})"));
+        let shown = subjects
+            .iter()
+            .take(3)
+            .map(|s| local(s))
+            .collect::<Vec<_>>()
+            .join(", ");
+        crate::diagnostic::warn(
+            format!(
+                "{} {} of type {} {} {predicate}, which {} does not declare{hint}",
+                subjects.len(),
+                if subjects.len() == 1 {
+                    "element"
+                } else {
+                    "elements"
+                },
+                local(&type_iri),
+                if subjects.len() == 1 { "has" } else { "have" },
+                local(&type_iri),
+            ) + &format!(" (e.g. {shown})"),
+        );
     }
 }
 
@@ -576,7 +592,14 @@ pub fn check_model(store: &Store, model: &GraphView, shapes: &GraphView) -> Mode
         }
     }
 
-    check_links_and_keys(store, model, shapes, &instances, &all_relationship_types, &mut diagnostics);
+    check_links_and_keys(
+        store,
+        model,
+        shapes,
+        &instances,
+        &all_relationship_types,
+        &mut diagnostics,
+    );
 
     // Store iteration order is not stable between builds of the store; a report must be (the replay guarantee).
     diagnostics
