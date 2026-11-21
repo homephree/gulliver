@@ -274,7 +274,7 @@ Command output is **YAML by default** (subject to flags).
 
 ```
 gulliver schema archlang.schema.yaml
-gulliver schema interface-profile.schema.yaml --library laputa/schemas   # where its imported ids are found
+gulliver schema interface-profile.schema.yaml --library schemas   # where its imported ids are found
 gulliver model health-care.model.yaml           # loads + checks; schemas named (by id) in its own `schemas:`
 gulliver model health-care.model.yaml --library 'lib/**/*.model.yaml' --library lib/cyber-perimeter
 gulliver model health-care.model.yaml --check   # same thing, explicit — --check is the default action
@@ -396,11 +396,6 @@ of 18 commands) in service of a workflow nobody actually used.
   server is `std::net`, not a crate).
 - Before finishing any change, run: `cargo fmt`, `cargo clippy`, `cargo test`.
 - Commit style: short imperative subject (e.g. `Phase 1: hello world CLI`).
-
-## Git
-
-Remote is `git@github.com:homephree/gulliver.git` (SSH). This repo's git
-identity is set locally to `homephree <github@homephree.org>`.
 
 ## Delivery roadmap (from `dev_log/Roadmap.md`)
 

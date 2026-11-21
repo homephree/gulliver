@@ -197,10 +197,10 @@ access to the output repository only) is the only secret.
 
 ### The checklist (in order)
 
-**A. Before touching visibility**
+**A. Before touching visibility** (gulliver: A1, A2, A7 done 2026-11-21 on branch `prepare-public`: Apache-2.0, metadata, example namespace; A3 partly: ignores added, `plugin/` undecided)
 
-- [ ] A1. Choose licences (decision 1); add `LICENSE` (and `LICENSE-CODE` / `LICENSE-CONTENT` in PHASe if split).
-- [ ] A2. `Cargo.toml`: `license`, `description`, `repository`, `readme`, `keywords`, `categories`, `rust-version`. Keep `publish = false` unless
+- [x] A1. Choose licences (decision 1); add `LICENSE` (and `LICENSE-CODE` / `LICENSE-CONTENT` in PHASe if split).
+- [x] A2. `Cargo.toml`: `license`, `description`, `repository`, `readme`, `keywords`, `categories`, `rust-version`. Keep `publish = false` unless
       you want it on crates.io.
 - [ ] A3. Settle the untracked files: delete or ignore `hospital.*`; decide whether `plugin/` and `.claude-plugin/` (the Claude Code
       plugin and its marketplace file) belong in the repository; add `.zed/` to `.gitignore`.
@@ -208,20 +208,20 @@ access to the output repository only) is the only secret.
 - [ ] A5. Review `CLAUDE.md` in both repositories (it is read by the agent and will be read by everyone): keep the conventions, remove the
       remote and identity lines, remove anything private.
 - [ ] A6. Review and trim `dev_log/` and `Design concept.md` (decision 2); the same for PHASe `NOTES-*.md` and `design/`.
-- [ ] A7. Fix the namespace example in `docs/library.md` and the test in `src/model/library.rs` to a domain-shaped base, for example
+- [x] A7. Fix the namespace example in `docs/library.md` and the test in `src/model/library.rs` to a domain-shaped base, for example
       `https://example.org/ns`, so no example teaches IRIs that do not resolve.
 - [ ] A8. PHASe: reword or remove the link to `laputa` (decision 4); review `examples/sth-t3-epr` (decision 3).
 - [ ] A9. README for each: what it is, install, a five-minute example, status, where to ask. For `gulliver`, how to get a binary (item E).
 
-**B. Scan the history, not only the tree.** Run a secret scanner over every commit (gitleaks or trufflehog) on both repositories, and read the
+**B. Scan the history, not only the tree.** *(gulliver done 2026-11-21: gitleaks 8.30.1, 145 commits, no leaks; PHASe not yet.)* Run a secret scanner over every commit (gitleaks or trufflehog) on both repositories, and read the
 report. The pattern search made for this outline looked at the current files only. If something is found, rotate it first, then decide whether
 to rewrite history. A repository made public keeps its whole history visible.
 
-**C. Dependencies (gulliver).** List the licences of the roughly 160 crates in the tree (`cargo deny check licenses` or `cargo about`),
+**C. Dependencies (gulliver).** *(done 2026-11-21: `deny.toml`, all licences permissive; `rmcp` and `tokio` upgraded; two `quick-xml` advisories ignored with a reason, pinned by oxigraph.)* List the licences of the roughly 160 crates in the tree (`cargo deny check licenses` or `cargo about`),
 confirm they are compatible with the chosen licence, and commit a `deny.toml`. Do the same for the Python scripts in PHASe `tools/` (they
 should need only the standard library).
 
-**D. Continuous integration** (free for public repositories).
+**D. Continuous integration** (free for public repositories). *(gulliver done 2026-11-21: `.github/workflows/ci.yml` and `audit.yml`; PHASe not yet.)*
 
 - gulliver: a workflow that runs `cargo build`, `cargo test`, `cargo clippy -- -D warnings` and `cargo fmt --check` on push and pull request,
   on macOS and Linux at least.
@@ -241,7 +241,7 @@ should need only the standard library).
 - [ ] F1. Description, website and topics (for example `architecture`, `rdf`, `sparql`, `rust`); default branch `main`.
 - [ ] F2. Enable secret scanning and push protection, Dependabot alerts and security updates (both free on public repositories).
 - [ ] F3. Branch protection (a ruleset) on `main`: pull requests optional, status checks (D) required, force-push blocked.
-- [ ] F4. `SECURITY.md` (how to report a problem), and, if wanted, `CONTRIBUTING.md`, a code of conduct, and issue templates.
+- [x] F4. `SECURITY.md` and `CONTRIBUTING.md` (gulliver, 2026-11-21); code of conduct and issue templates not added. `SECURITY.md` (how to report a problem), and, if wanted, `CONTRIBUTING.md`, a code of conduct, and issue templates.
 - [ ] F5. Decide whether issues, discussions and the wiki stay on.
 
 **G. The change of visibility.** `gh repo edit homephree/gulliver --visibility public --accept-visibility-change-consequences`, or
