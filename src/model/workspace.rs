@@ -453,6 +453,15 @@ impl Workspace {
             .collect()
     }
 
+    /// Every id on the library path whose name `matches`, schemas and models and viewpoints alike.
+    pub fn ids_matching(&self, matches: &dyn Fn(&str) -> bool) -> Vec<(Kind, String)> {
+        self.index
+            .ids()
+            .filter(|(_, id, _)| matches(id))
+            .map(|(kind, id, _)| (kind, id.to_string()))
+            .collect()
+    }
+
     /// Every id any file selected by the library entry `expression` declares.
     pub fn ids_selected_by(&self, expression: &str) -> Vec<(Kind, String)> {
         let Some(entry) = self

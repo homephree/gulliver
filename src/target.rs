@@ -20,6 +20,11 @@ pub enum Target {
     File(PathBuf),
     /// A pattern with `*`/`?`/`**` that names no existing file.
     Glob(String),
+    /// `@sys*`, `model:@acme-?`: every id on the library path the pattern matches (`*` is any run of characters, `?` one).
+    IdGlob {
+        kind: Option<Kind>,
+        pattern: String,
+    },
     Id {
         /// Set when written `schema:@x` / `model:@x`.
         kind: Option<Kind>,
@@ -28,6 +33,21 @@ pub enum Target {
 }
 
 impl Target {
+    /// What `@id` names: one id, or — when it holds `*` or `?` — every id the pattern matches.
+    fn id(kind: Option<Kind>, id: &str) -> Target {
+        if id.contains(['*', '?']) {
+            Target::IdGlob {
+                kind,
+                pattern: id.to_string(),
+            }
+        } else {
+            Target::Id {
+                kind,
+                id: id.to_string(),
+            }
+        }
+    }
+
     /// What an argument names: `@id` or `kind:@id` (an id), a pattern with `*`/`?` (a glob), a bare word that is a valid id and no existing
     /// file (an id: `acme` for `@acme`), or otherwise a file. `@` is only needed to force an id where a file of that name exists.
     pub fn parse(arg: &str) -> Target {
@@ -41,17 +61,11 @@ impl Target {
             ("viewpoint:@", Kind::Viewpoint),
         ] {
             if let Some(id) = arg.strip_prefix(prefix) {
-                return Target::Id {
-                    kind: Some(kind),
-                    id: id.to_string(),
-                };
+                return Target::id(Some(kind), id);
             }
         }
         if let Some(id) = arg.strip_prefix('@') {
-            return Target::Id {
-                kind: None,
-                id: id.to_string(),
-            };
+            return Target::id(None, id);
         }
         if arg.contains(['*', '?']) && !Path::new(arg).exists() {
             return Target::Glob(arg.to_string());
@@ -178,6 +192,49 @@ fn glob_subjects(
     Ok(subjects)
 }
 
+/// Whether `text` matches `pattern`, where `*` is any run of characters (including none) and `?` is any one.
+fn wildcard_matches(pattern: &str, text: &str) -> bool {
+    let (pattern, text): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    let (mut p, mut t, mut star, mut mark) = (0, 0, None, 0);
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some(p);
+            mark = t;
+            p += 1;
+        } else if let Some(s) = star {
+            p = s + 1;
+            mark += 1;
+            t = mark;
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|c| *c == '*')
+}
+
+/// The ids an `@pattern` selects, of the kind written or the kind the command expects.
+fn id_glob_subjects(
+    workspace: &Workspace,
+    pattern: &str,
+    wanted: Option<Kind>,
+) -> Result<Vec<(Kind, String)>, DiagnosticDocument> {
+    let subjects: Vec<(Kind, String)> = workspace
+        .ids_matching(&|id| wildcard_matches(pattern, id))
+        .into_iter()
+        .filter(|(kind, _)| wanted.is_none_or(|w| w == *kind))
+        .collect();
+    if subjects.is_empty() {
+        return Err(single(format!(
+            "no {}id on the library path matches @{pattern} (see `gulliver list`)",
+            wanted.map_or(String::new(), |k| format!("{} ", k.word()))
+        )));
+    }
+    Ok(subjects)
+}
+
 /// The one `(kind, id)` an `@id` names, which `wanted` narrows when the id is both kinds.
 fn id_subject(
     workspace: &Workspace,
@@ -260,6 +317,16 @@ fn open_unsettled(
                 also: vec![pattern],
             })
         }
+        Target::IdGlob { kind, pattern } => {
+            let workspace = Workspace::open(None, library)?;
+            let subjects = id_glob_subjects(&workspace, &pattern, kind.or(hint))?;
+            Ok(Opened {
+                workspace: Lease::owned(workspace),
+                subjects,
+                library: library.to_vec(),
+                also: Vec::new(),
+            })
+        }
         Target::Id { kind, id } => {
             let workspace = Workspace::open(None, library)?;
             let subject = id_subject(&workspace, &id, kind.or(hint))?;
@@ -283,7 +350,7 @@ fn open_standing(
     let (entry, file) = match target {
         Target::File(path) => (Some(arg.to_string()), Some(path)),
         Target::Glob(pattern) => (Some(pattern.clone()), None),
-        Target::Id { .. } => (None, None),
+        Target::Id { .. } | Target::IdGlob { .. } => (None, None),
     };
     let kind = match file.map(|path| file_kind(arg, path, hint)) {
         Some(Err(e)) => return standing::installed().then_some(Err(e)),
@@ -309,6 +376,7 @@ fn open_standing(
     let subjects = match (target, kind) {
         (Target::File(path), Some(kind)) => lease.id_of(path, kind).map(|id| vec![(kind, id)]),
         (Target::Glob(pattern), _) => glob_subjects(&lease, pattern, hint),
+        (Target::IdGlob { kind, pattern }, _) => id_glob_subjects(&lease, pattern, kind.or(hint)),
         (Target::Id { kind, id }, _) => {
             id_subject(&lease, id, kind.or(hint)).map(|subject| vec![subject])
         }
