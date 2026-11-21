@@ -23,3 +23,10 @@ target
 # Obsidian editor config
 .obsidian/
 .idea
+
+# Editor and OS clutter
+.DS_Store
+.zed/
+
+# Local rendering output
+/hospital.*

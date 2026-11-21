@@ -1,0 +1,37 @@
+# cargo-deny: licences, advisories and sources. CI runs `cargo deny check`.
+
+[graph]
+all-features = true
+
+[licenses]
+# Gulliver is Apache-2.0; every dependency must be permissive.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "Unicode-3.0",
+  "Unlicense",
+]
+confidence-threshold = 0.9
+
+[advisories]
+unmaintained = "workspace"
+ignore = [
+  # quick-xml 0.37 is pinned by oxigraph (0.5.13, the latest). Both advisories are
+  # denial of service on hostile RDF/XML or SPARQL-results XML; Gulliver reads those
+  # only from files the user names. Remove when oxigraph moves to quick-xml >= 0.41.
+  { id = "RUSTSEC-2026-0195", reason = "pinned by oxigraph; only user-named files are parsed" },
+  { id = "RUSTSEC-2026-0194", reason = "pinned by oxigraph; only user-named files are parsed" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

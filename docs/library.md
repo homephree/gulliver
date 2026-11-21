@@ -31,9 +31,9 @@ directly in it — not recursive) or a **glob** (`*`, `?`, `**`):
 
 ```
 gulliver model hospital.model.yaml \
-    --library laputa/schemas \
-    --library 'laputa/models/hospital/**/*.model.yaml' \
-    --library laputa/models/hospital/cyber-perimeter
+    --library schemas \
+    --library 'models/hospital/**/*.model.yaml' \
+    --library models/hospital/cyber-perimeter
 ```
 
 Where the entries come from — the first present wins; they replace one
@@ -178,7 +178,7 @@ base is `https://humphries.tech` unless the project file says otherwise:
 ```yaml
 # gulliver.yaml
 library: ["schemas/**/*.schema.*", "models/**/*.model.*"]
-namespace_base: "https://github.com/homephree/laputa"   # → <base>/<kind>/<id>#
+namespace_base: "https://example.org/ns"   # → <base>/<kind>/<id>#
 ```
 
 A published vocabulary should state its `namespace:` explicitly — renaming an
