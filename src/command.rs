@@ -354,7 +354,7 @@ macro_rules! spec {
             mcp: $mcp,
             from_words: $from_words,
             from_json: $from_json,
-            schema: rmcp::handler::server::tool::cached_schema_for_type::<$args>,
+            schema: rmcp::handler::server::tool::schema_for_type::<$args>,
         }
     };
 }
@@ -1284,7 +1284,10 @@ pub fn parse_line(specs: &'static [FlagSpec], rest: &[&str]) -> Result<Parsed, A
                 .collect();
             if let Some(bundle) = bundle {
                 let last = bundle.len() - 1;
-                if bundle[..last].iter().all(|spec| matches!(spec.value, FlagValue::None)) {
+                if bundle[..last]
+                    .iter()
+                    .all(|spec| matches!(spec.value, FlagValue::None))
+                {
                     for spec in &bundle[..last] {
                         parsed.flags.push((spec.name, None));
                     }
@@ -1601,7 +1604,14 @@ mod tests {
         let parsed = parse_line(VIEW_FLAGS, &words).unwrap();
         assert!(parsed.has("--properties"));
         assert_eq!(parsed.value("--type").as_deref(), Some("Person"));
-        assert!(parse_line(VIEW_FLAGS, &["-tp", "x"]).is_err() || parse_line(VIEW_FLAGS, &["-tp", "x"]).unwrap().value("--type").as_deref() == Some("x"));
+        assert!(
+            parse_line(VIEW_FLAGS, &["-tp", "x"]).is_err()
+                || parse_line(VIEW_FLAGS, &["-tp", "x"])
+                    .unwrap()
+                    .value("--type")
+                    .as_deref()
+                    == Some("x")
+        );
         assert!(parse_line(VIEW_FLAGS, &["-oz"]).is_err());
     }
 

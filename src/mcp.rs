@@ -21,8 +21,8 @@
 
 use crate::command;
 use rmcp::model::{
-    CallToolRequestParam, CallToolResult, Content, ListToolsResult, PaginatedRequestParam,
-    ServerCapabilities, ServerInfo, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
@@ -32,7 +32,7 @@ use std::future::{Future, ready};
 struct GulliverServer;
 
 impl GulliverServer {
-    fn call(&self, request: CallToolRequestParam) -> Result<CallToolResult, McpError> {
+    fn call(&self, request: CallToolRequestParams) -> Result<CallToolResult, McpError> {
         let spec = command::by_tool(&request.name)
             .filter(|spec| spec.mcp)
             .ok_or_else(|| {
@@ -55,36 +55,36 @@ impl GulliverServer {
                 .refused_in_standing()
                 .map_or_else(|| command.execute(), Err)
             {
-                Ok(output) => CallToolResult::success(vec![Content::text(output.text())]),
-                Err(output) => CallToolResult::error(vec![Content::text(output.text())]),
+                Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.text())]),
+                Err(output) => CallToolResult::error(vec![ContentBlock::text(output.text())]),
             },
         )
     }
 }
 
 impl ServerHandler for GulliverServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            instructions: Some(
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(rmcp::model::Implementation::new(
+                "gulliver",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(
                 "Check, inspect, draw or query schemas and models: check, describe, view, \
                  query (SPARQL), convert, list, doc. A target is a file, a glob, or `@id` (an id found on the \
                  library path — see list and the `library` doc topic). There is no \
                  change set to build here — author the file directly (by hand or as an \
-                 agent), then point these at it. Call doc for what each field means."
-                    .into(),
-            ),
-            capabilities: ServerCapabilities::builder().enable_tools().build(),
-            ..Default::default()
-        }
+                 agent), then point these at it. Call doc for what each field means.",
+            )
     }
 
     fn list_tools(
         &self,
-        _request: Option<PaginatedRequestParam>,
+        _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, McpError>> + Send + '_ {
-        ready(Ok(ListToolsResult {
-            tools: command::COMMANDS
+        ready(Ok(ListToolsResult::with_all_items(
+            command::COMMANDS
                 .iter()
                 .filter(|spec| spec.mcp)
                 .map(|spec| {
@@ -95,16 +95,15 @@ impl ServerHandler for GulliverServer {
                     )
                 })
                 .collect(),
-            next_cursor: None,
-        }))
+        )))
     }
 
     fn call_tool(
         &self,
-        request: CallToolRequestParam,
+        request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<CallToolResult, McpError>> + Send + '_ {
-        ready(self.call(request))
+    ) -> impl Future<Output = Result<CallToolResponse, McpError>> + Send + '_ {
+        ready(self.call(request).map(Into::into))
     }
 }
 
