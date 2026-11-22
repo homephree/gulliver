@@ -187,7 +187,7 @@ fn parts_in_order(library: &[String]) -> Vec<String> {
             other => other,
         };
         if path.contains(".model.") {
-            files.push(path.rsplit('/').next().unwrap().to_string());
+            files.push(path.rsplit(['/', '\\']).next().unwrap().to_string());
         }
     }
     files
