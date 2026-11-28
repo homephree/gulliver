@@ -273,7 +273,7 @@ so you can fix a schema in one pass rather than one error at a time.
 
 ```yaml
 id: archlang-lite
-namespace: "https://gulliver.dev/schema/archlang-lite#"
+namespace: "https://humphries.tech/schema/archlang-lite#"
 
 classes:
   - name: Capability

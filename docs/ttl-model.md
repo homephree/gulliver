@@ -18,7 +18,7 @@ Gulliver takes it from the filename (`hospital-baseline.model.ttl` → id
 
 ```turtle
 @prefix : <https://example.org/hospital#> .
-@prefix schema: <https://gulliver.dev/schema/archlang-lite#> .
+@prefix schema: <https://humphries.tech/schema/archlang-lite#> .
 
 :cap-integrated-record a schema:Capability .
 :ambulance-clinician a schema:BusinessActor .
@@ -40,7 +40,7 @@ The predicate must be the property's IRI **in the schema's namespace**
 ## Relationships
 
 ```turtle
-@prefix gul: <https://gulliver.dev/ns#> .
+@prefix gul: <https://humphries.tech/gulliver#> .
 
 :serving-1 a schema:serving ;
     gul:source :summary-service ;
@@ -51,7 +51,7 @@ A relationship instance is its own resource: an `rdf:type` naming the
 relationship type, plus `gul:source` and `gul:target` pointing at two
 elements — the same edge-node shape a compiled YAML model produces (see
 "dev_log/RDF wrapping design.md"). `gul:source`/`gul:target` are Gulliver's own
-fixed vocabulary, always `https://gulliver.dev/ns#`.
+fixed vocabulary, always `https://humphries.tech/gulliver#`.
 
 ## What gets checked
 
@@ -80,8 +80,8 @@ them from a YAML envelope that was never there.
 
 ```turtle
 @prefix : <https://example.org/hospital#> .
-@prefix schema: <https://gulliver.dev/schema/archlang-lite#> .
-@prefix gul: <https://gulliver.dev/ns#> .
+@prefix schema: <https://humphries.tech/schema/archlang-lite#> .
+@prefix gul: <https://humphries.tech/gulliver#> .
 
 :cap-integrated-record a schema:Capability ;
     schema:name "Integrated longitudinal care record" .

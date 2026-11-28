@@ -28,10 +28,10 @@ use oxigraph::sparql::{QueryResults, SparqlEvaluator};
 use serde::Serialize;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
-const GUL_NS: &str = "https://gulliver.dev/ns#";
-const GUL_SOURCE: &str = "https://gulliver.dev/ns#source";
-const GUL_TARGET: &str = "https://gulliver.dev/ns#target";
-const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
+const GUL_NS: &str = "https://humphries.tech/gulliver#";
+const GUL_SOURCE: &str = "https://humphries.tech/gulliver#source";
+const GUL_TARGET: &str = "https://humphries.tech/gulliver#target";
+const GUL_RELATIONSHIP_TYPE: &str = "https://humphries.tech/gulliver#RelationshipType";
 const VIEW_GRAPH: &str = "gulliver:query/view";
 
 /// The built-in prefixes; a target's own labels override them.

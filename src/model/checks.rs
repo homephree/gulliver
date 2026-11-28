@@ -44,11 +44,11 @@ const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 const XSD_DATE: &str = "http://www.w3.org/2001/XMLSchema#date";
 const XSD_DATETIME: &str = "http://www.w3.org/2001/XMLSchema#dateTime";
 const XSD_DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
-const GUL_ABSTRACT: &str = "https://gulliver.dev/ns#abstract";
+const GUL_ABSTRACT: &str = "https://humphries.tech/gulliver#abstract";
 /// The placeholder IRI prefix `model_compile` emits for a `label:id`
 /// endpoint whose label the model doesn't declare.
 pub(crate) const UNRESOLVED_MODEL_REF: &str = "gulliver:unresolved-model-ref/";
-pub const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
+pub const GUL_RELATIONSHIP_TYPE: &str = "https://humphries.tech/gulliver#RelationshipType";
 
 /// A set of the store's named graphs, read as one RDF graph.
 ///
@@ -725,8 +725,8 @@ pub(crate) fn relationship_endpoints(
                 .find_map(|t| as_named_node_string(&t));
             let classes = allowed_classes_for(store, schema, &node);
             match path.as_deref() {
-                Some("https://gulliver.dev/ns#source") => sources.extend(classes),
-                Some("https://gulliver.dev/ns#target") => targets.extend(classes),
+                Some("https://humphries.tech/gulliver#source") => sources.extend(classes),
+                Some("https://humphries.tech/gulliver#target") => targets.extend(classes),
                 _ => {}
             }
         }
@@ -1525,7 +1525,7 @@ mod tests {
 @prefix : <https://example.org/test#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
-@prefix gul: <https://gulliver.dev/ns#> .
+@prefix gul: <https://humphries.tech/gulliver#> .
 ";
 
     #[test]
@@ -1680,7 +1680,7 @@ mod tests {
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
-@prefix gul: <https://gulliver.dev/ns#> .
+@prefix gul: <https://humphries.tech/gulliver#> .
 
 :Capability a rdfs:Class .
 :CapabilityShape a sh:NodeShape ;
@@ -1703,7 +1703,7 @@ mod tests {
         let model = "\
 @prefix : <https://example.org/model#> .
 @prefix schema: <https://example.org/schema#> .
-@prefix gul: <https://gulliver.dev/ns#> .
+@prefix gul: <https://humphries.tech/gulliver#> .
 
 :cap1 a schema:Capability ; schema:name \"Do the thing\" ; schema:status \"Active\" .
 :actor1 a schema:BusinessActor .
@@ -1782,7 +1782,7 @@ mod tests {
         let model = "\
 @prefix : <https://example.org/model#> .
 @prefix schema: <https://example.org/schema#> .
-@prefix gul: <https://gulliver.dev/ns#> .
+@prefix gul: <https://humphries.tech/gulliver#> .
 
 :cap1 a schema:Capability ; schema:name \"Thing\" .
 :cap2 a schema:Capability ; schema:name \"Other\" .

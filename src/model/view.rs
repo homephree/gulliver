@@ -25,8 +25,8 @@ use oxigraph::store::Store;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-const GUL_SOURCE: &str = "https://gulliver.dev/ns#source";
-const GUL_TARGET: &str = "https://gulliver.dev/ns#target";
+const GUL_SOURCE: &str = "https://humphries.tech/gulliver#source";
+const GUL_TARGET: &str = "https://humphries.tech/gulliver#target";
 
 /// A `--type`/`--focus`/`--depth`/`--label-property` argument set exactly
 /// as typed (bare, or `prefix:Name`/`label:id`) — one value so a front
@@ -380,8 +380,8 @@ pub fn extract(
 
 const RDFS_CLASS: &str = "http://www.w3.org/2000/01/rdf-schema#Class";
 const RDFS_SUBCLASS_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
-const GUL_RELATIONSHIP_TYPE: &str = "https://gulliver.dev/ns#RelationshipType";
-const GUL_PACKAGE: &str = "https://gulliver.dev/ns#package";
+const GUL_RELATIONSHIP_TYPE: &str = "https://humphries.tech/gulliver#RelationshipType";
+const GUL_PACKAGE: &str = "https://humphries.tech/gulliver#package";
 
 /// Draws a **schema**: every class a node (typed by its `package`, else
 /// `Class`), an `extends` edge from each class to each parent, and a
@@ -926,8 +926,8 @@ mod tests {
 
     const HOSPITAL: &str = r#"
         @prefix : <https://example.org/hospital#> .
-        @prefix arch: <https://gulliver.dev/schema/archlang-lite#> .
-        @prefix gul: <https://gulliver.dev/ns#> .
+        @prefix arch: <https://humphries.tech/schema/archlang-lite#> .
+        @prefix gul: <https://humphries.tech/gulliver#> .
 
         :epr-system a arch:EPRSystem ;
             arch:name "Patient Records System" .
@@ -945,7 +945,7 @@ mod tests {
     "#;
 
     const VOCAB: &str = r#"
-        @prefix arch: <https://gulliver.dev/schema/archlang-lite#> .
+        @prefix arch: <https://humphries.tech/schema/archlang-lite#> .
         @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 
         arch:EPRSystem rdfs:subClassOf arch:ApplicationComponent .
@@ -983,7 +983,7 @@ mod tests {
         let data = data_over(&vocab_store, HOSPITAL);
         let selection = Selection {
             type_iris: vec![
-                "https://gulliver.dev/schema/archlang-lite#ApplicationComponent".to_string(),
+                "https://humphries.tech/schema/archlang-lite#ApplicationComponent".to_string(),
             ],
             ..Selection::default()
         };

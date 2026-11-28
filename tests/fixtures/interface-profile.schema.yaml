@@ -21,7 +21,7 @@
 # where the id is found is the library path's business, not written here.
 
 id: interface-profile
-namespace: "https://gulliver.dev/schema/interface-profile#"
+namespace: "https://humphries.tech/schema/interface-profile#"
 imports: [arch:@archlang-epr, fhir:@fhir-lite]
 
 classes:

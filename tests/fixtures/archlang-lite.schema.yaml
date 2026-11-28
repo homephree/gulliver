@@ -1,5 +1,5 @@
 id: archlang-lite
-namespace: "https://gulliver.dev/schema/archlang-lite#"
+namespace: "https://humphries.tech/schema/archlang-lite#"
 
 classes:
   - name: Capability

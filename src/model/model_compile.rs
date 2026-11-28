@@ -379,7 +379,7 @@ fn emit_turtle(source: &ModelSource) -> String {
     out
 }
 
-const GULLIVER_NS: &str = "https://gulliver.dev/ns#";
+const GULLIVER_NS: &str = "https://humphries.tech/gulliver#";
 
 /// A `type:` reference resolved for emission: the Turtle text to write for
 /// `a <this>`, plus enough to build a property predicate in the same

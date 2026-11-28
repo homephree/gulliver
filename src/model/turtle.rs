@@ -23,7 +23,7 @@ use crate::model::schema_source::{PropertySource, SchemaSource};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-pub const GULLIVER_NS: &str = "https://gulliver.dev/ns#";
+pub const GULLIVER_NS: &str = "https://humphries.tech/gulliver#";
 
 /// Compiles a schema source into Turtle. Returns all cross-reference and
 /// duplicate-name problems found, if any, instead of emitting Turtle.

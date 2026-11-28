@@ -3,8 +3,8 @@
 # checked via `gulliver model <path> --schema <schema>`, the one
 # remaining reason that flag exists (see "ttl-model.md").
 @prefix : <https://example.org/hospital#> .
-@prefix schema: <https://gulliver.dev/schema/archlang-lite#> .
-@prefix gul: <https://gulliver.dev/ns#> .
+@prefix schema: <https://humphries.tech/schema/archlang-lite#> .
+@prefix gul: <https://humphries.tech/gulliver#> .
 
 :cap-integrated-record a schema:Capability ;
     schema:name "Integrated longitudinal care record" .

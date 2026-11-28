@@ -17,11 +17,28 @@ change rather than copied from it. Models and schemas reach each other **by
 id**, found on a *library path* (like a language's import search path), and
 one id may be spread over many files — see `gulliver doc library`.
 
+## Status
+
+Early and changing: version 0.x, one maintainer, and commands or file formats
+may change between releases. The test
+suite runs on Linux, macOS and Windows. Licensed under
+[Apache-2.0](LICENSE).
+
+## Install
+
+Download a binary for macOS (Apple silicon or Intel), Linux or Windows from
+the [releases page](https://github.com/homephree/gulliver/releases), check it
+against `SHA256SUMS`, unpack it and put `gulliver` on your `PATH`.
+
+Or build from source with a [Rust toolchain](https://rustup.rs) (1.85 or
+later): `cargo build --release` leaves the binary at
+`target/release/gulliver`.
+
 ## Try it
 
-```
-cargo build --release
+From a clone of this repository:
 
+```
 gulliver schema tests/fixtures/archlang-lite.schema.yaml    # load and check a schema
 gulliver model  tests/fixtures/hospital-baseline.model.yaml        # check a model against its schemas
 gulliver view   tests/fixtures/hospital-baseline.model.yaml --serve   # draw it, live, in your browser
@@ -54,5 +71,8 @@ how profiles/stereotypes work
 - [`Design concept.md`](Design%20concept.md) — the vision and conceptual model.
 - [`dev_log/`](dev_log/) — design records and history (`PHASE-N.md`, the
   roadmap, the RDF design notes).
+
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — how to send a change; report
+  security problems as described in [`SECURITY.md`](SECURITY.md).
 
 Before finishing any change: `cargo fmt`, `cargo clippy`, `cargo test`.

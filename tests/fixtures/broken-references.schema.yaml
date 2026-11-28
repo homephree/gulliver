@@ -1,5 +1,5 @@
 id: broken-references
-namespace: "https://gulliver.dev/schema/broken-references#"
+namespace: "https://humphries.tech/schema/broken-references#"
 
 classes:
   - name: ApplicationComponent

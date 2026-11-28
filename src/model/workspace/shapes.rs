@@ -13,8 +13,8 @@ use crate::model::workspace::canonical::canonical_text;
 
 const SH_PROPERTY: &str = "http://www.w3.org/ns/shacl#property";
 const SH_PATH: &str = "http://www.w3.org/ns/shacl#path";
-const GUL_SOURCE: &str = "https://gulliver.dev/ns#source";
-const GUL_TARGET: &str = "https://gulliver.dev/ns#target";
+const GUL_SOURCE: &str = "https://humphries.tech/gulliver#source";
+const GUL_TARGET: &str = "https://humphries.tech/gulliver#target";
 const SHAPES_GRAPH: &str = "gulliver:shapes/resolved";
 
 /// One property declaration that a later part replaced.

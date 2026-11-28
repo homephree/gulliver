@@ -290,7 +290,7 @@ fn names_that_exist_and_built_in_ones_are_not_warned_about() {
 fn a_prefix_the_query_declares_itself_is_checked_too_and_table_prints_warning_lines() {
     let out = query(
         "@hospital-baseline",
-        "PREFIX arch: <https://gulliver.dev/schema/archlang-lite#>\nSELECT ?e WHERE { ?e a arch:Nothing }",
+        "PREFIX arch: <https://humphries.tech/schema/archlang-lite#>\nSELECT ?e WHERE { ?e a arch:Nothing }",
         |o| o.format = QueryFormat::Table,
     );
     assert!(out.contains("warning: arch:Nothing"), "{out}");

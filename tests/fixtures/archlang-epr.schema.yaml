@@ -1,5 +1,5 @@
 id: archlang-epr
-namespace: "https://gulliver.dev/schema/archlang-epr#"
+namespace: "https://humphries.tech/schema/archlang-epr#"
 
 classes:
   - name: Capability
