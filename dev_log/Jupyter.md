@@ -125,7 +125,7 @@ The agent's output is always code in a cell or a file in `changes/`: reviewable,
 | `gulliver` (exists) | the Rust repository | the kernel; `mcp`, later `serve`; the plugin's `.mcp.json` |
 | `gulliver-nb` (new repository) | **one Python package**, the only "plugin" | the client (child process or address), `Model`/`Table`/`Schema`, the IPython magics (`%load_ext gulliver_nb`), view display, the code lint, staleness and result pinning, anywidget pieces, `skills.yaml`, and a `gulliver-nb init` that writes a project directory. A JupyterLab extension, if ever built, ships from the same repository as an optional extra. Today's `workbench/gulliver_nb` moves here |
 | a **project directory** (one per body of work; not a code project) | an ordinary directory, in the models repository or beside it | `gulliver.yaml`, `changes/`, the notebooks, a `skills.yaml` override, saved views. It is where Jupyter is started; `init` makes one |
-| `gulliver-deploy` (later, private) | infrastructure as code | the JupyterHub, Cognito and systemd configuration below |
+| `gulliver-deploy` (later, private) | infrastructure as code | the JupyterHub, login and systemd configuration below |
 
 So: two code repositories (Gulliver and `gulliver-nb`), the working directories as templates, and an infrastructure repository only when the remote
 deployment is built. `workbench` stays as the record of the spike (or is retired); nothing new goes in it.
@@ -136,7 +136,7 @@ For a small team looking at models that are not huge. Written 2026-11-08; the AW
 
 ```
  browser ──► ALB (HTTPS, ACM certificate) ──► JupyterHub (one EC2 instance)
-                                               ├─ login: GenericOAuthenticator → Cognito user pool → Entra
+                                               ├─ login: GenericOAuthenticator → an OIDC identity provider
                                                ├─ one Jupyter server per user (own directory, own kernels)
                                                │     kernel: gulliver_nb → gulliver mcp (child)  [later: unix socket → gulliver serve]
                                                │     terminal: claude (child process)
@@ -145,11 +145,11 @@ For a small team looking at models that are not huge. Written 2026-11-08; the AW
 ```
 
 - **JupyterHub, not a bare Jupyter server**: per-user servers and directories, an idle culler and OAuth login come with it. The Littlest JupyterHub (TLJH) on one instance is the simplest; Zero to JupyterHub on EKS is the step up if many users or autoscaling are ever needed, and is far more to run.
-- **Login**: Entra is a federated identity provider on the Cognito user pool (already working); one Cognito app client (authorization-code flow, scopes `openid email profile`); `GenericOAuthenticator` pointed at the pool's authorize, token and userInfo endpoints, `username_claim: email`.
-- **Whitelist in two places**: Entra's enterprise application set to *assignment required* with only the wanted people or group assigned (so others get no token), and the Hub's `allowed_users` (an email list; simplest) or `allowed_groups` from a Cognito group claim (verify that `cognito:groups` reaches the Hub, since it is in the ID token and may not be in the userInfo response). `admin_users` short.
+- **Login**: an OIDC identity provider (authorization-code flow, scopes `openid email profile`); `GenericOAuthenticator` pointed at its authorize, token and userInfo endpoints, `username_claim: email`.
+- **Whitelist in two places**: the identity provider's application set to require assignment, with only the wanted people or group assigned (so others get no token), and the Hub's `allowed_users` (an email list; simplest) or `allowed_groups` from a group claim (verify that the claim reaches the Hub, since it may be in the ID token and not in the userInfo response). `admin_users` short.
 - **Hardening**: HTTPS only, Hub in a private subnet behind the ALB, no public SSH (SSM Session Manager), a WAF if the audience widens, an idle culler.
 - **Claude**: a child process of the user's terminal or kernel, as now. Claude through Bedrock keeps the traffic in the AWS account when the data is sensitive (the open question below).
-- **Readers and authors**: if most people only look, publish rendered views as static pages behind the same Cognito login (S3 and CloudFront, or the ALB) and keep Jupyter for the authors.
+- **Readers and authors**: if most people only look, publish rendered views as static pages behind the same login (S3 and CloudFront, or the ALB) and keep Jupyter for the authors.
 
 | failure | restarted by | lost |
 |---|---|---|
@@ -159,9 +159,9 @@ For a small team looking at models that are not huge. Written 2026-11-08; the AW
 | the instance | auto-recovery (an ASG of one, ALB health check), EBS reattached | nothing on disk |
 | `gulliver serve`, once it exists | systemd (`Restart=always`); it rebuilds from the files | nothing |
 
-Order: (1) TLJH with the Cognito login and the allow-list, running `gulliver_nb` against a child process (no new Gulliver work); (2) the shared
-models checkout and snapshots; (3) `serve` on a unix socket and the static view publisher only if a trigger fires. Check first that the Cognito
-pool returns `email` (and groups, if wanted) and that Entra assignment-required is set on the enterprise application.
+Order: (1) TLJH with the OIDC login and the allow-list, running `gulliver_nb` against a child process (no new Gulliver work); (2) the shared
+models checkout and snapshots; (3) `serve` on a unix socket and the static view publisher only if a trigger fires. Check first that the identity
+provider returns `email` (and groups, if wanted) and that assignment is required on its application.
 
 ## What Gulliver itself must add
 

@@ -424,19 +424,13 @@ Docs follow the project convention: this record first, `CLAUDE.md` and
 
 These shaped the phase; recording them so they are not lost.
 
-- **Resources live in a separate repository, `laputa`** — created **private**
-  (<https://github.com/homephree/laputa>, cloned beside this one) with only a
-  stub README; its own licence is undecided. Named after Gulliver's Travels —
-  the island of theorists who model everything.
-  Reason: licence contamination. ArchiMate 4 was released in April 2026 under
-  Open Group licences (free non-commercial, paid commercial) and
-  redistribution of derived machine-readable schemas is **unverified** —
-  someone must read the terms before anything ArchiMate-derived is committed
-  anywhere public. FHIR R4 is CC0. SysML v2's specs are © their submitting
-  organisations, with an LGPL pilot implementation and an example/model
-  library repo; DoDAF/FEA material is marked approved for public release (US
-  government works are generally not copyrighted) but terms are unconfirmed
-  per document. UAF is OMG's. It stays private while the licensing is unsettled.
+- **Resources live in a separate repository, `laputa`**, cloned beside this
+  one, so this repository carries only the tool and its own neutral
+  vocabulary. Named after Gulliver's Travels — the island of theorists who
+  model everything.
+  Reason: schemas derived from third-party standards carry those standards'
+  licences, so they are kept apart from the tool's Apache-2.0 code and
+  published only after their terms have been checked.
 - **This repo carries only its own neutral vocabulary.** The `archimate-*`
   fixtures, ids and namespace paths are renamed to **`archlang`** (decided and
   done: 49 files) so nothing here claims to embed ArchiMate. Prose that names
@@ -464,6 +458,6 @@ measured.
    `humphries.io` (as written in the prose).
 
 Settled in discussion: scope of retraction; no `version:` field; `archlang`
-(done); `--explain` as the report flag; `laputa` created private; the
+(done); `--explain` as the report flag; `laputa` as a separate repository; the
 derived-namespace shape. A header-less Turtle model names the schemas to check
 against with `--schema <id>` (ids, resolved through the library — not paths).
