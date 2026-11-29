@@ -18,6 +18,7 @@ file in this directory (`PHASE-5.md`).
 | `Roadmap.md` | the ordered delivery items and where each stands | current |
 | `Versioning.md` | what `0.Y.Z` means: Y is the phase number, Z bumps on each push | current |
 | `Publishing.md` | resolvable IRIs, and the state of Gulliver's licence, CI and releases | in progress |
+| `Retraction.md` | retraction in library order (retract and replace), retracting a value or a link, `restore`, and `retract:` in schemas | proposed |
 
 ## Phase records
 

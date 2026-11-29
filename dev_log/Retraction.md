@@ -1,0 +1,180 @@
+# Retraction in order, finer retraction, and retraction in schemas
+
+**Status: proposed 2026-11-29; R0 done (see section 6), R1 in progress.** It changes one rule of `PHASE-13.md` (§5, "retract wins") and invariant 5.
+
+## 1 What happens today (0.14.7, each case run)
+
+| case | result |
+|---|---|
+| a change set retracts `base:x` | `x` is gone from the change set's view; relationships still pointing at it are reported as dangling |
+| a part of an id retracts `x`, and the same or another part asserts `x` | `x` is gone, whichever file comes first |
+| a file retracts its own only declaration of `x` | `x` is gone, silently |
+| an importer retracts `base:x` and declares its own `x` | works, but the new `x` has the importer's IRI; nothing that pointed at the old one follows |
+| a schema file says `retract:` | parse error (unknown field) |
+| a model says `retract: [default:SomeClass]` | error: retract labels come from `imports:`, not `schemas:` |
+
+The rule behind the first four: an id's resolved graph is *merge everything, then remove everything retracted* (`Workspace::materialise_view`,
+`change_set::resolve_retractions`). The retract lists of an id's parts are unioned in the header, so the position of a retraction in the
+library order is lost before it is applied.
+
+## 2 What cannot be said, and who needs it
+
+Gulliver Explorer keeps a line of work as operations and writes them as later parts (its `docs/SERVER.md`, "Lines" and "What building
+it found"). Three operations have no part that says them, so a line that does any of them holds that model's file whole and stops
+following main for that model:
+
+1. **Take one value away** from a many-valued property of an element that stays.
+2. **Take one link away** (`links:` entries have no id, so they cannot be retracted).
+3. **Lift a retraction** ("Keep Ward 22 open": Home First retracts the ward, the what-if puts it back).
+
+The same gap is why Explorer's main line rewrites each model's one file instead of appending accepted operations as change parts, which is
+what its architecture (§3) planned and what `PHASE-13.md` promises ("a change is a file; writing a file appends it"). The notebook's change
+files (`changes/0007-…`) have the same limit.
+
+Two more, not from Explorer:
+
+4. **Replace an element keeping its identity.** Today a replacement needs a new name, and every relationship to the old one has to be
+   re-pointed.
+5. **A profile that narrows a schema** ("this programme does not use `BusinessActor`"; "this property is not allowed here").
+
+## 3 The change: an id is a fold over its parts, statement by statement
+
+`PHASE-13.md` already says the state is a fold over library order, and already lets a later part win a single-valued slot. Retraction is the
+one rule that ignores order. Make it obey it.
+
+```
+resolve(X):
+    g := the merge of resolve(I) for each import I of X          # unchanged
+    for each part P of X, in library order:
+        for each restore in P:   put back into g every triple of that subject that resolve(I) holds
+        for each retract in P:   remove the matching triples from g          (an entry that matches nothing in g is an error)
+        merge P's assertions into g                                          (slot overwrite as today)
+    return g
+```
+
+Within one part the order is fixed: restore, retract, assert. So a part that retracts `x` and declares `x` **replaces** it.
+
+| case | today | proposed |
+|---|---|---|
+| part 2 retracts `x` and re-declares it | gone | replaced: only part 2's `x`, same IRI, relationships to it still hold |
+| part 1 retracts `x`, part 2 asserts `x` | gone | present (part 2's) |
+| part 1 asserts `x`, part 2 retracts it, part 3 asserts it | gone | present (part 3's) |
+| a file retracts `x` and is the only one to declare it | gone, silently | error: the retraction matches nothing before it |
+| an importer retracts `base:x` | gone from the importer | the same |
+| a model imports both the retracting model and the original | sees `x` | the same (a retraction still changes only the id that declares it) |
+
+Invariant 5 becomes **"the last statement wins"**: an element is absent exactly when the last part to mention it retracted it.
+Invariant 3 (order) gains a clause: reordering two parts also changes the result where one retracts what the other asserts, and
+`--explain` names those elements.
+
+### Finer retraction
+
+A `retract:` entry is either an id, as now, or a mapping that names less than the whole element:
+
+```yaml
+retract:
+  - ward-22                                                  # the whole element (unchanged)
+  - {id: ward-22, property: tags}                            # every value of one property
+  - {id: ward-22, property: tags, value: escalation}         # one value
+  - {id: "base:summary-service", property: serves, target: "base:ward-22"}   # one link
+restore:
+  - base:ward-22                                             # undo an earlier part's retraction of an imported element
+```
+
+- `id` and `target` are ids (bare or `label:id`), `property` a schema property name (bare or `label:name`): the same resolution as
+  `links:`. No query-style retraction; every entry names exactly the triples it removes.
+- `restore` applies only to something the id imports and an earlier part of the same id retracted (whole or in part). To bring back
+  an element of the id's own, declare it again. A restore that undoes nothing is an error, like a retract that matches nothing.
+- A retraction of a single-valued property followed by a new value in the same part is just an overwrite; allowed, not needed.
+
+With these, every Explorer operation (add, set, link, unlink, remove, retract, restore) is a part, and so is every notebook change.
+
+### What does not change
+
+- A part graph is still compiled from one file and never edited; the retract and restore lists stay in the part's header.
+- A resolved graph is still a pure function of the library order and the files, so replay, idempotence, atomic load and early cutoff
+  (invariants 1, 2, 6, 7) hold as stated. Cutoff is still by the hash of the resolved graph.
+- Scope: a retraction changes the id that declares it and nothing upstream.
+- Dangling references are still reported by the check, not repaired.
+
+### What it costs
+
+- **A behaviour change.** A library that today relies on "retracted whatever later files say" resolves differently. I know of no such
+  file: the fixtures, PHASe and Explorer's overlays all retract in the last part that mentions the element. An audit of the libraries
+  (as was done for schema slot overwrite) comes first, and `--explain` reports every element whose presence depends on the new rule.
+- **Implementation.** `materialise_view` becomes a loop over parts instead of one set difference; `slot_overwrites` already works in
+  graph order. The header keeps retractions per part, not unioned. `retractions` (the command) reports, per entry, the part, what it
+  removed, and whether a later part put it back.
+- **Fold cost.** One pass per part instead of one per id. Compaction (Explorer's K6: folding ordered parts into one) becomes
+  straightforward, since the fold's result for a prefix of parts is itself a valid single part.
+
+## 4 Retraction in schemas
+
+A schema id is built from parts and imports, like a model id, but has no `retract:`. Proposed: the same statement, the same fold,
+the same scope rule.
+
+```yaml
+id: northvale-profile
+imports: [archlang-lite]
+retract:
+  - BusinessActor                                   # a class
+  - serving                                         # a relationship type
+  - {class: ApplicationComponent, property: name}   # one property of a class
+  - {enum: Priority, value: low}                    # one enum value
+classes:
+  - name: Clinician                                 # a replacement, if wanted
+```
+
+- **Scope.** `northvale-profile` lacks `BusinessActor`; `archlang-lite` is unchanged. A model whose `schemas:` names the profile cannot use the
+  class; a model that also names `archlang-lite` directly has it again. This is the model rule, unchanged.
+- **Replace in order** works as for models: retract a class and declare it again in the same or a later part, and the new declaration
+  stands alone. That is cleaner than today's slot overwrite when the wish is "this class, and only these properties".
+- **What is left pointing at it** is reported, not repaired, exactly as a dangling relationship end is in a model:
+  a class that `extends` a retracted class; a relationship type whose only source or only target was the retracted class (if others
+  remain, the retracted one simply leaves the list); a property whose range was a retracted class or enum.
+- **Models** need no new rule. An element of a retracted class fails the check with the existing "type is not declared" message, plus a
+  note that the class was retracted and by which file. Retracting a property makes values of it an error under the existing closed-shape rule.
+- **A model cannot retract schema things.** `retract: [default:BusinessActor]` stays an error. Narrowing a schema is a schema's job
+  (a profile), so there is one place to look.
+
+**The work this needs first.** Models have one resolved graph per id; schemas do not. A command takes the closure of the schema ids
+a model names and compiles shapes from their part graphs (`schema_closure`, `shapes_for`). Schema retraction needs a resolved graph
+per schema id, built by the same fold, with shapes compiled from that. This is the larger part of the schema work, and it would also
+make the existing schema slot overwrite and the model fold one mechanism.
+
+## 5 Weighing it against the plan
+
+- **`PHASE-13.md`.** This completes its idea; it does not replace it. "A change is a file" was true for adding and overwriting and false
+  for taking away. One rule (§5) and one invariant (5) are rewritten; the other six invariants and the load procedure stand.
+- **Explorer.** Its SERVER.md says: "If Gulliver gained a way to retract a link or a value, every line would be a part; nothing else here
+  would change." Finer retraction and `restore` are that. They also let main be base parts plus accepted change parts, as its
+  architecture first planned, which removes the whole-file rewrite and the special case of a line that "holds a model whole".
+  Schema proposals in Explorer only *extend* the programme's profile, so schema retraction is not needed there yet.
+- **Public release.** The repository went public on 2026-11-29. This is a change to what files mean, so it belongs in a minor version
+  with a note in the release, and the docs (`yaml-model.md`, `library.md`) currently state the opposite ("you cannot retract and replace
+  within an id").
+- **Risk.** Order now decides presence, not only values. That is more to reason about; the answer is the same as for slot overwrite:
+  `--explain` and `retractions` say which part decided, for every element where order mattered.
+
+## 6 Order of building
+
+| step | what | proves |
+|---|---|---|
+| R0 | **done 2026-11-29.** audit the libraries for a retraction that a later or same part re-asserts: 190 model files, 133 ids, 22 `retract:` entries across Gulliver's tests and docs, PHASe, laputa, Explorer, healthcare and gulliver-nb; none re-asserts (as an element, a relationship or a `links:` source) what its id retracts. Not covered: parts Explorer writes at run time | the behaviour change touches nothing in use |
+| R1 | the ordered fold for whole-element retraction; retract-and-replace; the self-retraction error; `--explain` and `retractions` updated; replay tests | the table in section 3 |
+| R2 | property, value and link retraction | Explorer's unlink and clear as parts |
+| R3 | `restore` | Explorer's "Keep Ward 22 open" as a part |
+| R4 | a resolved graph per schema id | one fold for schemas and models; no behaviour change |
+| R5 | `retract:` in schemas | section 4 |
+
+R1 to R3 are useful without R4 and R5, and are what Explorer is waiting for.
+
+## 7 Open questions
+
+1. ~~Should retract-and-replace in one file be allowed?~~ **Decided 2026-11-29: allowed.** A part that retracts `x` and declares `x` replaces it.
+2. Should restoring something that a *later* part then retracts again be reported? Proposed: no, it is just order.
+3. Is `restore` the right word, given Explorer already uses it for the operation? Proposed: yes, for that reason.
+4. For a relationship type that loses its last source or target class: an error (proposed), or the type is retracted with it?
+5. Does anyone need a model to narrow a schema for itself alone, without a profile? Proposed: no.
+6. Two side findings from testing, separate from this design: one unparseable schema file on the library path fails every `model`
+   command (while `query` only warns); and the silent self-retraction, which R1 turns into an error.
