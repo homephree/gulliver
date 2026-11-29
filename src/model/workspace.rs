@@ -1029,37 +1029,55 @@ impl Workspace {
         Ok(graphs)
     }
 
-    /// Copies `graphs` into one graph (the id's resolved graph), leaving out everything `header`
-    /// retracts.
+    /// Each part's `retract:` entries with where its graph sits in `graphs` (the id's library order).
+    fn part_retractions(&self, id: &str, graphs: &[NamedNode]) -> Vec<change_set::PartRetractions> {
+        self.loaded(Kind::Model, id)
+            .parts
+            .iter()
+            .filter_map(|part| {
+                let entries = match self.files.cached_model(&part.path).as_deref() {
+                    Some(ModelFile::Yaml(source)) => source.retract.clone(),
+                    _ => Vec::new(),
+                };
+                let position = graphs.iter().position(|graph| *graph == part.graph)?;
+                (!entries.is_empty()).then_some(change_set::PartRetractions { position, entries })
+            })
+            .collect()
+    }
+
+    /// For each subject `header`'s parts retract, the index in `graphs` below which it is removed
+    /// (`change_set::retraction_bounds`).
+    fn retraction_bounds(
+        &self,
+        header: &Header,
+        graphs: &[NamedNode],
+    ) -> Result<HashMap<NamedOrBlankNode, usize>, DiagnosticDocument> {
+        let scope = self.scope(header);
+        change_set::retraction_bounds(
+            &self.store.store,
+            graphs,
+            &scope.namespace,
+            &scope.import_prefixes,
+            &self.part_retractions(&header.id, graphs),
+        )
+    }
+
+    /// Copies `graphs` into one graph (the id's resolved graph), in library order: a part's
+    /// retraction removes what earlier graphs say of an element, and what the same or a later part
+    /// says of it stands (`dev_log/Retraction.md`).
     fn materialise_view(
         &self,
         header: &Header,
         graphs: &[NamedNode],
         shapes: &GraphView,
     ) -> Result<NamedNode, DiagnosticDocument> {
-        let negative = derived_graph_iri(&header.id, "retract").map_err(to_doc)?;
         let resolved = derived_graph_iri(&header.id, "resolved").map_err(to_doc)?;
-        self.store.clear_graph(&negative).map_err(to_doc)?;
         self.store.clear_graph(&resolved).map_err(to_doc)?;
 
-        let scope = self.scope(header);
-        change_set::resolve_retractions(
-            &self.store.store,
-            &GraphView::union(graphs.iter().cloned()),
-            &negative,
-            &scope.namespace,
-            &scope.import_prefixes,
-            &header.retract,
-        )?;
-        let mut removed: HashSet<(NamedOrBlankNode, NamedNode, Term)> = self
-            .store
-            .store
-            .quads_for_pattern(None, None, None, Some((&negative).into()))
-            .filter_map(Result::ok)
-            .map(|quad| (quad.subject, quad.predicate, quad.object))
-            .collect();
+        let bounds = self.retraction_bounds(header, graphs)?;
         // A later graph's value replaces an earlier one in a single-valued slot.
-        for overwrite in self.slot_overwrites(shapes, graphs) {
+        let mut removed: HashSet<(NamedOrBlankNode, NamedNode, Term)> = HashSet::new();
+        for overwrite in self.slot_overwrites(shapes, graphs, &bounds) {
             for (_, value) in overwrite.replaced {
                 removed.insert((
                     overwrite.subject.clone(),
@@ -1068,13 +1086,19 @@ impl Workspace {
                 ));
             }
         }
-        for graph in graphs {
+        for (index, graph) in graphs.iter().enumerate() {
             for quad in self
                 .store
                 .store
                 .quads_for_pattern(None, None, None, Some(graph.into()))
                 .filter_map(Result::ok)
             {
+                if bounds
+                    .get(&quad.subject)
+                    .is_some_and(|bound| index < *bound)
+                {
+                    continue;
+                }
                 let key = (quad.subject, quad.predicate, quad.object);
                 if removed.contains(&key) {
                     continue;

@@ -138,7 +138,7 @@ fn two_values_in_one_part_are_still_an_error() {
 }
 
 #[test]
-fn a_retraction_still_wins_over_every_merged_part() {
+fn a_retraction_removes_what_earlier_merged_parts_said() {
     let c = case();
     let a = c.part("a.model.yaml", Y1);
     let b = write_in(

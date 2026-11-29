@@ -325,11 +325,160 @@ fn a_retraction_changes_the_id_that_declares_it_for_its_importers_only() {
     );
 }
 
+/// The elements of `h`, with each one's type, as query output.
+fn typed(target: &Path, dir: &Path) -> String {
+    gulliver::run_query_command(
+        target,
+        &gulliver::QueryOptions {
+            library: vec![schema_lib(), dir_str(dir)],
+            sparql: Some(
+                "SELECT ?e ?t WHERE { ?e a ?t FILTER(STRSTARTS(STR(?e), \"https://humphries.tech/model/h#\")) }"
+                    .to_string(),
+            ),
+            format: gulliver::QueryFormat::Csv,
+            ..gulliver::QueryOptions::default()
+        },
+    )
+    .unwrap_or_else(|d| panic!("{d:?}"))
+}
+
 #[test]
-fn you_cannot_retract_and_replace_within_an_id() {
-    // The retraction removes the named thing wherever it was asserted —
-    // including a re-assertion in another part of the same id. To replace
-    // something, give the replacement a new name.
+fn a_part_that_retracts_and_declares_an_element_replaces_it() {
+    // dev_log/Retraction.md: within a part the order is retract, then assert.
+    // The replacement keeps the name, so what pointed at the old one still holds.
+    let dir = scratch();
+    model(
+        &dir,
+        "h1.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: BusinessActor\n  - id: svc\n    type: BusinessService\nrelationships:\n  - id: r\n    type: serving\n    source: svc\n    target: x\n",
+    );
+    let second = model(
+        &dir,
+        "h2.model.yaml",
+        "h",
+        "retract: [x]\nelements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    let summary = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[])
+        .expect("the relationship to x still has its target");
+    assert_eq!(summary.element_count, 2, "svc and the one x");
+    assert_eq!(summary.relationship_count, 1);
+    assert_eq!(typed(&second, &dir).matches("#x,").count(), 1);
+}
+
+#[test]
+fn a_replacement_changes_the_type_and_drops_the_old_properties() {
+    let dir = scratch();
+    model(
+        &dir,
+        "h1.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: ApplicationComponent\n    properties:\n      name: [\"Old\"]\n",
+    );
+    let second = model(
+        &dir,
+        "h2.model.yaml",
+        "h",
+        "retract: [x]\nelements:\n  - id: x\n    type: BusinessService\n",
+    );
+    let summary = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[])
+        .expect("only the replacement is checked");
+    assert_eq!(summary.element_count, 1);
+    let out = typed(&second, &dir);
+    assert!(out.contains("BusinessService"), "{out}");
+    assert!(!out.contains("ApplicationComponent"), "{out}");
+}
+
+#[test]
+fn what_a_later_part_asserts_stands_after_an_earlier_retraction() {
+    let dir = scratch();
+    model(
+        &dir,
+        "h1.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    model(&dir, "h2.model.yaml", "h", "retract: [x]\n");
+    let third = model(
+        &dir,
+        "h3.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: BusinessService\n",
+    );
+    let summary = run_model_check_command(&third, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
+    assert_eq!(summary.element_count, 1, "the third part's x");
+    assert!(typed(&third, &dir).contains("BusinessService"));
+}
+
+#[test]
+fn a_retraction_removes_what_earlier_parts_declared() {
+    let dir = scratch();
+    model(
+        &dir,
+        "h1.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    let second = model(&dir, "h2.model.yaml", "h", "retract: [x]\n");
+    let summary = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
+    assert_eq!(summary.element_count, 0);
+}
+
+#[test]
+fn a_file_that_retracts_only_what_it_declares_itself_is_an_error() {
+    // Nothing stands before the retraction, so it matches nothing: almost
+    // certainly a mistake, and no longer an element that silently vanishes.
+    let dir = scratch();
+    let only = model(
+        &dir,
+        "h1.model.yaml",
+        "h",
+        "retract: [x]\nelements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    let error = run_model_check_command(&only, &[schema_lib(), dir_str(&dir)], &[])
+        .expect_err("the retraction has nothing before it to remove");
+    assert!(
+        format!("{error:?}").contains("matches nothing"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_retraction_before_the_declaring_part_is_an_error() {
+    let dir = scratch();
+    model(&dir, "h1.model.yaml", "h", "retract: [x]\n");
+    let second = model(
+        &dir,
+        "h2.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    let error = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[])
+        .expect_err("x is declared only after the part that retracts it");
+    assert!(
+        format!("{error:?}").contains("matches nothing"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn two_parts_may_retract_the_same_element() {
+    // Found in a real library: two parts of one id each retract the same imported element.
+    let dir = scratch();
+    model(
+        &dir,
+        "h1.model.yaml",
+        "h",
+        "elements:\n  - id: x\n    type: BusinessActor\n",
+    );
+    model(&dir, "h2.model.yaml", "h", "retract: [x]\n");
+    let third = model(&dir, "h3.model.yaml", "h", "retract: [x]\n");
+    let summary = run_model_check_command(&third, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
+    assert_eq!(summary.element_count, 0);
+}
+
+#[test]
+fn explain_says_a_retracted_element_was_replaced() {
     let dir = scratch();
     model(
         &dir,
@@ -341,10 +490,16 @@ fn you_cannot_retract_and_replace_within_an_id() {
         &dir,
         "h2.model.yaml",
         "h",
-        "retract: [x]\nelements:\n  - id: x\n    type: BusinessActor\n",
+        "retract: [x]\nelements:\n  - id: x\n    type: BusinessService\n",
     );
-    let summary = run_model_check_command(&second, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
-    assert_eq!(summary.element_count, 0, "x is gone, replacement and all");
+    let report =
+        gulliver::run_explain_command(&second, &[schema_lib(), dir_str(&dir)], &[]).unwrap();
+    assert!(report.contains("entry: x"), "{report}");
+    assert!(report.contains("replaced, not removed"), "{report}");
+    assert!(
+        report.contains("h1.model.yaml"),
+        "what was removed: {report}"
+    );
 }
 
 // ---------------------------------------------------------------------

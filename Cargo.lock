@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "gulliver"
-version = "0.14.7"
+version = "0.14.8"
 dependencies = [
  "clap",
  "oxigraph",

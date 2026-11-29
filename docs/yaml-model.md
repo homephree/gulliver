@@ -163,24 +163,45 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to []
   space).
 
 - **`retract`** — optional, defaults to `[]`. Ids, **in an imported id or in
-  this one's own parts**, whose triples are removed from the view before
-  checking. Each entry is a bare id (this model's own) or `label:id` (in the
-  imported id that label stands for). Retracting an id expands, at resolve
-  time, to every triple currently asserted with that subject — so
-  `retract: [epic-epr]` removes the whole element, but any relationship
-  still pointing at it now has a dangling endpoint, reported the same way a
-  mistyped `type:` is. List the relationship ids alongside it to retract
-  them too. There is deliberately no query-style retraction — an id you
-  write down is an id you can read back later. A `retract` entry that
-  matches nothing is an error.
+  an earlier part of this one**, whose triples are removed from the view
+  before checking. Each entry is a bare id (this model's own) or `label:id`
+  (in the imported id that label stands for). Retracting an id removes every
+  triple asserted with that subject — so `retract: [epic-epr]` removes the
+  whole element, but any relationship still pointing at it now has a dangling
+  endpoint, reported the same way a mistyped `type:` is. List the
+  relationship ids alongside it to retract them too. There is deliberately
+  no query-style retraction — an id you write down is an id you can read
+  back later.
+
+  **Retraction follows the library order.** A part's `retract:` removes what
+  the model's imports and its *earlier* parts say about the element. What
+  the same part, or a later one, says about it stands. So:
+
+  - **To replace an element, retract it and declare it again**, in the same
+    file or a later one. The replacement keeps the name, so relationships
+    that point at it still hold; nothing of the old declaration (its type,
+    its properties) is left.
+
+    ```yaml
+    retract: [epic-epr]
+    elements:
+      - id: epic-epr
+        type: ApplicationComponent
+        properties:
+          name: ["The new record system"]
+    ```
+
+  - A `retract` entry that matches nothing asserted before it is an error.
+    That covers a mistyped id, and a file that retracts something only it
+    (or a later part) declares. Two parts may retract the same element.
+  - `gulliver model <target> --explain` and `gulliver retractions` say, for
+    each entry, which file declared it, what it removed, and whether the
+    element was declared again (replaced, not removed).
 
   **A retraction changes the id that declares it.** Retract something in
   one of `hospital`'s parts and `hospital` is different for everyone who
   imports it. Consequences worth knowing:
 
-  - You cannot retract and replace within an id: the retraction removes the
-    named thing wherever it was asserted, including a re-assertion in
-    another part. Give a replacement a new name.
   - A retraction does not reach back into the id it retracts *from*: if `m`
     says `retract: [hosp:firewall]`, then `m` (and whatever imports `m`)
     lacks `firewall`, but `hospital` itself is unchanged — a model that

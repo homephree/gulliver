@@ -26,6 +26,7 @@ impl Workspace {
         &self,
         shapes: &GraphView,
         graphs: &[NamedNode],
+        bounds: &HashMap<NamedOrBlankNode, usize>,
     ) -> Vec<Overwrite> {
         let store = &self.store.store;
         let single = checks::single_valued_slots(store, shapes);
@@ -42,6 +43,13 @@ impl Workspace {
                 .quads_for_pattern(None, None, None, Some(graph.into()))
                 .filter_map(Result::ok)
             {
+                // Retracted before this graph's part: not there to clash with.
+                if bounds
+                    .get(&quad.subject)
+                    .is_some_and(|bound| index < *bound)
+                {
+                    continue;
+                }
                 if quad.predicate == rdf_type {
                     if let Term::NamedNode(class) = &quad.object {
                         types

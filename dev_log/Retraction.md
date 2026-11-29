@@ -1,6 +1,6 @@
 # Retraction in order, finer retraction, and retraction in schemas
 
-**Status: proposed 2026-11-29; R0 done (see section 6), R1 in progress.** It changes one rule of `PHASE-13.md` (§5, "retract wins") and invariant 5.
+**Status: R0 and R1 done (0.14.8, 2026-11-29); R2 to R5 proposed.** It changes one rule of `PHASE-13.md` (§5, "retract wins") and invariant 5.
 
 ## 1 What happens today (0.14.7, each case run)
 
@@ -47,7 +47,7 @@ resolve(X):
     g := the merge of resolve(I) for each import I of X          # unchanged
     for each part P of X, in library order:
         for each restore in P:   put back into g every triple of that subject that resolve(I) holds
-        for each retract in P:   remove the matching triples from g          (an entry that matches nothing in g is an error)
+        for each retract in P:   remove the matching triples from g          (an entry that matches nothing asserted before P is an error)
         merge P's assertions into g                                          (slot overwrite as today)
     return g
 ```
@@ -57,7 +57,7 @@ Within one part the order is fixed: restore, retract, assert. So a part that ret
 | case | today | proposed |
 |---|---|---|
 | part 2 retracts `x` and re-declares it | gone | replaced: only part 2's `x`, same IRI, relationships to it still hold |
-| part 1 retracts `x`, part 2 asserts `x` | gone | present (part 2's) |
+| part 1 retracts `x` (declared nowhere before it), part 2 asserts `x` | gone | error: the retraction matches nothing before it |
 | part 1 asserts `x`, part 2 retracts it, part 3 asserts it | gone | present (part 3's) |
 | a file retracts `x` and is the only one to declare it | gone, silently | error: the retraction matches nothing before it |
 | an importer retracts `base:x` | gone from the importer | the same |
@@ -161,7 +161,7 @@ make the existing schema slot overwrite and the model fold one mechanism.
 | step | what | proves |
 |---|---|---|
 | R0 | **done 2026-11-29.** audit the libraries for a retraction that a later or same part re-asserts: 190 model files, 133 ids, 22 `retract:` entries across Gulliver's tests and docs, PHASe, laputa, Explorer, healthcare and gulliver-nb; none re-asserts (as an element, a relationship or a `links:` source) what its id retracts. Not covered: parts Explorer writes at run time | the behaviour change touches nothing in use |
-| R1 | the ordered fold for whole-element retraction; retract-and-replace; the self-retraction error; `--explain` and `retractions` updated; replay tests | the table in section 3 |
+| R1 | **done 2026-11-29 (0.14.8).** the ordered fold for whole-element retraction; retract-and-replace; the self-retraction error; `--explain` and `retractions` updated; replay tests | the table in section 3 |
 | R2 | property, value and link retraction | Explorer's unlink and clear as parts |
 | R3 | `restore` | Explorer's "Keep Ward 22 open" as a part |
 | R4 | a resolved graph per schema id | one fold for schemas and models; no behaviour change |
@@ -178,3 +178,17 @@ R1 to R3 are useful without R4 and R5, and are what Explorer is waiting for.
 5. Does anyone need a model to narrow a schema for itself alone, without a profile? Proposed: no.
 6. Two side findings from testing, separate from this design: one unparseable schema file on the library path fails every `model`
    command (while `query` only warns); and the silent self-retraction, which R1 turns into an error.
+
+## 8 What building R1 found
+
+- **Two parts may retract the same element.** The first rule written ("an entry must match something still standing") made a second
+  retraction of the same element an error. Explorer's Northvale workspace does exactly that when its main file is read beside the example
+  parts, so the rule is now "must match something asserted before this part, retracted since or not". A typo and a self-retraction are
+  still errors.
+- **As built**, the fold is not a loop that edits a graph. For each retracted subject it records the position of the last part that
+  retracts it (`change_set::retraction_bounds`); a triple survives when the graph that asserts it is at or after that position. The result
+  is the same as the fold in section 3, in one pass, and slot overwrite ignores what was retracted before it could clash.
+- **Checked against the libraries.** The model summary and every non-blank-node triple of the resolved view were compared between the
+  0.14.7 release and this build for 117 model files (PHASe, laputa, Explorer, healthcare): identical for all of them.
+- `retractions` and `--explain` report one row per entry per declaring file, count only what stood before that file, and note when the
+  element is declared again ("replaced, not removed").

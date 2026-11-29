@@ -188,11 +188,13 @@ id changes every derived IRI.
 
 - **Retraction** is by id and changes **the id that declares it**: retract
   something in one of `hospital`'s parts and `hospital` is different for
-  everyone who imports it. You cannot retract and replace within an id (the
-  retraction removes a re-assertion in another part too — give replacements
-  new names). A retraction does not reach back into the id it retracts from:
-  a model importing both the retracting model and the original sees the
-  thing again. A retract that matches nothing is an error. See
+  everyone who imports it. It follows the library order: a part's
+  retraction removes what the id's imports and its earlier parts say of the
+  element, and what the same or a later part says stands, so retracting an
+  element and declaring it again replaces it. A retraction does not reach
+  back into the id it retracts from: a model importing both the retracting
+  model and the original sees the thing again. A retract that matches
+  nothing asserted before it is an error. See
   [`yaml-model.md`](yaml-model.md).
 - **Merging parts** (`PHASE-13.md`). Loading another part of an id **merges** at the triple
   level: the result is the union of what the parts say, a superset (two parts that each describe

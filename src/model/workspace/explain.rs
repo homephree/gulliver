@@ -282,7 +282,8 @@ impl Workspace {
                     graphs.push(graph);
                 }
             }
-            for overwrite in self.slot_overwrites(&shapes, &graphs) {
+            let bounds = self.retraction_bounds(&header, &graphs)?;
+            for overwrite in self.slot_overwrites(&shapes, &graphs, &bounds) {
                 reports.push(OverwriteReport {
                     model: id.clone(),
                     element: overwrite
@@ -318,32 +319,39 @@ impl Workspace {
             if header.retract.is_empty() {
                 continue;
             }
-            // What the id saw before its own retractions: its parts and the
-            // resolved views of what it imports.
-            let mut graphs = self.part_graphs(Kind::Model, &id);
+            // The id's library order: what it imports, then its own parts.
+            let mut graphs: Vec<NamedNode> = Vec::new();
             for entry in &header.imports {
-                graphs.extend(self.resolved_graphs(&entry.id)?);
+                for graph in self.resolved_graphs(&entry.id)? {
+                    if !graphs.contains(&graph) {
+                        graphs.push(graph);
+                    }
+                }
+            }
+            for graph in self.part_graphs(Kind::Model, &id) {
+                if !graphs.contains(&graph) {
+                    graphs.push(graph);
+                }
             }
             let scope = self.scope(&header);
             let files = self.graph_files();
-            let declaring: Vec<(PathBuf, Vec<String>)> = self
+            let declaring: Vec<(PathBuf, usize, Vec<String>)> = self
                 .loaded(Kind::Model, &id)
                 .parts
                 .iter()
-                .map(|part| {
+                .filter_map(|part| {
                     let retract = match self.files.cached_model(&part.path).as_deref() {
                         Some(ModelFile::Yaml(source)) => source.retract.clone(),
                         _ => Vec::new(),
                     };
-                    (part.path.clone(), retract)
+                    let position = graphs.iter().position(|graph| *graph == part.graph)?;
+                    Some((part.path.clone(), position, retract))
                 })
                 .collect();
-            for entry in &header.retract {
-                let declared_in: Vec<PathBuf> = declaring
-                    .iter()
-                    .filter(|(_, list)| list.contains(entry))
-                    .map(|(path, _)| path.clone())
-                    .collect();
+            for (entry, path, position) in declaring.iter().flat_map(|(path, position, list)| {
+                list.iter().map(move |entry| (entry, path, *position))
+            }) {
+                let declared_in = [path.clone()];
                 let resolved_to = match entry.split_once(':') {
                     Some((label, local)) => scope
                         .import_prefixes
@@ -352,9 +360,11 @@ impl Workspace {
                         .unwrap_or_else(|| format!("(unknown label {label:?})")),
                     None => format!("{}{entry}", scope.namespace),
                 };
+                // What this entry removed: the element's triples in the graphs before its part.
                 let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+                let mut restated = false;
                 if let Ok(subject) = NamedNode::new(&resolved_to) {
-                    for graph in &graphs {
+                    for (index, graph) in graphs.iter().enumerate() {
                         let n = self
                             .store
                             .store
@@ -366,13 +376,18 @@ impl Workspace {
                             )
                             .filter_map(Result::ok)
                             .count();
-                        if n > 0 {
-                            let name = files
-                                .get(graph.as_str())
-                                .cloned()
-                                .unwrap_or_else(|| graph.as_str().to_string());
-                            *counts.entry(name).or_default() += n;
+                        if n == 0 {
+                            continue;
                         }
+                        if index >= position {
+                            restated = true;
+                            continue;
+                        }
+                        let name = files
+                            .get(graph.as_str())
+                            .cloned()
+                            .unwrap_or_else(|| graph.as_str().to_string());
+                        *counts.entry(name).or_default() += n;
                     }
                 }
                 let declared_names: Vec<String> = declared_in
@@ -383,7 +398,7 @@ impl Workspace {
                     .keys()
                     .filter(|file| !declared_names.contains(file))
                     .collect();
-                let note = (!elsewhere.is_empty() && !declared_names.is_empty()).then(|| {
+                let mut note = (!elsewhere.is_empty() && !declared_names.is_empty()).then(|| {
                     format!(
                         "removed content came from a part other than the one that declared the \
                          retraction: {}",
@@ -394,6 +409,14 @@ impl Workspace {
                             .join(", ")
                     )
                 });
+                if restated {
+                    let replaced = "the same part or a later one declares it again, so it is \
+                                    replaced, not removed";
+                    note = Some(match note {
+                        Some(text) => format!("{text}; {replaced}"),
+                        None => replaced.to_string(),
+                    });
+                }
                 reports.push(RetractionReport {
                     model: id.clone(),
                     entry: entry.clone(),

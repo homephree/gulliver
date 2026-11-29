@@ -77,6 +77,9 @@ multivalued flags), while a property that only one file declares is kept. A rela
 **Every overwrite is reported by `--explain`** (what was replaced, by which file), so nothing disappears silently.
 
 ### 5 Retract
+> **Superseded in 0.14.8 by `Retraction.md` (R1):** retraction now follows the library order. A part's retraction removes what earlier
+> graphs say of the element; what the same or a later part says stands. Invariant 5 becomes "the last statement wins".
+
 `retract: [x]` removes the element `x` from the resolved graph, as today (`change_set::resolve_retractions`), and a retraction that matches nothing is
 an error. It is subject-level and unchanged. It is **applied after merging**, so a retracted element stays retracted whatever later files assert about it.
 (That is the existing rule: a retraction removes the element wherever it was asserted. To replace an element, use a new name, or merge a new
