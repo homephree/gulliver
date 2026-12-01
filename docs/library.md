@@ -19,7 +19,7 @@ imports: [hosp:@hospital]                       # a model, under the local name 
 | **part** | one file declaring that id. An id is the union of all its parts. |
 | **library path** | an ordered list of entries selecting the candidate files. |
 | **import** | brings an id into scope under a local name (its *label*). |
-| **retraction** | deliberate removal, by id: `retract: [x]`. |
+| **retraction** | deliberate removal, by id: `retract: [x]`. Finer: `unset:` (a property's values), `unlink:` (a link); `restore:` puts back. |
 | **merge** | combining the parts of an id: the union of what they say, a superset |
 | **slot** | one value-holding place: an element's property (the element and the property name) |
 | **collision** | one name declared by more than one part. Declarations merge; a clash in a single-valued slot is won by the later part |
@@ -93,8 +93,8 @@ stale file anywhere on the path becomes visible.
 Many files may declare one id — that is how a large vocabulary (FHIR) or a
 large model (a hospital estate) is spread over files. Parts must **agree on
 `namespace`** if they state one, and **union** on everything else
-(`schemas`, `imports`, `retract`, `log`, and the elements, relationships,
-classes and enums they declare). A part that omits `namespace` takes the
+(`schemas`, `imports`, `log`, and the elements, relationships, classes and
+enums they declare; what a part retracts applies in library order). A part that omits `namespace` takes the
 one the others state; if none does, it is derived — see below.
 
 An id is the unit you would **own, version or swap** — think tens of ids
@@ -135,7 +135,8 @@ one is a schema). Write `--library '*.yaml'`.
 `gulliver model <path> --explain` (and `check <path> --explain` in the REPL/
 MCP) reports instead of checking: each id's files and the library entry that
 selected each; every name declared in more than one place, as `identical`
-(they union to what each says) or `conflict`; and, per `retract:` entry, who
+(they union to what each says) or `conflict`; and, per `retract:`, `unset:`,
+`unlink:` and `restore:` entry, who
 declared it, what it resolved to, which files asserted what it removed, and a
 note when some of that came from a part other than the declaring one. A
 conflict that `check` reports (two values for a single-valued property) also
@@ -194,8 +195,11 @@ id changes every derived IRI.
   element and declaring it again replaces it. A retraction does not reach
   back into the id it retracts from: a model importing both the retracting
   model and the original sees the thing again. A retract that matches
-  nothing asserted before it is an error. See
-  [`yaml-model.md`](yaml-model.md).
+  nothing asserted before it is an error. `unset:` takes a property's
+  values (or one of them) from an element that stays, `unlink:` takes one
+  link, and `restore:` puts back what an earlier part took from an import;
+  all three follow the same order and scope. So every change to a model can
+  be written as a later part. See [`yaml-model.md`](yaml-model.md).
 - **Merging parts** (`PHASE-13.md`). Loading another part of an id **merges** at the triple
   level: the result is the union of what the parts say, a superset (two parts that each describe
   element `y` give a `y` with all their properties, and nothing is lost by adding another part).

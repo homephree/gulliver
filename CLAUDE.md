@@ -121,12 +121,15 @@ authoritative for intent; this file is authoritative for how we build.
 - **A model's `imports:` composes data; a retraction changes the id that
   declares it.** `imports:` names other *models* by id; their data joins
   this model's view. `retract:` (by id: bare = own, `label:x` = imported)
-  is resolved once, against the loaded set, into a negative-image graph
-  (`change_set::resolve_retractions`). Scope of retraction: **it changes the
-  declaring id** — `view(i) = own(i) ∪ ⋃ view(j) − retract(i)`. Every model id gets a
-  materialised *resolved graph* (`Workspace::resolve`). It does not reach back into the id
-  it retracts from; it can reach across parts of the same id; a retract
-  matching nothing is an error. Parts **merge** (union, a superset);
+  takes a whole element away; `unset:` a property's values or one of them;
+  `unlink:` one link; `restore:` puts back what an earlier part took from an
+  import. All are applied **in library order** (`change_set::fold`,
+  `dev_log/Retraction.md`): a part's statements act on what the imports and
+  earlier parts assert, and what the same or a later part asserts stands, so
+  retract-and-declare replaces. Scope: **they change the declaring id**. Every
+  model id gets a materialised *resolved graph* (`Workspace::resolve`). A
+  retraction does not reach back into the id it retracts from; it can reach
+  across parts of the same id; one matching nothing is an error. Parts **merge** (union, a superset);
   a clash in a single-valued slot (same element, same property) is won by the later part in
   library order and reported by `--explain` (Phase 13); two values in one part are check violations.
 - **Unknown fields are errors.** Schema, model and viewpoint entries reject a

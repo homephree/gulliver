@@ -54,8 +54,9 @@ id (`gulliver doc library`). Parts of one id:
 - must **agree on `namespace`** if they state one (a part that omits it
   takes the one the others state; disagreement is an error naming both
   files);
-- **union** on `schemas:`, `imports:`, `retract:`, `log:` and on the
-  elements and relationships they declare;
+- **union** on `schemas:`, `imports:`, `log:` and on the elements and
+  relationships they declare (`retract:`, `unset:`, `unlink:` and `restore:`
+  apply in the order of the parts — see `retract` below);
 - may not use one label for two different ids.
 
 ## Top-level shape
@@ -71,7 +72,10 @@ schemas: [<default|label>:@<id>, ...]     # schemas this model is based on; or a
 imports: [<label>:@<id> | "@<id>", ...]   # optional, defaults to [] — other models to compose with; or a map  {<label>: <id>}
 elements: [...]        # optional, defaults to []
 relationships: [...]   # optional, defaults to []
-retract: [<id> | <label>:<id>, ...]   # optional, defaults to []
+retract: [<id> | <label>:<id>, ...]   # optional, defaults to [] — take whole elements away
+unset: [{id, property, value?}, ...]  # optional — take a property's values away, or one of them
+unlink: [{source, property, target}, ...]   # optional — take links away
+restore: [<label>:<id>, ...]          # optional — put back what an earlier part took from an import
 ```
 
 - **`id`** — this model's identifier, and the name other models import it
@@ -197,6 +201,47 @@ retract: [<id> | <label>:<id>, ...]   # optional, defaults to []
   - `gulliver model <target> --explain` and `gulliver retractions` say, for
     each entry, which file declared it, what it removed, and whether the
     element was declared again (replaced, not removed).
+
+- **`unset`**, **`unlink`**, **`restore`** — optional. They take away less
+  than a whole element, and put back. Like `retract`, each changes the id
+  that declares it, follows the library order (it acts on what the imports
+  and *earlier* parts say; what the same part or a later one says stands),
+  and is an error when it matches nothing.
+
+  ```yaml
+  id: keep-ward-22
+  schemas: [default:@care]
+  imports: [base:@northvale]
+
+  unset:
+    - {id: "base:ward-22", property: tags, value: escalation}   # one value
+    - {id: "base:ward-22", property: notes}                     # every value
+  unlink:
+    - {source: "base:summary-service", property: serves, target: "base:ward-22"}
+  restore: ["base:ward-21"]
+  ```
+
+  - **`unset`** takes values of one property from an element that stays:
+    the one `value` given, or every value when there is none. `value` is
+    read as text, as a property value is. `property` is a property name the
+    schema declares: bare (the default schema) or `label:name`, the rule
+    `links:` follows. To change a many-valued property, unset the old value
+    and set the new one, in the same file if you like.
+  - **`unlink`** takes one link away. Write the entry exactly as the
+    `links:` entry (or the element's `references:`) that made it:
+    `source`, `property`, `target`. Both ends stay.
+  - **`restore`** puts back everything the imports say of an element that an
+    earlier part of this id took away, whole (`retract`) or in part
+    (`unset`, `unlink`). It applies to imported elements only: to bring back
+    an element of this model's own, declare it again. What this model's own
+    earlier parts added to the element does not come back. A restore with
+    nothing to undo is an error.
+  - Within one file the order is fixed: `restore`, then `retract`, `unset`
+    and `unlink`, then what the file declares. So a file can restore an
+    element and take one value from it, or unlink and link to move a link.
+  - `--explain` and `gulliver retractions` report each entry with its `kind`
+    (`element`, `property`, `value`, `link` or `restore`), what it removed
+    or put back, and whether a later part restored it.
 
   **A retraction changes the id that declares it.** Retract something in
   one of `hospital`'s parts and `hospital` is different for everyone who
@@ -352,7 +397,8 @@ elements:
 
   `source` and `target` are ids (bare or `label:id`), `property` a schema property name
   (bare, or `label:name`). A link has no identity of its own, so it cannot be retracted
-  by id; retracting its source element takes it away.
+  by id: a later part takes it away by writing the same entry under `unlink:` (or by retracting
+  its source element, which takes everything).
 
 ## Relationships
 

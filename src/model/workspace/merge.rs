@@ -26,7 +26,7 @@ impl Workspace {
         &self,
         shapes: &GraphView,
         graphs: &[NamedNode],
-        bounds: &HashMap<NamedOrBlankNode, usize>,
+        retractions: &change_set::Retractions,
     ) -> Vec<Overwrite> {
         let store = &self.store.store;
         let single = checks::single_valued_slots(store, shapes);
@@ -44,10 +44,7 @@ impl Workspace {
                 .filter_map(Result::ok)
             {
                 // Retracted before this graph's part: not there to clash with.
-                if bounds
-                    .get(&quad.subject)
-                    .is_some_and(|bound| index < *bound)
-                {
+                if !retractions.survives(index, &quad.subject, &quad.predicate, &quad.object) {
                     continue;
                 }
                 if quad.predicate == rdf_type {

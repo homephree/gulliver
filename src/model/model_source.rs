@@ -89,32 +89,68 @@ pub struct ModelSource {
     /// `dev_log/PHASE-5.md`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<String>,
-    /// Element or relationship ids, from this model's own resolved import
-    /// closure, whose triples should be excluded from the view before
-    /// checking — see `dev_log/PHASE-5.md` and "yaml-model.md"'s `retract:`
-    /// section for the full design. Resolved to literal triples (the same
-    /// subject/predicate/object being removed, not a bespoke marker) once
-    /// the closure is loaded — see `change_set::resolve_retractions`. Each
-    /// entry may be a bare id (resolved against this model's own
-    /// `namespace`) or `label:id` (resolved against a labeled `imports:`
-    /// entry's own namespace instead — see that field's doc comment).
-    /// Optional, defaults to `[]`: a model with nothing retracted is
-    /// exactly today's ordinary model, unchanged.
+    /// Element or relationship ids this part takes away, whole, from what
+    /// the id's imports and its earlier parts assert (`dev_log/Retraction.md`,
+    /// "yaml-model.md"'s `retract:` section). An id is bare (this model's own
+    /// `namespace`) or `label:id` (a labelled `imports:` entry). Resolved once
+    /// the closure is loaded, in `change_set`. Optional, defaults to `[]`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retract: Vec<String>,
+    /// Property values this part takes away from an element that stays: every
+    /// value of a property, or one. The opposite of `properties:`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unset: Vec<UnsetSource>,
+    /// Links this part takes away, each written as the `links:` or
+    /// `references:` entry that made it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlink: Vec<LinkSource>,
+    /// Imported elements an earlier part of this id retracted (whole or in
+    /// part) that this part puts back. Ids, as in `retract:`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restore: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elements: Vec<ElementSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relationships: Vec<RelationshipSource>,
     /// Element-valued property links added *to elements declared elsewhere*: another part
     /// of this id, or an import. A link on an element declared in this file is written under
-    /// that element's `references:` instead. A link has no identity of its own, so it is
-    /// taken back only by retracting its source element.
+    /// that element's `references:` instead. A link has no identity of its own: a later part
+    /// takes it back with the same entry under `unlink:`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<LinkSource>,
 }
 
-/// One `links:` entry: `source`'s `property` is `target`.
+/// One `unset:` entry: `id`'s `property` loses `value`, or every value when none is given.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnsetSource {
+    /// An element or relationship id: bare, or `label:id`.
+    pub id: String,
+    /// A property name declared by the schema: bare (the default schema) or
+    /// `label:name`, the rule `links:` follows.
+    pub property: String,
+    /// One value, read as text like a property value. Left out, every value goes.
+    #[serde(
+        default,
+        deserialize_with = "optional_scalar",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub value: Option<String>,
+}
+
+/// One scalar read as text, as a property value is.
+fn optional_scalar<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let mut values = OneOrMany::deserialize(d)?.into_vec();
+    if values.len() == 1 {
+        Ok(values.pop())
+    } else {
+        Err(serde::de::Error::custom(
+            "`value` is one value; write one `unset:` entry for each",
+        ))
+    }
+}
+
+/// One `links:` or `unlink:` entry: `source`'s `property` is (or is no longer) `target`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkSource {

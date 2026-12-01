@@ -1,6 +1,6 @@
 # Retraction in order, finer retraction, and retraction in schemas
 
-**Status: R0 and R1 done (0.14.8, 2026-11-29); R2 to R5 proposed.** It changes one rule of `PHASE-13.md` (§5, "retract wins") and invariant 5.
+**Status: R0 and R1 done (0.14.8, 2026-11-29); R2 and R3 done (0.14.9, 2026-12-01), written as `unset:`, `unlink:` and `restore:` (section 9); R4 and R5 proposed.** It changes one rule of `PHASE-13.md` (§5, "retract wins") and invariant 5.
 
 ## 1 What happens today (0.14.7, each case run)
 
@@ -68,6 +68,9 @@ Invariant 3 (order) gains a clause: reordering two parts also changes the result
 `--explain` names those elements.
 
 ### Finer retraction
+
+**As built this is written differently: `unset:` and `unlink:` lists beside `retract:`, not mappings inside it. See section 9.** The
+proposal was:
 
 A `retract:` entry is either an id, as now, or a mapping that names less than the whole element:
 
@@ -162,8 +165,8 @@ make the existing schema slot overwrite and the model fold one mechanism.
 |---|---|---|
 | R0 | **done 2026-11-29.** audit the libraries for a retraction that a later or same part re-asserts: 190 model files, 133 ids, 22 `retract:` entries across Gulliver's tests and docs, PHASe, laputa, Explorer, healthcare and gulliver-nb; none re-asserts (as an element, a relationship or a `links:` source) what its id retracts. Not covered: parts Explorer writes at run time | the behaviour change touches nothing in use |
 | R1 | **done 2026-11-29 (0.14.8).** the ordered fold for whole-element retraction; retract-and-replace; the self-retraction error; `--explain` and `retractions` updated; replay tests | the table in section 3 |
-| R2 | property, value and link retraction | Explorer's unlink and clear as parts |
-| R3 | `restore` | Explorer's "Keep Ward 22 open" as a part |
+| R2 | **done 2026-12-01 (0.14.9).** property, value and link retraction, as `unset:` and `unlink:` | Explorer's unlink and clear as parts |
+| R3 | **done 2026-12-01 (0.14.9).** `restore:` | Explorer's "Keep Ward 22 open" as a part |
 | R4 | a resolved graph per schema id | one fold for schemas and models; no behaviour change |
 | R5 | `retract:` in schemas | section 4 |
 
@@ -192,3 +195,40 @@ R1 to R3 are useful without R4 and R5, and are what Explorer is waiting for.
   0.14.7 release and this build for 117 model files (PHASe, laputa, Explorer, healthcare): identical for all of them.
 - `retractions` and `--explain` report one row per entry per declaring file, count only what stood before that file, and note when the
   element is declared again ("replaced, not removed").
+
+## 9 What building R2 and R3 found
+
+- **The finer entries are lists of their own, not mappings inside `retract:`.** A list that holds either an id or a mapping has to be
+  read without telling the YAML reader which to expect, and it then types a plain scalar itself: `retract: [y]` arrives as the boolean
+  `true` and the text is gone (the same for `n`, `yes`, `no`, `on`, `off`). Three existing tests retract an element called `y`. Rather
+  than make such ids need quotes in `retract:` only, `retract:` stays a list of ids, byte for byte, and the finer forms are:
+
+  ```yaml
+  retract: [ward-22]                                             # whole elements (unchanged)
+  unset:
+    - {id: ward-22, property: tags}                              # every value of one property
+    - {id: ward-22, property: tags, value: escalation}           # one value
+  unlink:
+    - {source: "base:summary-service", property: serves, target: "base:ward-22"}   # one link, written as `links:` writes it
+  restore: ["base:ward-22"]
+  ```
+
+  Each list is the opposite of one way of asserting: `retract` of declaring an element, `unset` of `properties:`, `unlink` of `links:`
+  and `references:`. An `unlink:` entry is the `links:` entry that made the link, unchanged.
+- **One mechanism.** Every statement is a subject, an extent (whole, property, value, link) and the position of its part
+  (`change_set::fold`). A triple asserted by graph `j` is present when, reading the subject's statements at positions after `j` in order,
+  the last one that covers it is not a retraction; a restore covers the triples the imports assert. R1's "bound" is the case where every
+  statement is whole.
+- **`restore` takes ids only**, and puts back everything the imports say of the element, whatever was taken (whole, a value, a link).
+  Putting back one value or one link needs no restore: assert it again. It does not bring back what this id's own earlier parts added.
+- **A restore must have something to undo**: an earlier part (not the same one) that retracts, unsets or unlinks the element. As with
+  retraction, a repeated restore is allowed; it is not required that the element is still missing.
+- **A bare `property` resolves under the default schema**, as in `links:`, not under the element's type as an element's own
+  `properties:` key does: the entry does not know the type, and resolution stays string concatenation. Write `label:name` for a property
+  of another schema.
+- **`value` matches the literal's text**, whatever its datatype. `unset` without a value takes every value of the property, links
+  included.
+- Open question 2 (report a restore that a later part retracts again?): built as proposed, not reported; `retractions` does say of a
+  retraction that a later part restored it.
+- **Checked**: `gulliver model` gives the same output as the 0.14.7 release for the 61 tracked model files of PHASe, Explorer,
+  healthcare and laputa.

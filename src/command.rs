@@ -403,7 +403,7 @@ const EXPLAIN_FLAG: FlagSpec = flag(
     None,
     FlagValue::None,
     "Instead of checking a model, report what the library resolved to: the files behind each \
-     id, name collisions, and what each `retract:` removed.",
+     id, name collisions, and what each `retract:`, `unset:`, `unlink:` and `restore:` did.",
 );
 
 const CHECK_SWITCH: FlagSpec = flag(
@@ -895,8 +895,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         words: ["retractions"],
         usage: "retractions [--library <entry>]...",
         args: RetractionsArgs,
-        description: "Lists the `retract:` entries in force for every model: which file declared \
-                      each, what it removed, and from which files.",
+        description: "Lists the `retract:`, `unset:`, `unlink:` and `restore:` entries in force for \
+                      every model: which file declared each, what it removed or put back, and \
+                      from which files.",
         flags: RETRACTIONS_FLAGS,
         takes_path: false,
         mcp: true,

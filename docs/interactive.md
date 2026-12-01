@@ -72,7 +72,7 @@ joins the library (after the entries already there).
 reports what changed (`added`, `modified`, `removed`, the ids touched). It is atomic: if the files introduce a new diagnostic nothing is
 added. A diagnostic the ids already had is not new, so a fix can be loaded while something else is still wrong; those that remain are
 listed as `still_failing`. Loading the same entry again changes nothing. Where two files declare a slot with exactly the same name,
-the later file wins; everything else is the union. `retractions` lists the `retract:` entries in force and which
+the later file wins; everything else is the union. `retractions` lists the `retract:`, `unset:`, `unlink:` and `restore:` entries in force and which
 file declared each. Write a change as a file, `load` it, and every later command sees it — replaying the files in
 order always gives the same state.
 
