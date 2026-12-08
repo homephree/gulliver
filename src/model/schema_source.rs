@@ -62,6 +62,27 @@ pub struct SchemaSource {
     pub relationships: Vec<RelationshipSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<EnumSource>,
+    /// Classes and relationship types this id no longer has: each a name, bare for one of this id's own
+    /// (declared by an earlier part) or `label:Name` for one it imports. Applied in library order, like a
+    /// model's `retract:` (`dev_log/Retraction.md`, section 4): it removes what the imports and earlier parts
+    /// declare, and a declaration in the same part or a later one stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retract: Vec<String>,
+    /// Properties this id no longer has, each `{class: Name, property: name}`; `class` may name a
+    /// relationship type. The class keeps its other properties.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unset: Vec<SchemaUnsetSource>,
+}
+
+/// One `unset:` entry of a schema: a property declaration to take away from a class or relationship type.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchemaUnsetSource {
+    /// The class or relationship type, written as in `retract:`.
+    #[serde(alias = "relationship")]
+    pub class: String,
+    /// The property's name: bare for one declared in the class's own schema, `label:name` otherwise.
+    pub property: String,
 }
 
 /// One `classes:` entry — an element type as authored, pre-inheritance-

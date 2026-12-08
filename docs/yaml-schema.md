@@ -23,6 +23,8 @@ package: <string>           # optional — the default `package` of this file's 
 classes: [...]         # optional, defaults to []
 relationships: [...]   # optional, defaults to []
 enums: [...]            # optional, defaults to []
+retract: [<name>]       # optional — classes and relationship types this id no longer has
+unset: [{class: <name>, property: <name>}]   # optional — properties it no longer has
 ```
 
 - **`id`** — this schema's identifier, and the name other files use to reach
@@ -66,6 +68,8 @@ enums: [...]            # optional, defaults to []
 
   A schema that declares rules about *other* schemas' vocabularies is a
   profile — see [`profiles.md`](profiles.md) (`gulliver doc profiles`).
+- **`retract`**, **`unset`** — what this id takes away from what it imports or
+  from its own earlier parts. See "Taking things away" below.
 
 ## Referencing another schema
 
@@ -350,20 +354,64 @@ and `imports` (which schemas are loaded together). A day that does not exist in 
 ## Parts of a schema merge; a later declaration of a property replaces the earlier
 
 The files of one schema id are **merged**: the union of what they declare, a superset. Two files that
-each declare a class `Person` give one `Person` with all the properties either states. Where two files
+each declare a class `Person` give one `Person` with all the properties either states. Where two parts
 declare the **same property of the same class** (exactly the same names), the one that is later in
 library order (`gulliver doc library`) **replaces** the earlier one: its range, `required` and
 `multivalued` stand. An identical redeclaration changes nothing. A relationship type's source and
-target classes are merged as a union (they only widen). A schema that imports another comes later than
-it, so a local schema can adjust a property of a base schema without editing the base:
+target classes are merged as a union (they only widen). A file on your own library that says the same
+`id` as a base schema is a part of it, so listing it after the base adjusts a property without editing
+the base:
 
 ```yaml
-id: acme
-imports: [base:@phase]
+id: phase                                      # a part of the base schema, listed after it
 classes:
-  - name: base:Option                         # the same class, in the base's namespace
+  - name: Option
     properties:
-      - {name: baseline, range: string}       # replaces the base's `baseline: boolean`
+      - {name: baseline, range: string}        # replaces the base's `baseline: boolean`
 ```
 
+A schema that imports another cannot do this: a class name is not qualified, so what an importer
+declares is always in its own namespace. To narrow what it imports, an importer retracts (below).
+
 `gulliver model <id> --explain` lists each replaced declaration under `schema_overwrites`.
+
+## Taking things away: `retract:` and `unset:`
+
+A schema can take away what it imports, or what its own earlier parts declare:
+
+```yaml
+id: northvale-profile
+imports: [arch:@archlang-lite]
+retract:
+  - arch:BusinessActor                         # a class
+  - arch:serving                               # a relationship type
+unset:
+  - {class: arch:ApplicationComponent, property: name}   # one property of a class
+```
+
+- **Names.** As everywhere in a schema, a bare name is one of this id's own and `label:Name` one of
+  an import's. `class:` may name a relationship type (`relationship:` is the same key). A bare
+  `property` is one declared in the class's own schema.
+- **Order.** Each part acts on what the imports and the earlier parts of the id declare; what the same
+  part or a later one declares stands. So a part that retracts one of its id's own classes and declares
+  it again **replaces** it: only the new declaration and its properties stand. A later part that
+  declares a retracted class again brings it back.
+- **Scope.** A retraction changes the id that declares it and whoever names that id, never the schema
+  it takes from: `northvale-profile` lacks `BusinessActor`, and `archlang-lite` still has it. A model
+  whose `schemas:` names the profile cannot use the class, even if it also names `archlang-lite` to
+  have a label for its names: a named schema that another named schema imports is seen through that
+  one. A model that names two profiles of the same base sees what either leaves.
+- **What is left pointing at a retracted class is reported, not repaired.** A class that `extends` it,
+  a property whose `range` it was, or a relationship type left with no `source` or no `target` class is
+  an error of the schema that retracted it, naming the file. A relationship end that lists other
+  classes as well simply loses it. An element typed with it fails its model's check with the usual
+  "undeclared type", plus which file retracted it.
+- **A property taken away** leaves values of it as any undeclared key is: a warning, not an error
+  (shapes are open).
+- **Errors.** An entry that matches nothing declared before it (a typo, or a file retracting its own
+  only declaration) is an error. An enum cannot be retracted: it has no declaration of its own, since
+  its values are compiled into each property that uses it; unset those properties instead. A model
+  cannot retract schema things: narrowing a schema is a schema's job, so there is one place to look.
+
+`gulliver retractions` and `gulliver model <id> --explain` list each schema entry (with `schema:`
+where a model's has `model:`), what it removed and from which files.

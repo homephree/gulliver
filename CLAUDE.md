@@ -129,7 +129,12 @@ authoritative for intent; this file is authoritative for how we build.
   retract-and-declare replaces. Scope: **they change the declaring id**. Every
   model id gets a materialised *resolved graph* (`Workspace::resolve`). A
   retraction does not reach back into the id it retracts from; it can reach
-  across parts of the same id; one matching nothing is an error. Parts **merge** (union, a superset);
+  across parts of the same id; one matching nothing is an error. **Schemas fold the same way**
+  (`workspace/schema_fold.rs`): every schema id gets a resolved graph (its imports' first, then its
+  parts in library order, slot overwrites applied) and an `own` graph; `retract:` takes a class or
+  relationship type, `unset:` one property. A model's shapes are the resolved graphs of the schemas it
+  names, a named schema that another named schema imports being seen through that one
+  (`model_schema_roots`). Parts **merge** (union, a superset);
   a clash in a single-valued slot (same element, same property) is won by the later part in
   library order and reported by `--explain` (Phase 13); two values in one part are check violations.
 - **Unknown fields are errors.** Schema, model and viewpoint entries reject a
@@ -430,6 +435,9 @@ of 18 commands) in service of a workflow nobody actually used.
 14. Impact analysis (`view --via/--direction`, `impact`) — planned, `PHASE-10.md`
 15. Diff between two states of a model or schema — planned, `PHASE-10.md`
 16. Matrix output (`view --format matrix|csv`) — planned, `PHASE-10.md`
+17. Retraction in order — done (`dev_log/Retraction.md`): ordered `retract:`
+    (0.14.8), `unset:`/`unlink:`/`restore:` (0.14.10), schema `retract:`/
+    `unset:` on one resolved graph per schema id (0.15.2)
 
 **Next:** real resources — the full ArchiMate-like and FHIR
 schemas, the profiles mapping them, and example hospital models — in a separate

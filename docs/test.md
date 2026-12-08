@@ -128,8 +128,8 @@ gulliver test <target> --tests <file|dir|glob>... [--tag <tag>]... [--format yam
 
 ## What is not here
 
-- Running a test against a **changed** target (the model with one fact left out). A change set that
-  imports the baseline and `retract:`s an element already does this for a whole element, by id; there
-  is no way yet to leave out one property.
+- Running a test against a **changed** target as an option of `test`. A change set that imports the
+  baseline already does it as a model: `retract:` leaves out an element, `unset:` a property or one
+  value, `unlink:` one link (`gulliver doc yaml-model`).
 - Checking that a test is **stale** against the text it was derived from.
 - Running against several targets in one call, caching results, or producing a results model.

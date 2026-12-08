@@ -1,11 +1,12 @@
 //! The shapes a model is checked against (`dev_log/PHASE-13.md`, "Merge", for schemas).
 //!
-//! The loaded schemas are merged, imports before importers and each id's parts in library order. As for models, the
-//! merge is a union, with one rule where names are **exactly the same**: a slot in a schema is *(class, property
-//! name)*, and a **later declaration of the slot replaces the earlier** (its range, required and multivalued). A
-//! property only one part declares is kept, a different property is added, and a relationship type's source and
-//! target classes are merged as a union. Replacing is done on the SHACL: the earlier property shape (a blank node
-//! and what hangs from it) is left out of the merged graph.
+//! Each schema id is folded into one resolved graph (`schema_fold.rs`): imports before importers and each id's
+//! parts in library order. As for models, the merge is a union, with one rule where names are **exactly the
+//! same**: a slot in a schema is *(class, property name)*, and a **later declaration of the slot replaces the
+//! earlier** (its range, required and multivalued). A property only one part declares is kept, a different
+//! property is added, and a relationship type's source and target classes are merged as a union. Replacing is
+//! done on the SHACL: the earlier property shape (a blank node and what hangs from it) is left out of the
+//! resolved graph. A model's shapes are the resolved graphs of the schemas it names, together.
 
 use super::*;
 use crate::model::checks::{nn, objects_for};
@@ -46,6 +47,59 @@ impl Workspace {
         self.schema_scope(&named)
     }
 
+    /// The schema ids a model names: in the `schemas:` of the models in its import closure (imports first), then
+    /// `extra`; each once. Their resolved graphs, together, are what the model is checked against: a schema
+    /// reached only through another's `imports:` contributes what that importer left of it.
+    pub(super) fn model_schema_roots(&self, root: &str, extra: &[String]) -> Vec<String> {
+        let mut named: Vec<String> = Vec::new();
+        for model in self.model_closure(root).iter().rev() {
+            for entry in &self.loaded(Kind::Model, model).header.schemas {
+                if !named.contains(&entry.id) {
+                    named.push(entry.id.clone());
+                }
+            }
+        }
+        for id in extra {
+            if !named.contains(id) {
+                named.push(id.clone());
+            }
+        }
+        named.retain(|id| self.schema_resolved.contains_key(id));
+        // A named schema that another named schema imports is reached through that one: naming it gives the model
+        // a label to write its names with, not a way round what the importer retracted (`dev_log/Retraction.md`,
+        // section 10). Ids that import each other are both kept.
+        let closures: Vec<Vec<String>> = named.iter().map(|id| self.schema_closure(id)).collect();
+        let reached_through = |index: usize| {
+            closures.iter().enumerate().any(|(other, closure)| {
+                other != index
+                    && closure.contains(&named[index])
+                    && !closures[index].contains(&named[other])
+            })
+        };
+        let keep: Vec<bool> = (0..named.len()).map(|i| !reached_through(i)).collect();
+        named
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(id, keep)| keep.then_some(id))
+            .collect()
+    }
+
+    /// The resolved graph of each of `ids` (see `schema_fold.rs`).
+    pub(super) fn schema_graphs(&self, ids: &[String]) -> Vec<NamedNode> {
+        ids.iter()
+            .filter_map(|id| self.schema_resolved.get(id))
+            .map(|resolved| resolved.graph.clone())
+            .collect()
+    }
+
+    /// Every class a schema in `ids` (or one they import) retracts, with the file that retracts it.
+    pub(super) fn schema_retractions(&self, ids: &[String]) -> BTreeMap<String, String> {
+        ids.iter()
+            .filter_map(|id| self.schema_resolved.get(id))
+            .flat_map(|resolved| resolved.retracted.clone())
+            .collect()
+    }
+
     /// `ids` and everything they import, each id after the ids it imports, otherwise in the order given.
     pub(super) fn schema_scope(&self, ids: &[String]) -> Vec<String> {
         fn visit(
@@ -72,29 +126,28 @@ impl Workspace {
         done
     }
 
-    /// The part graphs of `scope` (a `schema_scope`), in that order.
-    fn scoped_graphs(&self, scope: &[String]) -> Vec<NamedNode> {
-        scope
-            .iter()
-            .flat_map(|id| self.part_graphs(Kind::Schema, id))
-            .collect()
-    }
-
-    /// The schemas of `ids`, unmerged: for reading what classes exist (subclasses, packages), not for checking.
+    /// What the schemas named in `ids` declare, with what they import, as their resolved graphs leave it: for reading
+    /// what classes exist (subclasses, packages), not for checking.
     pub(super) fn vocabulary_for(&self, ids: &[String]) -> GraphView {
-        GraphView::union(self.scoped_graphs(&self.schema_scope(ids)))
+        GraphView::union(self.schema_graphs(ids))
     }
 
-    /// The property declarations a later part replaces among `ids`, earliest first.
-    pub(super) fn schema_overwrites(&self, ids: &[String]) -> Vec<SchemaOverwrite> {
-        self.schema_slots(&self.scoped_graphs(&self.schema_scope(ids)))
-            .0
+    /// The property declarations a later part replaces, for each id in `scope` and earliest first.
+    pub(super) fn schema_overwrites(&self, scope: &[String]) -> Vec<&SchemaOverwrite> {
+        let mut found: Vec<&SchemaOverwrite> = scope
+            .iter()
+            .filter_map(|id| self.schema_resolved.get(id))
+            .flat_map(|resolved| &resolved.overwrites)
+            .collect();
+        found.sort_by(|a, b| (&a.class_shape, &a.property).cmp(&(&b.class_shape, &b.property)));
+        found
     }
 
     /// The overwrites among `graphs`, and the triples of the replaced declarations (to leave out).
-    fn schema_slots(
+    pub(super) fn schema_slots(
         &self,
         graphs: &[NamedNode],
+        removed: &HashSet<(usize, super::schema_fold::Triple)>,
     ) -> (
         Vec<SchemaOverwrite>,
         HashSet<(NamedOrBlankNode, NamedNode, oxigraph::model::Term)>,
@@ -113,6 +166,19 @@ impl Workspace {
                 else {
                     continue;
                 };
+                // Retracted before this graph's part: not there to clash with.
+                if !removed.is_empty()
+                    && removed.contains(&(
+                        index,
+                        (
+                            quad.subject.clone(),
+                            quad.predicate.clone(),
+                            quad.object.clone(),
+                        ),
+                    ))
+                {
+                    continue;
+                }
                 let node = NamedOrBlankNode::BlankNode(node.clone());
                 let Some(path) = objects_for(store, &view, &node, SH_PATH)
                     .into_iter()
@@ -190,7 +256,7 @@ impl Workspace {
     }
 
     /// The triples of a blank node and of every blank node reachable from it (a list, a nested shape).
-    fn collect_subtree(
+    pub(super) fn collect_subtree(
         &self,
         graph: &NamedNode,
         root: &NamedOrBlankNode,
@@ -216,14 +282,16 @@ impl Workspace {
         }
     }
 
-    /// The merged shapes of the schemas in `ids` (see `schema_scope`), built once for each distinct scope.
+    /// The shapes of the schemas named in `ids`: their resolved graphs, merged into one graph (built once for each
+    /// distinct list). One schema needs no copy.
     pub(super) fn shapes_for(&mut self, ids: &[String]) -> Result<GraphView, DiagnosticDocument> {
-        let scope = self.schema_scope(ids);
-        if let Some(graph) = self.shapes.get(&scope) {
+        let graphs = self.schema_graphs(ids);
+        if let [only] = graphs.as_slice() {
+            return Ok(GraphView::single(only.clone()));
+        }
+        if let Some(graph) = self.shapes.get(ids) {
             return Ok(GraphView::single(graph.clone()));
         }
-        let graphs = self.scoped_graphs(&scope);
-        let (_, dropped) = self.schema_slots(&graphs);
         let target = NamedNode::new(format!("{SHAPES_GRAPH}/{}", self.shapes.len()))
             .map_err(|e| single(e.to_string()))?;
         for graph in &graphs {
@@ -232,18 +300,20 @@ impl Workspace {
                 .store
                 .quads_for_pattern(None, None, None, Some(graph.into()))
                 .filter_map(Result::ok)
+                .collect::<Vec<_>>()
             {
-                let key = (quad.subject, quad.predicate, quad.object);
-                if dropped.contains(&key) {
-                    continue;
-                }
                 self.store
                     .store
-                    .insert(&Quad::new(key.0, key.1, key.2, target.clone()))
+                    .insert(&Quad::new(
+                        quad.subject,
+                        quad.predicate,
+                        quad.object,
+                        target.clone(),
+                    ))
                     .map_err(|e| single(e.to_string()))?;
             }
         }
-        self.shapes.insert(scope, target.clone());
+        self.shapes.insert(ids.to_vec(), target.clone());
         Ok(GraphView::single(target))
     }
 }

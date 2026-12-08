@@ -74,13 +74,19 @@ pub struct Collision {
     pub outcome: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RetractionReport {
+    /// The model id the entry belongs to; empty for a schema's entry.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// The schema id the entry belongs to (`retract:` and `unset:` in a schema); empty for a model's.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub schema: String,
     /// The entry in short: `x`, `x.tags`, `x.tags = "old"`, `x -serves-> base:y`.
     pub entry: String,
-    /// What the entry covers: `element` (`retract:`), `property` or `value`
-    /// (`unset:`), `link` (`unlink:`), or `restore`.
+    /// What the entry covers: in a model, `element` (`retract:`), `property` or `value`
+    /// (`unset:`), `link` (`unlink:`), or `restore`; in a schema, `class` or `relationship`
+    /// (`retract:`), or `property` (`unset:`).
     pub kind: &'static str,
     /// The file that names it.
     pub declared_in: Vec<String>,
@@ -97,7 +103,7 @@ pub struct RetractionReport {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Removed {
     pub file: String,
     pub triples: usize,
@@ -232,7 +238,7 @@ impl Workspace {
     }
 
     fn schema_overwrite_reports(&self, schema_ids: &[String]) -> Vec<SchemaOverwriteReport> {
-        let files = self.graph_files();
+        let files = self.graph_names();
         let name = |graph: &NamedNode| {
             files
                 .get(graph.as_str())
@@ -275,7 +281,7 @@ impl Workspace {
         let ids: Vec<String> = self.models.iter().map(|m| m.header.id.clone()).collect();
         for id in ids {
             let header = self.loaded(Kind::Model, &id).header.clone();
-            let schema_ids = self.model_schema_ids(&id, &[]);
+            let schema_ids = self.model_schema_roots(&id, &[]);
             let shapes = self.shapes_for(&schema_ids)?;
             let mut graphs: Vec<NamedNode> = Vec::new();
             for entry in &header.imports {
@@ -316,7 +322,8 @@ impl Workspace {
         Ok(reports)
     }
 
-    /// One report per `retract:` and `restore:` entry of every loaded model id.
+    /// One report per `retract:`, `unset:`, `unlink:` and `restore:` entry of every loaded model id, then one per
+    /// `retract:` and `unset:` entry of every loaded schema id.
     pub(super) fn retraction_reports(
         &mut self,
     ) -> Result<Vec<RetractionReport>, DiagnosticDocument> {
@@ -408,6 +415,7 @@ impl Workspace {
                     Err(problem) => {
                         reports.push(RetractionReport {
                             model: id.clone(),
+                            schema: String::new(),
                             entry: text,
                             kind,
                             declared_in,
@@ -459,6 +467,7 @@ impl Workspace {
                 let Some(extent) = extent else {
                     reports.push(RetractionReport {
                         model: id.clone(),
+                        schema: String::new(),
                         entry: text,
                         kind,
                         declared_in,
@@ -507,6 +516,7 @@ impl Workspace {
                 }
                 reports.push(RetractionReport {
                     model: id.clone(),
+                    schema: String::new(),
                     entry: text,
                     kind,
                     declared_in,
@@ -515,6 +525,11 @@ impl Workspace {
                     restored: Vec::new(),
                     note: (!notes.is_empty()).then(|| notes.join("; ")),
                 });
+            }
+        }
+        for loaded in &self.schemas {
+            if let Some(resolved) = self.schema_resolved.get(&loaded.header.id) {
+                reports.extend(resolved.reports.iter().cloned());
             }
         }
         Ok(reports)

@@ -35,6 +35,7 @@ mod canonical;
 mod explain;
 mod merge;
 mod query;
+mod schema_fold;
 mod shapes;
 mod viewpoint;
 pub(crate) use canonical::fnv1a_bytes as content_hash;
@@ -59,7 +60,9 @@ pub struct Workspace {
     models: Vec<LoadedId>,
     /// Each model id's resolved view (see the module doc), once computed.
     resolved: HashMap<String, Vec<NamedNode>>,
-    /// The merged shapes of each scope of schemas asked for (the scope is the key, in merge order).
+    /// Each schema id's fold (`schema_fold.rs`), built when it is loaded.
+    schema_resolved: HashMap<String, schema_fold::ResolvedSchema>,
+    /// The merged shapes of each list of named schemas asked for (the list is the key).
     shapes: HashMap<Vec<String>, NamedNode>,
 }
 
@@ -169,6 +172,7 @@ impl Workspace {
             schemas: Vec::new(),
             models: Vec::new(),
             resolved: HashMap::new(),
+            schema_resolved: HashMap::new(),
             shapes: HashMap::new(),
         })
     }
@@ -192,16 +196,31 @@ impl Workspace {
         }
     }
 
-    /// The retractions in force, for every model id the library has: what each entry matched and which files asserted what it removed.
+    /// The retractions in force, for every model id the library has and every schema id that retracts something:
+    /// what each entry matched and which files asserted what it removed.
     pub fn retractions(&mut self) -> Result<Vec<RetractionReport>, DiagnosticDocument> {
-        let ids: Vec<String> = self
-            .all_ids()
-            .into_iter()
-            .filter(|(kind, _)| *kind == Kind::Model)
-            .map(|(_, id)| id)
-            .collect();
-        for id in &ids {
-            self.load_models_from(id, &[])?;
+        let ids = self.all_ids();
+        for (kind, id) in &ids {
+            if *kind == Kind::Model {
+                self.load_models_from(id, &[])?;
+            }
+        }
+        let mut retracting = Vec::new();
+        for (kind, id) in &ids {
+            if *kind != Kind::Schema {
+                continue;
+            }
+            for path in self.part_paths(Kind::Schema, id) {
+                if let SchemaFile::Yaml(source) = &*self.files.schema(&path)?
+                    && !(source.retract.is_empty() && source.unset.is_empty())
+                    && !retracting.contains(id)
+                {
+                    retracting.push(id.clone());
+                }
+            }
+        }
+        if !retracting.is_empty() {
+            self.load_schemas_from(&retracting, "the retractions command")?;
         }
         self.retraction_reports()
     }
@@ -377,7 +396,7 @@ impl Workspace {
         } else {
             self.resolved_graphs(&root)?
         };
-        let schema_ids = self.model_schema_ids(&root, extra_schemas);
+        let schema_ids = self.model_schema_roots(&root, extra_schemas);
         Ok(self.extract_view(GraphView::union(graphs), &schema_ids, &selection))
     }
 
@@ -431,14 +450,7 @@ impl Workspace {
         if let Some(id) = viewpoint {
             selection.viewpoint = Some(self.viewpoint_filter(id)?.0);
         }
-        let graphs: Vec<NamedNode> = if own {
-            self.part_graphs(Kind::Schema, &root)
-        } else {
-            self.schema_closure(&root)
-                .iter()
-                .flat_map(|id| self.part_graphs(Kind::Schema, id))
-                .collect()
-        };
+        let graphs = vec![self.schema_graph(&root, own)];
         Ok(view::extract_schema(
             &self.store.store,
             &GraphView::union(graphs),
@@ -806,7 +818,8 @@ impl Workspace {
                 Kind::Viewpoint => unreachable!("viewpoints are never ingested"),
             }
         }
-        Ok(())
+        self.resolve_loaded_schemas()
+            .map_err(|doc| self.name_files(doc))
     }
 
     /// One part's Turtle: a YAML/JSON file compiled against its id's scope;
@@ -896,6 +909,19 @@ impl Workspace {
             .expect("only loaded ids are looked up")
     }
 
+    /// Schema `id`'s resolved graph (`schema_fold.rs`): with what it imports, or (`own`) its own parts alone.
+    fn schema_graph(&self, id: &str, own: bool) -> NamedNode {
+        let resolved = self
+            .schema_resolved
+            .get(id)
+            .expect("a loaded schema is folded when it is loaded");
+        if own {
+            resolved.own.clone()
+        } else {
+            resolved.graph.clone()
+        }
+    }
+
     fn part_graphs(&self, kind: Kind, id: &str) -> Vec<NamedNode> {
         self.loaded(kind, id)
             .parts
@@ -911,13 +937,35 @@ impl Workspace {
         let mut results: Vec<(String, SchemaCheck)> = Vec::new();
         for loaded in self.schemas.iter().filter(|l| ids.contains(&l.header.id)) {
             let id = &loaded.header.id;
-            let own = GraphView::union(self.part_graphs(Kind::Schema, id));
-            let vocab = GraphView::union(
-                self.schema_closure(id)
-                    .iter()
-                    .flat_map(|member| self.part_graphs(Kind::Schema, member)),
+            let own = GraphView::single(self.schema_graph(id, true));
+            let vocab = GraphView::single(self.schema_graph(id, false));
+            let retracted = self.schema_retractions(std::slice::from_ref(id));
+            let mut check = checks::check_schema_with(&self.store.store, &own, &vocab, &retracted);
+            // What this id's retractions leave pointing at nothing in what it imports (a class of the import that
+            // extends a retracted one, an end left with no class) is this id's problem too.
+            let own_retracted = &self.schema_resolved[id].own_retracted;
+            if !own_retracted.is_empty() {
+                let whole =
+                    checks::check_schema_with(&self.store.store, &vocab, &vocab, &retracted);
+                for diagnostic in whole.diagnostics.diagnostics {
+                    if own_retracted
+                        .keys()
+                        .any(|iri| mentions(&diagnostic.message, iri))
+                        && !check.diagnostics.diagnostics.contains(&diagnostic)
+                    {
+                        check.diagnostics.push(diagnostic);
+                    }
+                }
+            }
+            // Reported in the order the parts declare them, as when the parts were read one by one.
+            let declared = checks::subjects_of_type(
+                &self.store.store,
+                &GraphView::union(self.part_graphs(Kind::Schema, id)),
+                checks::RDFS_CLASS,
             );
-            let check = checks::check_schema(&self.store.store, &own, &vocab);
+            let rank = |iri: &String| declared.iter().position(|d| d == iri).unwrap_or(usize::MAX);
+            check.element_types.sort_by_key(rank);
+            check.relationship_types.sort_by_key(rank);
             diagnostics.extend(check.diagnostics.diagnostics.iter().cloned());
             results.push((id.clone(), check));
         }
@@ -979,10 +1027,22 @@ impl Workspace {
             .flat_map(|member| self.part_graphs(Kind::Model, member))
             .collect();
         let data = GraphView::union(self.resolved_graphs(id)?).with_parts(parts);
-        let schema_ids = self.model_schema_ids(id, extra);
+        let schema_ids = self.model_schema_roots(id, extra);
         let shapes = self.shapes_for(&schema_ids)?;
-        let result = checks::check_model(&self.store.store, &data, &shapes);
+        let mut result = checks::check_model(&self.store.store, &data, &shapes);
         if !result.diagnostics.is_empty() {
+            // Say so when what is missing was retracted by a schema (`dev_log/Retraction.md`, section 4).
+            let retracted = self.schema_retractions(&schema_ids);
+            for diagnostic in &mut result.diagnostics.diagnostics {
+                let notes: Vec<String> = retracted
+                    .iter()
+                    .filter(|(iri, _)| mentions(&diagnostic.message, iri))
+                    .map(|(iri, file)| format!("{file} retracts {iri}"))
+                    .collect();
+                if !notes.is_empty() {
+                    diagnostic.message = format!("{} ({})", diagnostic.message, notes.join("; "));
+                }
+            }
             return Err(result.diagnostics);
         }
         Ok((result.element_count, result.relationship_count))
@@ -1033,7 +1093,7 @@ impl Workspace {
         }
         visiting.remove(id);
         // Always one graph per id (`dev_log/PHASE-13.md`): built once, with what the id retracts left out.
-        let schema_ids = self.model_schema_ids(id, &[]);
+        let schema_ids = self.model_schema_roots(id, &[]);
         let shapes = self.shapes_for(&schema_ids)?;
         graphs = vec![self.materialise_view(&header, &graphs, &shapes)?];
         self.resolved.insert(id.to_string(), graphs.clone());
@@ -1282,6 +1342,16 @@ fn resolve_focus_iri(scope: &Scope, id: &str) -> Option<String> {
 /// Names the graph one part's triples live in, e.g.
 /// `gulliver:model/hospital/0`. One graph per file keeps provenance: every
 /// quad says which part asserted it.
+/// Whether `message` names `iri` as a whole (not as the start of a longer IRI).
+fn mentions(message: &str, iri: &str) -> bool {
+    message.match_indices(iri).any(|(at, _)| {
+        !message[at + iri.len()..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    })
+}
+
 fn part_graph_iri(kind: Kind, id: &str, part: usize) -> Result<NamedNode, ModelError> {
     graph_iri(format!("gulliver:{}/{id}/{part}", kind.word()), id)
 }

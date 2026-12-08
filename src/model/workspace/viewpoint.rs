@@ -173,7 +173,7 @@ impl Workspace {
             let Ok((filter, _)) = self.viewpoint_filter(&id) else {
                 continue;
             };
-            let schema_ids = self.model_schema_ids(root, &[]);
+            let schema_ids = self.model_schema_roots(root, &[]);
             let drawn = self.extract_view(
                 GraphView::union(graphs.clone()),
                 &schema_ids,

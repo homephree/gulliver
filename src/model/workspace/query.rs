@@ -103,6 +103,8 @@ impl Workspace {
         request: &QueryRequest,
     ) -> Result<QueryAnswer, DiagnosticDocument> {
         let id = id.to_string();
+        // The files behind the schemas, for `GRAPH ?g { … }`: a resolved graph is not a part anyone wrote.
+        let mut schema_parts: Vec<NamedNode> = Vec::new();
         let (data, scope) = match kind {
             Kind::Model => {
                 self.load_models_from(&id, extra_schemas)?;
@@ -119,12 +121,13 @@ impl Workspace {
                 self.load_schemas_from(std::slice::from_ref(&id), "the command line")?;
                 let header = self.loaded(Kind::Schema, &id).header.clone();
                 let scope = self.scope(&header);
-                let data = if request.own {
+                let data = vec![self.schema_graph(&id, request.own)];
+                schema_parts = if request.own {
                     self.part_graphs(Kind::Schema, &id)
                 } else {
                     self.schema_closure(&id)
                         .iter()
-                        .flat_map(|closure_id| self.part_graphs(Kind::Schema, closure_id))
+                        .flat_map(|member| self.part_graphs(Kind::Schema, member))
                         .collect()
                 };
                 (data, scope)
@@ -151,11 +154,12 @@ impl Workspace {
         // Everything a model's schemas declare is in the dataset as well, so
         // `a/rdfs:subClassOf*` and relationship-type lookups work.
         let vocabulary: Vec<NamedNode> = if kind == Kind::Model {
-            let scope = self.model_schema_ids(&id, extra_schemas);
-            scope
+            schema_parts = self
+                .model_schema_ids(&id, extra_schemas)
                 .iter()
                 .flat_map(|schema| self.part_graphs(Kind::Schema, schema))
-                .collect()
+                .collect();
+            self.schema_graphs(&self.model_schema_roots(&id, extra_schemas))
         } else {
             Vec::new()
         };
@@ -173,13 +177,20 @@ impl Workspace {
             for member in self.model_closure(&id) {
                 named.extend(self.part_graphs(Kind::Model, &member));
             }
-            for graph in &vocabulary {
+            for graph in &schema_parts {
+                if !named.contains(graph) {
+                    named.push(graph.clone());
+                }
+            }
+        } else if kind == Kind::Model {
+            named = data.clone();
+            for graph in &schema_parts {
                 if !named.contains(graph) {
                     named.push(graph.clone());
                 }
             }
         } else {
-            named = graphs.clone();
+            named = schema_parts.clone();
         }
 
         let store = Arc::clone(&self.store.store);

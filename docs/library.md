@@ -19,7 +19,7 @@ imports: [hosp:@hospital]                       # a model, under the local name 
 | **part** | one file declaring that id. An id is the union of all its parts. |
 | **library path** | an ordered list of entries selecting the candidate files. |
 | **import** | brings an id into scope under a local name (its *label*). |
-| **retraction** | deliberate removal, by id: `retract: [x]`. Finer: `unset:` (a property's values), `unlink:` (a link); `restore:` puts back. |
+| **retraction** | deliberate removal, by id: `retract: [x]`. Finer: `unset:` (a property's values), `unlink:` (a link); `restore:` puts back. A schema may `retract:` a class or relationship type and `unset:` a property. |
 | **merge** | combining the parts of an id: the union of what they say, a superset |
 | **slot** | one value-holding place: an element's property (the element and the property name) |
 | **collision** | one name declared by more than one part. Declarations merge; a clash in a single-valued slot is won by the later part |
@@ -136,7 +136,7 @@ one is a schema). Write `--library '*.yaml'`.
 MCP) reports instead of checking: each id's files and the library entry that
 selected each; every name declared in more than one place, as `identical`
 (they union to what each says) or `conflict`; and, per `retract:`, `unset:`,
-`unlink:` and `restore:` entry, who
+`unlink:` and `restore:` entry of a model or of a schema it uses, who
 declared it, what it resolved to, which files asserted what it removed, and a
 note when some of that came from a part other than the declaring one. A
 conflict that `check` reports (two values for a single-valued property) also
@@ -200,6 +200,10 @@ id changes every derived IRI.
   link, and `restore:` puts back what an earlier part took from an import;
   all three follow the same order and scope. So every change to a model can
   be written as a later part. See [`yaml-model.md`](yaml-model.md).
+  A schema's `retract:` (a class or relationship type) and `unset:` (one
+  property of one) follow the same order and scope: each schema id is folded
+  into one resolved graph, its imports' first. See "Taking things away" in
+  [`yaml-schema.md`](yaml-schema.md).
 - **Merging parts** (`PHASE-13.md`). Loading another part of an id **merges** at the triple
   level: the result is the union of what the parts say, a superset (two parts that each describe
   element `y` give a `y` with all their properties, and nothing is lost by adding another part).

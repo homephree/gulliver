@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 0.14.4 (2026-11-21). `CLAUDE.md` carries the same list in brief.
+Status as of 0.15.2 (2026-12-08). `CLAUDE.md` carries the same list in brief.
 
 1. Initial hello-world CLI — done (`PHASE-1.md`)
 2. Read a simple schema — done (`PHASE-2.md`)
@@ -88,6 +88,10 @@ Status as of 0.14.4 (2026-11-21). `CLAUDE.md` carries the same list in brief.
     - **Bare numbers.** A single unquoted `1.10` reads as `1.1`; only lists and quoted values keep the written form.
     - **`view` of a wildcard.** `@acme-*` names several ids; `view` and `query` take one and say how many matched. Drawing the union
       is the natural reading for `view`.
+
+22. Retraction in order — built (`Retraction.md`): a part's retraction follows the library order, so retract-and-declare replaces
+    (0.14.8); `unset:` and `unlink:` take a property's values or one link, and `restore:` puts back (0.14.10); one resolved graph per
+    schema id, and `retract:`/`unset:` in schemas (0.15.2). Every change to a model, and every narrowing of a schema, is a later part.
 
 Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a

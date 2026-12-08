@@ -144,6 +144,31 @@ the profile; the base vocabularies would still be found, loaded and checked
 through the profile's own schema-level closure, just not contributing any
 label the model itself needs.
 
+Naming a base vocabulary as well as the profile that imports it gives the
+model a label, not a second copy: the base is seen through the profile. That
+matters when the profile narrows the base.
+
+## Narrowing a vocabulary
+
+A profile can also take away what it imports: a class or relationship type
+the programme does not use (`retract:`), or one property of a class
+(`unset:`).
+
+```yaml
+id: northvale-profile
+imports: [arch:@archlang-epr]
+retract: [arch:BusinessActor]
+unset:
+  - {class: arch:ApplicationComponent, property: name}
+```
+
+A model that names the profile cannot use `BusinessActor`, even if it also
+names `archlang-epr` for the `arch:` label; `archlang-epr` itself is
+unchanged. A class of the base that extends a retracted one, or a
+relationship type left with no source or target class, is reported against
+the profile, naming the file. See "Taking things away" in `yaml-schema.md`
+(`gulliver doc yaml-schema`).
+
 `imports:` (a genuinely different field) is unrelated to any of this: it's
 what composes *data* from another *model*, by id. So `hospital-epr` could
 itself become an import target for a change set that adds or retracts some

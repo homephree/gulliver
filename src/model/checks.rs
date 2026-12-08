@@ -15,7 +15,7 @@
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use oxigraph::model::{NamedNode, NamedOrBlankNode, Term};
 use oxigraph::store::Store;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 // The RDF/RDFS/SHACL vocabulary these checks recognize. This is also,
 // de facto, the required vocabulary for a hand-authored Turtle schema (see
@@ -25,7 +25,7 @@ pub(crate) const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#ty
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
-const RDFS_CLASS: &str = "http://www.w3.org/2000/01/rdf-schema#Class";
+pub(crate) const RDFS_CLASS: &str = "http://www.w3.org/2000/01/rdf-schema#Class";
 const RDFS_SUBCLASS_OF: &str = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
 const SH_NODE_SHAPE: &str = "http://www.w3.org/ns/shacl#NodeShape";
 const SH_TARGET_CLASS: &str = "http://www.w3.org/ns/shacl#targetClass";
@@ -166,7 +166,25 @@ pub struct SchemaCheck {
 /// With no imports the two views are identical and this behaves exactly as
 /// it did before imports existed.
 pub fn check_schema(store: &Store, own: &GraphView, vocab: &GraphView) -> SchemaCheck {
+    check_schema_with(store, own, vocab, &BTreeMap::new())
+}
+
+/// `check_schema`, knowing which classes a `retract:` took away (IRI -> the file that retracts it,
+/// `dev_log/Retraction.md` section 4). A reference to one is reported as before, saying who retracted it;
+/// a relationship end that lists other classes as well simply loses it, and one left with none is reported.
+pub fn check_schema_with(
+    store: &Store,
+    own: &GraphView,
+    vocab: &GraphView,
+    retracted: &BTreeMap<String, String>,
+) -> SchemaCheck {
     let mut diagnostics = DiagnosticDocument::default();
+    let because = |iri: &str| {
+        retracted
+            .get(iri)
+            .map(|file| format!(" ({file} retracts it)"))
+            .unwrap_or_default()
+    };
 
     // Reported types come from `own`; reference resolution uses `vocab`.
     let own_classes = subjects_of_type(store, own, RDFS_CLASS);
@@ -190,8 +208,9 @@ pub fn check_schema(store: &Store, own: &GraphView, vocab: &GraphView) -> Schema
                 && !known_classes.contains(parent.as_str())
             {
                 diagnostics.push(Diagnostic::new(format!(
-                    "{class} extends undeclared class {}",
-                    parent.as_str()
+                    "{class} extends undeclared class {}{}",
+                    parent.as_str(),
+                    because(parent.as_str())
                 )));
             }
         }
@@ -216,8 +235,9 @@ pub fn check_schema(store: &Store, own: &GraphView, vocab: &GraphView) -> Schema
                 && !known_classes.contains(target.as_str())
             {
                 diagnostics.push(Diagnostic::new(format!(
-                    "shape {shape} targets undeclared class {}",
-                    target.as_str()
+                    "shape {shape} targets undeclared class {}{}",
+                    target.as_str(),
+                    because(target.as_str())
                 )));
             }
         }
@@ -226,28 +246,44 @@ pub fn check_schema(store: &Store, own: &GraphView, vocab: &GraphView) -> Schema
             let Some(property_shape) = as_subject(&property_shape) else {
                 continue;
             };
-            check_class_refs(
+            let refs = References {
                 store,
                 vocab,
-                &property_shape,
-                &shape,
-                &known_classes,
-                &mut diagnostics,
-            );
+                owning_shape: &shape,
+                known_classes: &known_classes,
+                retracted,
+            };
+            refs.check(&property_shape, None, &mut diagnostics);
 
             for or_head in objects_for(store, vocab, &property_shape, SH_OR) {
-                for item in walk_rdf_list(store, vocab, &or_head) {
-                    let Some(item_node) = as_subject(&item) else {
-                        continue;
-                    };
-                    check_class_refs(
-                        store,
-                        vocab,
-                        &item_node,
-                        &shape,
-                        &known_classes,
-                        &mut diagnostics,
-                    );
+                let items: Vec<NamedOrBlankNode> = walk_rdf_list(store, vocab, &or_head)
+                    .iter()
+                    .filter_map(as_subject)
+                    .collect();
+                // A retracted class leaves a list that still names a declared one.
+                let standing = items.iter().any(|item| {
+                    objects_for(store, vocab, item, SH_CLASS)
+                        .iter()
+                        .any(|class| {
+                            matches!(class, Term::NamedNode(c)
+                            if c.as_str() == RDFS_CLASS || known_classes.contains(c.as_str()))
+                        })
+                });
+                let end = objects_for(store, vocab, &property_shape, SH_PATH)
+                    .into_iter()
+                    .find_map(|path| match path {
+                        Term::NamedNode(n) => Some(
+                            n.as_str()
+                                .rsplit(['#', '/'])
+                                .next()
+                                .unwrap_or("")
+                                .to_string(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                for item in &items {
+                    refs.check(item, Some((standing, end.as_str())), &mut diagnostics);
                 }
             }
         }
@@ -892,7 +928,7 @@ fn count_constraint(
 /// `sh:class`, or from `[ sh:class :X ]` alternatives nested in an `sh:or`
 /// list. Relationship endpoints are always written as `sh:or` (see
 /// "ttl-schema.md"); a plain object-valued element property would use a
-/// direct `sh:class` — this checks both the same way `check_class_refs`
+/// direct `sh:class` — this checks both the same way `References::check`
 /// (schema-shape validation) does, but collecting rather than reporting.
 fn allowed_classes_for(
     store: &Store,
@@ -1180,23 +1216,45 @@ fn as_named_node_string(term: &Term) -> Option<String> {
 /// directly on a property shape, and on each alternative inside that
 /// property shape's `sh:or` list (relationship endpoints are always written
 /// as `sh:or` even for a single permitted type — see "ttl-schema.md").
-fn check_class_refs(
-    store: &Store,
-    vocab: &GraphView,
-    subject: &NamedOrBlankNode,
-    owning_shape: &str,
-    known_classes: &HashSet<String>,
-    diagnostics: &mut DiagnosticDocument,
-) {
-    for class_ref in objects_for(store, vocab, subject, SH_CLASS) {
-        if let Term::NamedNode(class_ref) = &class_ref
-            && class_ref.as_str() != RDFS_CLASS
-            && !known_classes.contains(class_ref.as_str())
-        {
-            diagnostics.push(Diagnostic::new(format!(
-                "shape {owning_shape} references undeclared class {}",
-                class_ref.as_str()
-            )));
+struct References<'a> {
+    store: &'a Store,
+    vocab: &'a GraphView,
+    owning_shape: &'a str,
+    known_classes: &'a HashSet<String>,
+    retracted: &'a BTreeMap<String, String>,
+}
+
+impl References<'_> {
+    /// `in_list` is set for an alternative of an `sh:or` list: whether another alternative still names a declared
+    /// class, and the end (`source`, `target`) the list is for.
+    fn check(
+        &self,
+        subject: &NamedOrBlankNode,
+        in_list: Option<(bool, &str)>,
+        diagnostics: &mut DiagnosticDocument,
+    ) {
+        for class_ref in objects_for(self.store, self.vocab, subject, SH_CLASS) {
+            let Term::NamedNode(class_ref) = &class_ref else {
+                continue;
+            };
+            let class = class_ref.as_str();
+            if class == RDFS_CLASS || self.known_classes.contains(class) {
+                continue;
+            }
+            let shape = self.owning_shape;
+            let message = match (self.retracted.get(class), in_list) {
+                (Some(_), Some((true, _))) => continue,
+                (Some(file), Some((false, end))) => {
+                    format!("shape {shape} has no {end} class left: {file} retracts {class}")
+                }
+                (Some(file), None) => {
+                    format!(
+                        "shape {shape} references undeclared class {class} ({file} retracts it)"
+                    )
+                }
+                (None, _) => format!("shape {shape} references undeclared class {class}"),
+            };
+            diagnostics.push(Diagnostic::new(message));
         }
     }
 }
@@ -1347,7 +1405,7 @@ pub(crate) fn nn(iri: &str) -> NamedNode {
 /// don't spread into the rest of this file's checking logic, and the result
 /// ends up as plain `Vec<String>` either way (`SchemaCheck`'s
 /// `element_types`/`relationship_types`, ultimately serialized as YAML).
-fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<String> {
+pub(crate) fn subjects_of_type(store: &Store, view: &GraphView, type_iri: &str) -> Vec<String> {
     let rdf_type = nn(RDF_TYPE);
     let target_type = nn(type_iri);
     let mut seen = HashSet::new();

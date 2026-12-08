@@ -505,6 +505,8 @@ mod tests {
             classes: vec![],
             relationships: vec![],
             enums: vec![],
+            retract: vec![],
+            unset: vec![],
         }
     }
 

@@ -36,10 +36,7 @@ impl Workspace {
             }
             Kind::Schema => {
                 self.load_schemas_from(&[id.to_string()], "the canonical dump")?;
-                self.schema_closure(id)
-                    .iter()
-                    .flat_map(|member| self.part_graphs(Kind::Schema, member))
-                    .collect()
+                vec![self.schema_graph(id, false)]
             }
             Kind::Viewpoint => return Err(single("a viewpoint is not a graph")),
         };

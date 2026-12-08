@@ -11,3 +11,9 @@ Semantic versions, `0.Y.Z`, from `Cargo.toml` (which is what `gulliver --version
 
 To release: edit `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and commit that
 with the change (or alone, for a push that carries no feature). Reinstall with `cargo install --path .`.
+
+**Tags.** A published release is a tag `v0.Y.Z` on the commit that sets that version; pushing the tag runs
+the release workflow, which attaches the binaries. Tags start at `v0.14.4`. Not every version is tagged, so
+a design note or the roadmap gives a feature the **first tagged version that carries it** (R2 and R3 of
+`Retraction.md` were built as 0.14.9 and first released in 0.14.10, so they say 0.14.10). Versions before
+0.14.4 were never released and are named as built.

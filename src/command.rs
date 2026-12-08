@@ -896,8 +896,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         usage: "retractions [--library <entry>]...",
         args: RetractionsArgs,
         description: "Lists the `retract:`, `unset:`, `unlink:` and `restore:` entries in force for \
-                      every model: which file declared each, what it removed or put back, and \
-                      from which files.",
+                      every model, and the `retract:` and `unset:` entries of every schema: which \
+                      file declared each, what it removed or put back, and from which files.",
         flags: RETRACTIONS_FLAGS,
         takes_path: false,
         mcp: true,
