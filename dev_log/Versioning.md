@@ -3,10 +3,12 @@
 Semantic versions, `0.Y.Z`, from `Cargo.toml` (which is what `gulliver --version` prints).
 
 - **X is 0** until the interface is settled.
-- **Y is the phase number** of the newest phase whose feature has landed (`dev_log/PHASE-<Y>.md`). It
-  increases when a feature release lands, not for each commit: `0.10.0` is Phase 10 (`query` and what
-  grew from it); Phase 11 (`gulliver test`) makes it `0.11.0` when it lands.
-- **Z increases on each push** to the shared repository (more or less), and returns to 0 when Y
+- **Y increases when a new feature lands**, not for each commit. Up to 0.13 it was the phase number
+  (`0.10.0` is Phase 10, `query`; `0.13.0` Phase 13, the incremental workspace). Since 0.15 it rises with
+  each new feature whether or not it has a phase record: 0.15 is retraction in order, finished
+  (`Retraction.md`: `unset:`, `unlink:` and `restore:` first released in 0.14.10, and `retract:`/`unset:`
+  in schemas in 0.15.2).
+- **Z increases on each push** to the shared repository (more or less), and starts again when Y
   increases. It is a counter, not a promise about compatibility.
 
 To release: edit `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, and commit that
