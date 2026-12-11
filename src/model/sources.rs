@@ -480,7 +480,10 @@ impl Sources {
             )));
         }
         let inside = Path::new(rest);
-        if inside.is_absolute()
+        // `has_root`, not `is_absolute`: on Windows `/etc` has a root and no drive, and joining it would still
+        // leave the source.
+        if inside.has_root()
+            || rest.starts_with(['/', '\\'])
             || inside
                 .components()
                 .any(|part| matches!(part, Component::ParentDir | Component::Prefix(_)))
