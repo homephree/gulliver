@@ -25,7 +25,7 @@ use crate::model::files::{FileCache, Kind, ModelFile, SchemaFile, kind_of};
 use crate::model::sources::{Source, SourceSpec, Sources};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Name of the optional project file holding `library:`.
 pub const PROJECT_FILE: &str = "gulliver.yaml";
@@ -124,6 +124,7 @@ impl Library {
         for (expression, base, origin) in raw {
             let literal = absolute(Path::new(&expression), &base);
             let (source, files) = match sources.split(&expression, &literal)? {
+                Some((source, "")) => (Some(source.name.clone()), own_library(source)?),
                 Some((source, inside)) => (
                     Some(source.name.clone()),
                     expand_in(&expression, inside, &source.root)?,
@@ -188,6 +189,51 @@ pub fn fetch_sources(
         )));
     };
     crate::model::sources::fetch(&path, &project.sources, only, update)
+}
+
+/// `name:` alone: the files of the source's own library, as the `gulliver.yaml` at its root lists them. Its
+/// entries must stay inside it, and its own `sources:` are not followed: an entry of its library that names
+/// one is an error, since what that source is would be decided by a file this project does not control.
+fn own_library(source: &Source) -> Result<Vec<PathBuf>, DiagnosticDocument> {
+    let entry = format!("{}:", source.name);
+    let file = source.root.join(PROJECT_FILE);
+    if !file.is_file() {
+        return Err(single(format!(
+            "library entry {entry:?} asks for the source's own library, and the source has no \
+             {PROJECT_FILE} at its root: name the paths wanted (`{entry}schemas/*.schema.yaml`)"
+        )));
+    }
+    let project: ProjectFile =
+        loader::load_document(&file).map_err(|e| single(format!("{}: {e}", file.display())))?;
+    let mut files = Vec::new();
+    for written in &project.library {
+        let path = Path::new(written);
+        let leaves = path.has_root()
+            || written.starts_with(['/', '\\'])
+            || path
+                .components()
+                .any(|part| matches!(part, Component::ParentDir | Component::Prefix(_)));
+        let names_a_source = written
+            .split_once(':')
+            .is_some_and(|(prefix, _)| project.sources.contains_key(prefix));
+        if leaves || names_a_source {
+            return Err(single(format!(
+                "library entry {entry:?}: the source's own library has the entry {written:?}, which {}; \
+                 name the paths wanted from it instead (`{entry}schemas/*.schema.yaml`)",
+                if leaves {
+                    "is outside the source"
+                } else {
+                    "reads from a source of its own, and those are not followed"
+                }
+            )));
+        }
+        for found in expand_in(&format!("{entry}{written}"), written, &source.root)? {
+            if !files.contains(&found) {
+                files.push(found);
+            }
+        }
+    }
+    Ok(files)
 }
 
 /// Expands an entry written as a plain path, relative to `base` (see `expand_in`).
@@ -959,13 +1005,12 @@ mod tests {
     }
 
     #[test]
-    fn a_source_entry_cannot_leave_the_source_or_be_empty() {
-        for entry in ["base:../project", "base:/etc", "base:"] {
+    fn a_source_entry_cannot_leave_the_source() {
+        for entry in ["base:../project", "base:/etc"] {
             let dir = project_with_a_source(&format!("library: [\"{entry}\"]\n"));
             let problem = format!("{:?}", resolve(&dir).unwrap_err());
             assert!(
-                problem.contains("must stay inside the source")
-                    || problem.contains("no path inside"),
+                problem.contains("must stay inside the source"),
                 "{entry}: {problem}"
             );
         }
@@ -1050,5 +1095,50 @@ mod tests {
         write(&dir, "gulliver.yaml", "libary: [lib]\n");
         let problem = format!("{:?}", resolve(&dir).unwrap_err());
         assert!(problem.contains("libary"), "{problem}");
+    }
+
+    #[test]
+    fn a_source_named_alone_is_its_own_library() {
+        let dir = project_with_a_source("library: [\"base:\"]\n");
+        // No project file in the source: say so, and what to write.
+        let problem = format!("{:?}", resolve(&dir).unwrap_err());
+        assert!(
+            problem.contains("has no gulliver.yaml at its root"),
+            "{problem}"
+        );
+
+        write(
+            &dir,
+            "../base/gulliver.yaml",
+            "library: [models]\nnamespace_base: \"https://x.example\"\n",
+        );
+        let library = resolve(&dir).unwrap();
+        let files = library.files();
+        assert_eq!(
+            files.len(),
+            1,
+            "what its library lists, not everything in it"
+        );
+        assert!(files[0].ends_with("base/models/b.model.yaml"));
+        assert_eq!(
+            library.namespace_base, None,
+            "its base of namespaces is not taken"
+        );
+    }
+
+    #[test]
+    fn a_sources_own_library_cannot_leave_it_or_read_sources_of_its_own() {
+        for (theirs, says) in [
+            ("library: [\"../project\"]\n", "is outside the source"),
+            (
+                "sources:\n  deeper: {path: models}\nlibrary: [\"deeper:b.model.yaml\"]\n",
+                "not followed",
+            ),
+        ] {
+            let dir = project_with_a_source("library: [\"base:\"]\n");
+            write(&dir, "../base/gulliver.yaml", theirs);
+            let problem = format!("{:?}", resolve(&dir).unwrap_err());
+            assert!(problem.contains(says), "{problem}");
+        }
     }
 }

@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 0.16.2 (2026-12-11). `CLAUDE.md` carries the same list in brief.
+Status as of 0.16.3 (2026-12-11). `CLAUDE.md` carries the same list in brief.
 
 1. Initial hello-world CLI — done (`PHASE-1.md`)
 2. Read a simple schema — done (`PHASE-2.md`)
@@ -95,7 +95,7 @@ Status as of 0.16.2 (2026-12-11). `CLAUDE.md` carries the same list in brief.
 
 Asked for from Gulliver Bench (its `DESIGN.md` §15, 2026-12-10) and carried here on 2026-12-11. None is started.
 
-23. A library entry that names a repository — in progress (`Sources.md`; named sources built in 0.16.1, repositories, `gulliver fetch` and the lock in 0.16.2): the project file names a source (a GitHub address and a
+23. A library entry that names a repository — built, first released in 0.16.3 (`Sources.md`; `fetch --prune` and source paths in other arguments left out): the project file names a source (a GitHub address and a
     version: a tag, a branch or a commit) and library entries refer to it (`phase:schemas/core/*.schema.yaml`). One explicit
     command, `gulliver fetch`, brings it into a local read-only copy; every other command reads only that copy, and a lock file
     records the commit each version resolved to. So PHASe at a stated version needs no hand-made checkout beside the project. The

@@ -431,9 +431,27 @@ impl Sources {
             }
         }
         if problems.is_empty() {
-            Ok(Sources { by_name })
+            let sources = Sources { by_name };
+            sources.remember_names();
+            Ok(sources)
         } else {
             Err(problems)
+        }
+    }
+
+    /// Records, for `shown`, how a file in each fetched copy is to be written.
+    fn remember_names(&self) {
+        let mut names = NAMES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for source in self.by_name.values() {
+            let Some(version) = &source.version else {
+                continue;
+            };
+            let root = source.root.display().to_string();
+            let label = format!("{}@{version}:", source.name);
+            names.retain(|(known, _)| *known != root);
+            names.push((root, label));
         }
     }
 
@@ -474,11 +492,7 @@ impl Sources {
                 }
             )));
         };
-        if rest.is_empty() {
-            return Err(single(format!(
-                "library entry {expression:?} names the source and no path inside it"
-            )));
-        }
+        // `name:` alone is the source's own library (`library.rs`).
         let inside = Path::new(rest);
         // `has_root`, not `is_absolute`: on Windows `/etc` has a root and no drive, and joining it would still
         // leave the source.
@@ -536,6 +550,36 @@ fn locked_copy(
         ));
     }
     Ok((locked.commit.clone(), root))
+}
+
+/// The roots of the fetched copies this process has read from, and what to write for each (`phase@v0.11.0:`).
+static NAMES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// `text` with every file in a fetched copy written `source@version:path` in place of its path in the cache,
+/// which is long, holds a commit id, and differs from one machine to the next. Applied to what a command
+/// prints. The copy's own directory (what `list` gives as a source's `root`) is left as it is.
+pub fn shown(text: &str) -> String {
+    let names = NAMES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut text = text.to_string();
+    for (root, label) in names.iter() {
+        if !text.contains(root.as_str()) && !root.contains('\\') {
+            continue;
+        }
+        // As written, and as a quoted YAML or JSON string writes a Windows path.
+        let escaped = root.replace('\\', "\\\\");
+        for prefix in [
+            format!("{root}/"),
+            format!("{root}\\"),
+            format!("{escaped}\\\\"),
+        ] {
+            if text.contains(&prefix) {
+                text = text.replace(&prefix, label);
+            }
+        }
+    }
+    text
 }
 
 /// `phase-core` -> `GULLIVER_SOURCE_PHASE_CORE`.

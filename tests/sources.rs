@@ -332,3 +332,19 @@ fn fetch_refuses_what_it_cannot_do_and_says_why() {
         assert!(problem.contains(says), "{spec}: {problem}");
     }
 }
+
+#[test]
+fn reports_write_a_file_in_a_fetched_copy_as_source_at_version() {
+    let p = remote_project("v1");
+    p.ok(&["fetch"]);
+    let listed = p.ok(&["list"]);
+    assert!(listed.contains("vocab@v1:schemas"), "{listed}");
+    assert!(listed.contains("t.schema.yaml"), "{listed}");
+    // The copy's own directory is still given, once, as the source's root.
+    assert!(listed.contains(&p.commit_of("v1")), "{listed}");
+    let explained = p.ok(&["model", "@m", "--explain"]);
+    assert!(
+        explained.contains("vocab@v1:") && !explained.contains("cache"),
+        "{explained}"
+    );
+}

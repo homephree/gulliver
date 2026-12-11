@@ -18,7 +18,7 @@ file in this directory (`PHASE-5.md`).
 | `Roadmap.md` | the ordered delivery items and where each stands | current |
 | `Versioning.md` | what `0.Y.Z` means: Y rises with each new feature, Z bumps on each push; which versions are tagged | current |
 | `Publishing.md` | resolvable IRIs, and the state of Gulliver's licence, CI and releases | in progress |
-| `Sources.md` | a library entry that names a repository: `sources:` in the project file, `gulliver fetch`, a lock file | built to 0.16.2: sources, `fetch`, the lock; reports and `"name:"` alone to do |
+| `Sources.md` | a library entry that names a repository: `sources:` in the project file, `gulliver fetch`, a lock file | built, first released in 0.16.3 (`--prune` and source paths in other arguments left out) |
 | `Retraction.md` | retraction in library order (retract and replace), retracting a value or a link, `restore`, and `retract:` in schemas | built (0.14.8 to 0.15.2) |
 
 ## Phase records

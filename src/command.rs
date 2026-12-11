@@ -1030,12 +1030,12 @@ pub struct Output(String);
 impl Output {
     /// What the REPL and CLI print.
     pub fn render(&self) -> String {
-        self.0.clone()
+        crate::model::sources::shown(&self.0)
     }
 
     /// What MCP returns.
     pub fn text(&self) -> String {
-        self.0.clone()
+        crate::model::sources::shown(&self.0)
     }
 }
 

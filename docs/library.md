@@ -90,6 +90,8 @@ stale file anywhere on the path becomes visible.
 
 ## Sources: a place named once
 
+*First released in 0.16.3.*
+
 A project that builds on files kept somewhere else (a vocabulary in another checkout) names that place
 once, in the project file, and its entries refer to it by name:
 
@@ -105,7 +107,7 @@ library:
 ```
 
 - An entry that starts with a declared source's name and a colon is read inside that source. It cannot
-  leave it (no `..`, no absolute path). Entries are still read in the order written.
+  leave it (no `..`, no path that starts at a root). Entries are still read in the order written.
 - A source name is two or more characters (a letter or `_`, then letters, digits, `_` or `-`). An entry
   that names a source the project file does not declare is an error listing those it does.
 - `--library` and `GULLIVER_LIBRARY` entries may name a source too; the sources themselves are declared
@@ -147,7 +149,19 @@ gulliver fetch --update        # resolve every version again (a branch may have 
   this machine (a fresh checkout of the project), the command stops and says to run `gulliver fetch`.
 - A source replaced by `gulliver.local.yaml` or `GULLIVER_SOURCE_<NAME>` is a directory, read as it is:
   no fetch and no lock are involved. That is how to work on the other repository and this project together.
-- A repository's own `gulliver.yaml` is not read: its files are reached by the paths your entries state.
+- **Reports name the source, not the cache.** A file in a fetched copy is written
+  `phase@v0.11.0:schemas/core/x.schema.yaml` in what a command prints (`list`, `--explain`, diagnostics),
+  so a message reads the same on every machine. `list` gives each source's own directory once, as `root:`.
+
+### The source's own library: `"phase:"`
+
+An entry that is the source's name and a colon, with nothing after it, takes the files that the
+`gulliver.yaml` at the source's root lists as its library: you need not know how the other repository is
+laid out, and you get what its authors count as its library (which may be more than you want: examples
+as well as schemas). Only its `library:` is read. Its `namespace_base` is not taken (yours applies to an
+id that states no namespace, so a vocabulary meant to be shared should state its namespace). Its own
+`sources:` are not followed, and an entry of its library that reads from one, or that points outside the
+source, is an error telling you to name the paths you want instead.
 
 The project file accepts `library`, `sources` and `namespace_base`; any other key is an error.
 

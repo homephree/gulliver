@@ -1,8 +1,9 @@
 # A library entry that names a repository
 
-**Status: in progress. Built: named sources as directories, `name:path` entries, the local file and the environment (S0, 0.16.1);
-`github:` and `git:` sources, `gulliver fetch`, the cache, `gulliver.lock`, branches and `--update` (S1, S2 and the `git:` half of
-S5, 0.16.2). Not built: source names in reports (S3 beyond `list`), `"name:"` alone (S4), `--prune`.** Asked for on 2026-12-10 from Gulliver Bench (its `DESIGN.md` §15, "For Gulliver"),
+**Status: built, first released in 0.16.3 (2026-12-11).** Named sources as directories, `name:path` entries, the local file and the
+environment (S0, 0.16.1); `github:` and `git:` sources, `gulliver fetch`, the cache, `gulliver.lock`, branches and `--update` (S1,
+S2 and the `git:` half of S5, 0.16.2); source names in reports and `"name:"` alone (S3, S4, 0.16.3). **Not built:** `fetch --prune`,
+and a source path in other arguments (`gulliver test phase:tests/…`, open question 2). Asked for on 2026-12-10 from Gulliver Bench (its `DESIGN.md` §15, "For Gulliver"),
 where it is marked "not to be done yet". This note is the design, so that it is ready when it is wanted. Roadmap item 23.
 
 ## 1 What is asked, and why
@@ -173,8 +174,8 @@ permission for a tool that reaches the network. Nothing else an agent calls can.
 | S0 | **done 2026-12-11 (0.16.1).** `sources:` with `path:` only, and `name:path` entries | the naming and the override, with no network: `../../../phase/…` becomes `phase:…` |
 | S1 | **done 2026-12-11 (0.16.2).** `github:` with a tag or commit; `gulliver fetch`; the cache; `gulliver.lock`; the missing and stale errors | PHASe at a stated version with no hand-made checkout |
 | S2 | **done 2026-12-11 (0.16.2).** branches and `--update`; the moved-tag report (`was:`) | a moving version that still replays |
-| S3 | reports: `list`, `--explain`, diagnostics | a message that reads the same on another machine |
-| S4 | `"name:"` alone (the source's own library) | a project that does not know the other repository's layout |
+| S3 | **done 2026-12-11 (0.16.3).** reports: `list`, `--explain`, diagnostics | a message that reads the same on another machine |
+| S4 | **done 2026-12-11 (0.16.3).** `"name:"` alone (the source's own library) | a project that does not know the other repository's layout |
 | S5 | `git:` for other remotes (**done, 0.16.2**: the tests need a remote that is not GitHub); `--prune` | not GitHub-only; the cache does not grow for ever |
 
 S0 is useful by itself and carries no risk. S1 is the feature asked for.
@@ -212,7 +213,6 @@ S0 is useful by itself and carries no risk. S1 is the feature asked for.
   only one person has.
 - **A source declared in the environment for a name the project does not declare is ignored**, since the variable may be set for
   another project.
-- `"name:"` alone (S4) is an error for now, saying it names no path.
 
 ## 8 What building S1 and S2 found
 
@@ -236,3 +236,21 @@ S0 is useful by itself and carries no risk. S1 is the feature asked for.
 - **Checked against the real thing**: a scratch copy of the bench's Corner Clinic library, with `phase: {github: homephree/phase,
   version: v0.11.0}` and the entry `phase:schemas/core/*.schema.yaml`, fetched commit `44339e0` and checked clean (25 elements),
   with no sibling checkout involved. The bench's repository was not changed.
+
+## 9 What building S3 and S4 found
+
+- **Source names in reports are put in where a command's output is rendered** (`Output::render` and `text` in `command.rs`, through
+  `sources::shown`), not at each of the many places a path is written. The roots of the fetched copies a process has read are
+  remembered, and `<root>/` becomes `name@version:`. A directory source is left as its path: it is a place on this machine. The
+  copy's own directory, which `list` gives as `root:`, has no separator after it and is left alone. Warnings printed to standard
+  error are not rewritten.
+- **`"name:"` alone reads only `library:` from the source's `gulliver.yaml`.** Its `namespace_base` is not taken, since a project
+  has one base. So an id in the source that states no namespace gets a different namespace here than in its own repository. PHASe's
+  core schema states its namespace (`https://humphries.tech/phase#`), so it is unaffected; a vocabulary meant to be shared should.
+- **An entry of the source's library that leaves the source or reads a source of its own is an error**, not skipped: half a
+  library would be worse than a message saying to name the paths.
+- **Checked against PHASe v0.11.0**: `"phase:"` gave PHASe's whole library (its schemas, viewpoints, examples and problem models),
+  and Corner Clinic still checked clean. For the bench, the explicit `phase:schemas/core/*.schema.yaml` is the better entry: it
+  wants only the core.
+- **Windows found one fault in S0**: `base:/etc` has a root and no drive there, so it is not "absolute", and joining it left the
+  source. An entry after the colon is now refused if it starts at any root.

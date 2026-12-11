@@ -439,10 +439,11 @@ of 18 commands) in service of a workflow nobody actually used.
 17. Retraction in order — done (`dev_log/Retraction.md`): ordered `retract:`
     (0.14.8), `unset:`/`unlink:`/`restore:` (0.14.10), schema `retract:`/
     `unset:` on one resolved graph per schema id (0.15.2)
-18. A library entry that names a repository — in progress (`dev_log/Sources.md`):
-    `sources:` in the project file and `name:path` entries (0.16.1), then
-    repositories at a version, `gulliver fetch`, the commit-keyed cache and
-    `gulliver.lock` (0.16.2), all in `model/sources.rs`. `fetch` is the only
+18. A library entry that names a repository — done, first released in 0.16.3
+    (`dev_log/Sources.md`): `sources:` in the project file and `name:path`
+    entries, repositories at a version, `gulliver fetch`, the commit-keyed
+    cache and `gulliver.lock`, `name@version:path` in reports, and `"name:"`
+    alone for the source's own library, all in `model/sources.rs`. `fetch` is the only
     code that uses the network (it runs `git`); nothing else may
 19. Replacing a class's description; 20. a check that says where (the thing a
     diagnostic is about, as data) — asked for by Gulliver Bench, not designed
