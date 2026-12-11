@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 0.15.2 (2026-12-08). `CLAUDE.md` carries the same list in brief.
+Status as of 0.15.2 (2026-12-11). `CLAUDE.md` carries the same list in brief.
 
 1. Initial hello-world CLI — done (`PHASE-1.md`)
 2. Read a simple schema — done (`PHASE-2.md`)
@@ -92,6 +92,23 @@ Status as of 0.15.2 (2026-12-08). `CLAUDE.md` carries the same list in brief.
 22. Retraction in order — built (`Retraction.md`): a part's retraction follows the library order, so retract-and-declare replaces
     (0.14.8); `unset:` and `unlink:` take a property's values or one link, and `restore:` puts back (0.14.10); one resolved graph per
     schema id, and `retract:`/`unset:` in schemas (0.15.2). Every change to a model, and every narrowing of a schema, is a later part.
+
+Asked for from Gulliver Bench (its `DESIGN.md` §15, 2026-12-10) and carried here on 2026-12-11. None is started.
+
+23. A library entry that names a repository — proposed (`Sources.md`): the project file names a source (a GitHub address and a
+    version: a tag, a branch or a commit) and library entries refer to it (`phase:schemas/core/*.schema.yaml`). One explicit
+    command, `gulliver fetch`, brings it into a local read-only copy; every other command reads only that copy, and a lock file
+    records the commit each version resolved to. So PHASe at a stated version needs no hand-made checkout beside the project. The
+    bench marks it "not to be done yet".
+24. Replacing a class's description — not designed. A later part's `description:` of a class should take the place of an earlier
+    one, and a part should be able to take one away. Today every part's description is kept (each is an `rdfs:comment`, and the
+    merge is a union), so a class described twice has two, and a reader shows whichever it meets last. The fix is likely to treat a
+    description as a single-valued slot of the class, so that the existing rule applies (the later part wins, `--explain` reports
+    it), with `unset:` to take one away; the same question arises for a property's and a relationship type's description.
+25. A check that says where — not designed. A diagnostic should name the thing it is about as data (the element, class or shape,
+    and the file), not only in its words; today the bench reads the id back out of the message. `Diagnostic` already has an unused
+    `path` field kept for this. To decide: what the field holds (an IRI, an id as written, both), whether one diagnostic may name
+    several things, and that the message text stays as it is so nothing that reads it breaks.
 
 Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a

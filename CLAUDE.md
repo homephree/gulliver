@@ -438,6 +438,10 @@ of 18 commands) in service of a workflow nobody actually used.
 17. Retraction in order — done (`dev_log/Retraction.md`): ordered `retract:`
     (0.14.8), `unset:`/`unlink:`/`restore:` (0.14.10), schema `retract:`/
     `unset:` on one resolved graph per schema id (0.15.2)
+18. A library entry that names a repository — proposed (`dev_log/Sources.md`),
+    not started
+19. Replacing a class's description; 20. a check that says where (the thing a
+    diagnostic is about, as data) — asked for by Gulliver Bench, not designed
 
 **Next:** real resources — the full ArchiMate-like and FHIR
 schemas, the profiles mapping them, and example hospital models — in a separate
