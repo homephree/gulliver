@@ -84,7 +84,7 @@ the entries against the project's library.
 
 An [MCP](https://modelcontextprotocol.io) server over stdio, exposing the
 same commands as tools (`check`, `describe`, `view`, `query`, `test`, `convert`,
-`list`, `load`, `retractions`, `doc`). It is part of every build. `check`'s `path` may be a
+`list`, `load`, `retractions`, `fetch`, `doc`). It is part of every build. `check`'s `path` may be a
 string or a list; the CLI-only spellings `schema`/`model` and flags that write
 files or run until interrupted (`save_to`, `live`, `serve`) are not offered. Register it with a client
 by telling it how to start the process, e.g. for Claude Desktop:

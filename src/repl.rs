@@ -663,6 +663,7 @@ mod tests {
                 "convert",
                 "describe",
                 "doc",
+                "fetch",
                 "help",
                 "list",
                 "load",

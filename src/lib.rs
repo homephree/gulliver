@@ -513,6 +513,16 @@ pub fn run_retractions(library: &[String]) -> Result<String, DiagnosticDocument>
     Ok(render_yaml(&reports))
 }
 
+/// `gulliver fetch`: makes sure each repository source of the project is on this machine, at the commit the lock
+/// names. The one command that uses the network.
+pub fn run_fetch(sources: &[String], update: bool) -> Result<String, DiagnosticDocument> {
+    let cwd = std::env::current_dir()
+        .map_err(|e| single(format!("can't read the working directory: {e}")))?;
+    Ok(render_yaml(&model::library::fetch_sources(
+        &cwd, sources, update,
+    )?))
+}
+
 pub fn run_library_list(flags: &[String], ids_only: bool) -> Result<String, DiagnosticDocument> {
     let cwd = std::env::current_dir()
         .map_err(|e| single(format!("can't read the working directory: {e}")))?;

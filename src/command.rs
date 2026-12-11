@@ -37,6 +37,7 @@ pub enum Command {
     List(ListArgs),
     Load(LoadArgs),
     Retractions(RetractionsArgs),
+    Fetch(FetchArgs),
     Doc(DocArgs),
 }
 
@@ -277,6 +278,16 @@ pub struct RetractionsArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct FetchArgs {
+    /// The sources to fetch, by the name the project file gives them. Omitted, every repository source.
+    #[serde(default)]
+    pub sources: Vec<String>,
+    /// Resolve each version again (a branch may have moved), not only those the lock has no commit for.
+    #[serde(default)]
+    pub update: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct DocArgs {
     /// A topic slug (`library`, `yaml-model`, …). Omitted, lists the topics.
     #[serde(default)]
@@ -430,6 +441,13 @@ const CONVERT_FLAGS: &[FlagSpec] = &[
 const DESCRIBE_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG, STRICT_FLAG];
 
 const RETRACTIONS_FLAGS: &[FlagSpec] = &[LIBRARY_FLAG];
+
+const FETCH_FLAGS: &[FlagSpec] = &[flag(
+    "--update",
+    None,
+    FlagValue::None,
+    "Resolve every version again (a branch may have moved) and record the commits in gulliver.lock.",
+)];
 
 const LIST_FLAGS: &[FlagSpec] = &[
     STRICT_FLAG,
@@ -913,6 +931,24 @@ pub const COMMANDS: &[CommandSpec] = &[
         from_json: |value| json(value).map(Command::Retractions),
     },
     spec! {
+        tool: "fetch",
+        words: ["fetch"],
+        usage: "fetch [<source>...] [--update]",
+        args: FetchArgs,
+        description: "Brings the repository sources named in gulliver.yaml (`sources:`) onto this                       machine, by running git: a read-only copy of each at the commit its version                       names, recorded in gulliver.lock. The only command that uses the network;                       every other command reads those copies and stops if one is missing.",
+        flags: FETCH_FLAGS,
+        takes_path: false,
+        mcp: true,
+        from_words: |args| {
+            let parsed = parse_line(FETCH_FLAGS, args)?;
+            Ok(Command::Fetch(FetchArgs {
+                update: parsed.has("--update"),
+                sources: parsed.positionals,
+            }))
+        },
+        from_json: |value| json(value).map(Command::Fetch),
+    },
+    spec! {
         tool: "doc",
         words: ["doc"],
         usage: "doc [topic]",
@@ -1031,7 +1067,7 @@ impl Command {
             Command::Convert(a) => &a.library,
             Command::List(a) => &a.library,
             Command::Retractions(a) => &a.library,
-            Command::Load(_) | Command::Doc(_) => return None,
+            Command::Load(_) | Command::Fetch(_) | Command::Doc(_) => return None,
         };
         if named.is_empty() || !crate::model::standing::installed() {
             return None;
@@ -1205,6 +1241,9 @@ impl Command {
             Command::Retractions(RetractionsArgs { library }) => {
                 crate::run_retractions(&library).map(Output).map_err(failed)
             }
+            Command::Fetch(FetchArgs { sources, update }) => crate::run_fetch(&sources, update)
+                .map(Output)
+                .map_err(failed),
             Command::Doc(DocArgs { topic }) => crate::run_doc_command(topic.as_deref())
                 .map(Output)
                 .map_err(failed),
@@ -1471,6 +1510,7 @@ mod tests {
             &["list"],
             &["load", "x.yaml"],
             &["retractions"],
+            &["fetch"],
             &["doc"],
         ];
         assert_eq!(examples.len(), COMMANDS.len());
@@ -1492,6 +1532,7 @@ mod tests {
             ("list", json!({})),
             ("load", json!({"entries": ["x.yaml"]})),
             ("retractions", json!({})),
+            ("fetch", json!({})),
             ("doc", json!({})),
         ];
         assert_eq!(examples.len(), COMMANDS.iter().filter(|s| s.mcp).count());

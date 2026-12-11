@@ -175,6 +175,21 @@ fn absolute(path: &Path, cwd: &Path) -> PathBuf {
     }
 }
 
+/// `gulliver fetch`: brings the repository sources of the project file found from `cwd` onto this machine
+/// (`sources::fetch`). `only` names sources; empty means all of them.
+pub fn fetch_sources(
+    cwd: &Path,
+    only: &[String],
+    update: bool,
+) -> Result<crate::model::sources::FetchReport, DiagnosticDocument> {
+    let Some((path, project)) = find_project_file(cwd)? else {
+        return Err(single(format!(
+            "no {PROJECT_FILE} here or above: sources are declared in a project file"
+        )));
+    };
+    crate::model::sources::fetch(&path, &project.sources, only, update)
+}
+
 /// Expands an entry written as a plain path, relative to `base` (see `expand_in`).
 fn expand(expression: &str, base: &Path) -> Result<Vec<PathBuf>, DiagnosticDocument> {
     expand_in(expression, expression, base)

@@ -1,7 +1,8 @@
 # A library entry that names a repository
 
-**Status: in progress. S0 built (2026-12-11, 0.16.1): named sources as directories, `name:path` entries, the local file and the
-environment; the rest proposed.** Asked for on 2026-12-10 from Gulliver Bench (its `DESIGN.md` §15, "For Gulliver"),
+**Status: in progress. Built: named sources as directories, `name:path` entries, the local file and the environment (S0, 0.16.1);
+`github:` and `git:` sources, `gulliver fetch`, the cache, `gulliver.lock`, branches and `--update` (S1, S2 and the `git:` half of
+S5, 0.16.2). Not built: source names in reports (S3 beyond `list`), `"name:"` alone (S4), `--prune`.** Asked for on 2026-12-10 from Gulliver Bench (its `DESIGN.md` §15, "For Gulliver"),
 where it is marked "not to be done yet". This note is the design, so that it is ready when it is wanted. Roadmap item 23.
 
 ## 1 What is asked, and why
@@ -170,11 +171,11 @@ permission for a tool that reaches the network. Nothing else an agent calls can.
 | step | what | proves |
 |---|---|---|
 | S0 | **done 2026-12-11 (0.16.1).** `sources:` with `path:` only, and `name:path` entries | the naming and the override, with no network: `../../../phase/…` becomes `phase:…` |
-| S1 | `github:` with a tag or commit; `gulliver fetch`; the cache; `gulliver.lock`; the missing and stale errors | PHASe at a stated version with no hand-made checkout |
-| S2 | branches and `--update`; the moved-tag report | a moving version that still replays |
+| S1 | **done 2026-12-11 (0.16.2).** `github:` with a tag or commit; `gulliver fetch`; the cache; `gulliver.lock`; the missing and stale errors | PHASe at a stated version with no hand-made checkout |
+| S2 | **done 2026-12-11 (0.16.2).** branches and `--update`; the moved-tag report (`was:`) | a moving version that still replays |
 | S3 | reports: `list`, `--explain`, diagnostics | a message that reads the same on another machine |
 | S4 | `"name:"` alone (the source's own library) | a project that does not know the other repository's layout |
-| S5 | `git:` for other remotes; `--prune` | not GitHub-only; the cache does not grow for ever |
+| S5 | `git:` for other remotes (**done, 0.16.2**: the tests need a remote that is not GitHub); `--prune` | not GitHub-only; the cache does not grow for ever |
 
 S0 is useful by itself and carries no risk. S1 is the feature asked for.
 
@@ -212,3 +213,26 @@ S0 is useful by itself and carries no risk. S1 is the feature asked for.
 - **A source declared in the environment for a name the project does not declare is ignored**, since the variable may be set for
   another project.
 - `"name:"` alone (S4) is an error for now, saying it names no path.
+
+## 8 What building S1 and S2 found
+
+- **Open questions 3 and 4 are settled as proposed**: the fetcher is the user's `git`, run with `GIT_TERMINAL_PROMPT=0` so it
+  fails where it would ask; the lock is always written.
+- **A copy is made by a shallow fetch of the commit**, then of the version by name, then of everything, whichever first has the
+  commit: a server need not serve a commit that no name points at, and a branch that has moved no longer has the locked commit at
+  its tip. The `.git` directory is dropped, the files are made read-only, and the copy is moved into place in one rename.
+- **Links in a repository are not copied.** A link could point anywhere on the machine, and a source must not be a way out of
+  itself.
+- **The address and version are handed to git as arguments**, so one that starts with `-`, has white space, or has `::` (git's
+  way of naming a transport helper, which runs a program) is refused when the project file is read.
+- **The lock is not read by Gulliver's own loader**, which goes by a file's extension. It is YAML all the same.
+- **`fetch` leaves the lock alone if nothing changed**, and drops the entry of a source the project no longer declares as a
+  repository.
+- **A local file or the environment replaces a repository with a directory only.** A different version belongs in the project
+  file, where the lock can follow it.
+- **A relative `git:` address is relative to the project file**, like `path:`.
+- **In a session (`gulliver` with no arguments, or the MCP server) `fetch` does not reload the library.** A session whose library
+  could be read had its copies already; one that could not start has to be started again after the fetch.
+- **Checked against the real thing**: a scratch copy of the bench's Corner Clinic library, with `phase: {github: homephree/phase,
+  version: v0.11.0}` and the entry `phase:schemas/core/*.schema.yaml`, fetched commit `44339e0` and checked clean (25 elements),
+  with no sibling checkout involved. The bench's repository was not changed.

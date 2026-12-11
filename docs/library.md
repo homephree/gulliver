@@ -96,7 +96,8 @@ once, in the project file, and its entries refer to it by name:
 ```yaml
 # gulliver.yaml
 sources:
-  phase: {path: ../phase}                 # a directory, relative to this file
+  phase: {github: homephree/phase, version: v0.11.0}   # a repository at a version
+  notes: {path: ../notes}                              # a directory, relative to this file
 
 library:
   - "phase:schemas/core/*.schema.yaml"    # a path inside the source: a file, a directory or a glob
@@ -110,12 +111,43 @@ library:
 - `--library` and `GULLIVER_LIBRARY` entries may name a source too; the sources themselves are declared
   only in the project file.
 - **Reading another copy without editing the shared file.** A `gulliver.local.yaml` beside the project
-  file (do not commit it) may give a declared source another place (`sources: {phase: {path:
+  file (do not commit it) may give a declared source a directory (`sources: {phase: {path:
   ../my-phase}}`), and `GULLIVER_SOURCE_PHASE=<directory>` in the environment replaces it for one command
   (the name in capitals, `-` written `_`). The environment wins over the local file, which wins over the
   project file.
 - `gulliver list` shows each source, where it is read from and who said so, and which entries read from
   it.
+
+### A repository at a version: `gulliver fetch`
+
+A source is a directory (`path:`), a GitHub repository (`github: owner/repo`) or any other git repository
+(`git:` and an address `git` understands, or a directory holding one). A repository needs a `version:` — a
+tag, a branch or a full commit id; there is no default.
+
+```
+gulliver fetch                 # every repository source of the project
+gulliver fetch phase           # only that one
+gulliver fetch --update        # resolve every version again (a branch may have moved)
+```
+
+- **`fetch` is the only command that uses the network.** It runs your own `git` (so it reaches whatever
+  you can reach, private repositories included), and never asks for a password: if git would have to ask,
+  the fetch fails and says so.
+- It keeps a **read-only copy** of the repository's files at that commit, outside every project: under
+  `$GULLIVER_CACHE` if set, else the platform's cache directory (`~/Library/Caches/gulliver`,
+  `~/.cache/gulliver`, `%LOCALAPPDATA%\gulliver`). A copy is keyed by its commit, so two projects at the
+  same version share one, and one is never changed after it is made. Links in the repository are not
+  copied.
+- It writes **`gulliver.lock`** beside the project file: for each source, the version asked for and the
+  commit it resolved to. Commit the lock with the project. Everyone then reads the same commit, even where
+  the version is a branch: a branch stays at the locked commit until `fetch --update`, which reports the
+  commit it was at (`was:`).
+- **Every other command reads the copy the lock names and nothing else.** If the lock has no entry for a
+  source, records another version than the project file now states, or names a commit with no copy on
+  this machine (a fresh checkout of the project), the command stops and says to run `gulliver fetch`.
+- A source replaced by `gulliver.local.yaml` or `GULLIVER_SOURCE_<NAME>` is a directory, read as it is:
+  no fetch and no lock are involved. That is how to work on the other repository and this project together.
+- A repository's own `gulliver.yaml` is not read: its files are reached by the paths your entries state.
 
 The project file accepts `library`, `sources` and `namespace_base`; any other key is an error.
 

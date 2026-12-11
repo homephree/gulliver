@@ -233,6 +233,7 @@ src/
     mod.rs                 # ArchitectureStore, Schema, Model — oxigraph::* stops in model/
     files.rs               # FileCache (each file parsed once, by canonical path), Kind, kind-by-filename
     library.rs             # library path (entries, globs), Index of ids → parts, `list`
+    sources.rs             # named sources (`sources:`), `gulliver fetch`, cache, gulliver.lock
     entry.rs               # parse `label:@id` / `@id` entries; read the list or the map form
     viewpoint.rs           # ViewpointSource: a saved `view` selection (*.viewpoint.yaml)
     workspace.rs           # Workspace: open library, load ids (graph per part), resolved views, check, view
@@ -439,8 +440,10 @@ of 18 commands) in service of a workflow nobody actually used.
     (0.14.8), `unset:`/`unlink:`/`restore:` (0.14.10), schema `retract:`/
     `unset:` on one resolved graph per schema id (0.15.2)
 18. A library entry that names a repository — in progress (`dev_log/Sources.md`):
-    `sources:` in the project file and `name:path` entries built (0.16.1,
-    `model/sources.rs`); `gulliver fetch`, the cache and the lock not yet
+    `sources:` in the project file and `name:path` entries (0.16.1), then
+    repositories at a version, `gulliver fetch`, the commit-keyed cache and
+    `gulliver.lock` (0.16.2), all in `model/sources.rs`. `fetch` is the only
+    code that uses the network (it runs `git`); nothing else may
 19. Replacing a class's description; 20. a check that says where (the thing a
     diagnostic is about, as data) — asked for by Gulliver Bench, not designed
 
