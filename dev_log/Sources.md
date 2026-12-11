@@ -1,6 +1,7 @@
 # A library entry that names a repository
 
-**Status: proposed (2026-12-11); nothing built.** Asked for on 2026-12-10 from Gulliver Bench (its `DESIGN.md` §15, "For Gulliver"),
+**Status: in progress. S0 built (2026-12-11, 0.16.1): named sources as directories, `name:path` entries, the local file and the
+environment; the rest proposed.** Asked for on 2026-12-10 from Gulliver Bench (its `DESIGN.md` §15, "For Gulliver"),
 where it is marked "not to be done yet". This note is the design, so that it is ready when it is wanted. Roadmap item 23.
 
 ## 1 What is asked, and why
@@ -168,7 +169,7 @@ permission for a tool that reaches the network. Nothing else an agent calls can.
 
 | step | what | proves |
 |---|---|---|
-| S0 | `sources:` with `path:` only, and `name:path` entries | the naming and the override, with no network: `../../../phase/…` becomes `phase:…` |
+| S0 | **done 2026-12-11 (0.16.1).** `sources:` with `path:` only, and `name:path` entries | the naming and the override, with no network: `../../../phase/…` becomes `phase:…` |
 | S1 | `github:` with a tag or commit; `gulliver fetch`; the cache; `gulliver.lock`; the missing and stale errors | PHASe at a stated version with no hand-made checkout |
 | S2 | branches and `--update`; the moved-tag report | a moving version that still replays |
 | S3 | reports: `list`, `--explain`, diagnostics | a message that reads the same on another machine |
@@ -196,3 +197,18 @@ S0 is useful by itself and carries no risk. S1 is the feature asked for.
    case where the fetch itself should be refused (a source the project's licence notes forbid)? Proposed: not Gulliver's business.
 6. **A subdirectory as the source's root** (`{github: owner/repo, version: v1, root: schemas}`), so entries are shorter. Proposed:
    leave out until asked for.
+
+## 7 What building S0 found
+
+- **The project file now refuses a key it does not know.** It used to ignore one, so a misspelt `sources:` (or `library:`) would
+  have been silently dropped. Every project file in use (PHASe, laputa, the bench's Corner Clinic, Explorer) has only `library` and
+  `namespace_base`.
+- **A source entry cannot leave its source**: no `..` and no absolute path after the colon. Otherwise a source would be a second
+  way to write any path, and a fetched copy (S1) could be used to reach outside itself.
+- **A prefix that is not a declared source** is an error only when it could be a name (two characters or more, a label, not
+  `scheme://`) and no file of that literal name exists. So a Windows drive and a file with a colon in its name still work.
+- **The local file may replace a declared source and cannot add one**: an entry in the shared library could not use a source that
+  only one person has.
+- **A source declared in the environment for a name the project does not declare is ignored**, since the variable may be set for
+  another project.
+- `"name:"` alone (S4) is an error for now, saying it names no path.

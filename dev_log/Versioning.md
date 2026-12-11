@@ -7,7 +7,7 @@ Semantic versions, `0.Y.Z`, from `Cargo.toml` (which is what `gulliver --version
   (`0.10.0` is Phase 10, `query`; `0.13.0` Phase 13, the incremental workspace). Since 0.15 it rises with
   each new feature whether or not it has a phase record: 0.15 is retraction in order, finished
   (`Retraction.md`: `unset:`, `unlink:` and `restore:` first released in 0.14.10, and `retract:`/`unset:`
-  in schemas in 0.15.2).
+  in schemas in 0.15.2); 0.16 is library sources (`Sources.md`).
 - **Z increases on each push** to the shared repository (more or less), and starts again when Y
   increases. It is a counter, not a promise about compatibility.
 

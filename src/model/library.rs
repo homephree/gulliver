@@ -22,6 +22,7 @@
 use crate::diagnostic::{Diagnostic, DiagnosticDocument};
 use crate::loader;
 use crate::model::files::{FileCache, Kind, ModelFile, SchemaFile, kind_of};
+use crate::model::sources::{Source, SourceSpec, Sources};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,9 +34,13 @@ pub const PROJECT_FILE: &str = "gulliver.yaml";
 pub const ENV_VAR: &str = "GULLIVER_LIBRARY";
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProjectFile {
     #[serde(default)]
     library: Vec<String>,
+    /// Named places the library reads from; an entry `name:path` is a path inside one (`sources.rs`).
+    #[serde(default)]
+    sources: BTreeMap<String, SourceSpec>,
     /// Base of derived namespaces (`<base>/<kind>/<id>#`) — for ids that
     /// state none. Default: `workspace::DERIVED_NAMESPACE_BASE`.
     #[serde(default)]
@@ -71,6 +76,9 @@ pub struct LibraryRequest {
 pub struct LibraryEntry {
     pub expression: String,
     pub origin: Origin,
+    /// The source the entry reads from, when it is written `name:path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub files: Vec<PathBuf>,
 }
 
@@ -79,12 +87,19 @@ pub struct Library {
     pub entries: Vec<LibraryEntry>,
     /// From the project file's `namespace_base:`, if it has one.
     pub namespace_base: Option<String>,
+    /// The project file's `sources:`, resolved.
+    pub sources: Sources,
 }
 
 impl Library {
     /// Resolves the request against the filesystem, relative to `cwd`.
     pub fn resolve(request: &LibraryRequest, cwd: &Path) -> Result<Library, DiagnosticDocument> {
         let project = find_project_file(cwd)?;
+        // Sources belong to the project, whoever supplies the entries: a `--library` flag may name one too.
+        let sources = match &project {
+            Some((path, file)) => Sources::resolve(path, &file.sources, cwd)?,
+            None => Sources::default(),
+        };
         let mut raw: Vec<(String, PathBuf, Origin)> = Vec::new();
         if !request.flags.is_empty() {
             for flag in &request.flags {
@@ -107,10 +122,18 @@ impl Library {
         }
         let mut entries = Vec::new();
         for (expression, base, origin) in raw {
-            let files = expand(&expression, &base)?;
+            let literal = absolute(Path::new(&expression), &base);
+            let (source, files) = match sources.split(&expression, &literal)? {
+                Some((source, inside)) => (
+                    Some(source.name.clone()),
+                    expand_in(&expression, inside, &source.root)?,
+                ),
+                None => (None, expand(&expression, &base)?),
+            };
             entries.push(LibraryEntry {
                 expression,
                 origin,
+                source,
                 files,
             });
         }
@@ -118,12 +141,14 @@ impl Library {
             entries.push(LibraryEntry {
                 expression: root.display().to_string(),
                 origin: Origin::CommandLine,
+                source: None,
                 files: vec![absolute(root, cwd)],
             });
         }
         Ok(Library {
             entries,
             namespace_base: project.and_then(|(_, file)| file.namespace_base),
+            sources,
         })
     }
 
@@ -150,6 +175,11 @@ fn absolute(path: &Path, cwd: &Path) -> PathBuf {
     }
 }
 
+/// Expands an entry written as a plain path, relative to `base` (see `expand_in`).
+fn expand(expression: &str, base: &Path) -> Result<Vec<PathBuf>, DiagnosticDocument> {
+    expand_in(expression, expression, base)
+}
+
 fn find_project_file(cwd: &Path) -> Result<Option<(PathBuf, ProjectFile)>, DiagnosticDocument> {
     for dir in cwd.ancestors() {
         let candidate = dir.join(PROJECT_FILE);
@@ -169,9 +199,16 @@ fn find_project_file(cwd: &Path) -> Result<Option<(PathBuf, ProjectFile)>, Diagn
 /// selects nothing is harmless (a library may list `profiles/**` before it has
 /// any); `gulliver list` shows it with no files. A path that does not exist at
 /// all is still an error: that is a typo.
-fn expand(expression: &str, base: &Path) -> Result<Vec<PathBuf>, DiagnosticDocument> {
-    let path = absolute(Path::new(expression), base);
-    let has_glob = expression.contains(['*', '?']);
+///
+/// `expression` is the entry as written (for messages); `written` is the path to expand, relative to `base`
+/// (for an entry in a source, what follows `name:` and the source's root).
+fn expand_in(
+    expression: &str,
+    written: &str,
+    base: &Path,
+) -> Result<Vec<PathBuf>, DiagnosticDocument> {
+    let path = absolute(Path::new(written), base);
+    let has_glob = written.contains(['*', '?']);
     let mut files = if has_glob {
         glob(&path)
     } else if path.is_dir() {
@@ -487,6 +524,9 @@ fn header(
 
 #[derive(Debug, Serialize)]
 pub struct LibraryListing {
+    /// The project's named sources and where each is read from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
     pub entries: Vec<ListedEntry>,
     pub ids: Vec<ListedId>,
     /// Files the library selects that could not be read; the ids above leave them out.
@@ -498,6 +538,8 @@ pub struct LibraryListing {
 pub struct ListedEntry {
     pub expression: String,
     pub origin: Origin,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     pub files: usize,
 }
 
@@ -524,12 +566,14 @@ pub fn list(request: &LibraryRequest, cwd: &Path) -> Result<LibraryListing, Diag
     let (index, skipped) = Index::build_tolerant(&mut files, &library)?;
     Ok(LibraryListing {
         skipped: skipped.iter().map(Skipped::summary).collect(),
+        sources: library.sources.iter().cloned().collect(),
         entries: library
             .entries
             .iter()
             .map(|entry| ListedEntry {
                 expression: entry.expression.clone(),
                 origin: entry.origin.clone(),
+                source: entry.source.clone(),
                 files: entry.files.len(),
             })
             .collect(),
@@ -838,5 +882,158 @@ mod tests {
         let origins: Vec<_> = library.entries.iter().map(|e| e.origin.clone()).collect();
         assert_eq!(origins, vec![Origin::ProjectFile, Origin::CommandLine]);
         assert_eq!(library.files().len(), 2);
+    }
+
+    // ---- named sources (`sources.rs`) ----
+
+    /// A project in `dir/project` whose source `base` is `dir/base`, holding one model.
+    fn project_with_a_source(extra: &str) -> PathBuf {
+        let dir = temp_dir();
+        write(&dir, "base/models/b.model.yaml", &model("b", "b"));
+        write(&dir, "base/other.model.yaml", &model("o", "o"));
+        write(
+            &dir,
+            "project/gulliver.yaml",
+            &format!("sources:\n  base: {{path: ../base}}\n{extra}"),
+        );
+        dir.join("project")
+    }
+
+    fn resolve(dir: &Path) -> Result<Library, DiagnosticDocument> {
+        Library::resolve(&LibraryRequest::default(), dir)
+    }
+
+    #[test]
+    fn an_entry_that_names_a_source_is_a_path_inside_it() {
+        let dir = project_with_a_source("library: [\"base:models/*.model.yaml\"]\n");
+        let library = resolve(&dir).unwrap();
+        assert_eq!(library.entries[0].source.as_deref(), Some("base"));
+        let files = library.files();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].ends_with("base/models/b.model.yaml"));
+    }
+
+    #[test]
+    fn a_source_entry_may_be_a_file_or_a_directory_too() {
+        let dir = project_with_a_source("library: [\"base:other.model.yaml\", \"base:models\"]\n");
+        assert_eq!(resolve(&dir).unwrap().files().len(), 2);
+    }
+
+    #[test]
+    fn a_flag_may_name_a_source_of_the_project() {
+        let dir = project_with_a_source("library: []\n");
+        let library = Library::resolve(
+            &LibraryRequest {
+                flags: vec!["base:models".to_string()],
+                ..LibraryRequest::default()
+            },
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(library.files().len(), 1);
+    }
+
+    #[test]
+    fn an_entry_that_names_an_undeclared_source_is_an_error_naming_those_declared() {
+        let dir = project_with_a_source("library: [\"bose:models\"]\n");
+        let problem = format!("{:?}", resolve(&dir).unwrap_err());
+        assert!(
+            problem.contains("names the source \\\"bose\\\"") && problem.contains("declared: base"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_source_entry_cannot_leave_the_source_or_be_empty() {
+        for entry in ["base:../project", "base:/etc", "base:"] {
+            let dir = project_with_a_source(&format!("library: [\"{entry}\"]\n"));
+            let problem = format!("{:?}", resolve(&dir).unwrap_err());
+            assert!(
+                problem.contains("must stay inside the source")
+                    || problem.contains("no path inside"),
+                "{entry}: {problem}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_that_is_not_a_directory_is_an_error_naming_it() {
+        let dir = temp_dir();
+        write(&dir, "gulliver.yaml", "sources:\n  base: {path: nowhere}\n");
+        let problem = format!("{:?}", resolve(&dir).unwrap_err());
+        assert!(
+            problem.contains("source \\\"base\\\"") && problem.contains("not a directory"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_source_name_must_be_a_label_of_two_characters_or_more() {
+        let dir = temp_dir();
+        write(&dir, "c/x.model.yaml", &model("x", "x"));
+        write(&dir, "gulliver.yaml", "sources:\n  c: {path: c}\n");
+        let problem = format!("{:?}", resolve(&dir).unwrap_err());
+        assert!(problem.contains("two or more characters"), "{problem}");
+    }
+
+    #[test]
+    fn the_local_file_replaces_a_source_by_name_and_cannot_add_one() {
+        let dir = project_with_a_source("library: [\"base:models\"]\n");
+        write(&dir, "../mine/models/m.model.yaml", &model("m", "m"));
+        write(
+            &dir,
+            "gulliver.local.yaml",
+            "sources:\n  base: {path: ../mine}\n",
+        );
+        let library = resolve(&dir).unwrap();
+        assert!(library.files()[0].ends_with("mine/models/m.model.yaml"));
+        let source = library.sources.iter().next().unwrap();
+        assert_eq!(
+            source.origin,
+            crate::model::sources::SourceOrigin::LocalFile
+        );
+
+        write(
+            &dir,
+            "gulliver.local.yaml",
+            "sources:\n  extra: {path: ../mine}\n",
+        );
+        let problem = format!("{:?}", resolve(&dir).unwrap_err());
+        assert!(problem.contains("does not declare"), "{problem}");
+    }
+
+    #[test]
+    fn a_colon_that_is_not_a_source_is_left_alone() {
+        // No sources declared: a one-letter prefix (a drive) and an address are not source names.
+        let sources = Sources::default();
+        assert!(
+            sources
+                .split("C:\\lib", Path::new("C:\\lib"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            sources
+                .split("https://example.org/x", Path::new("nope"))
+                .unwrap()
+                .is_none()
+        );
+        // A file that exists under that very name is a file.
+        let dir = temp_dir();
+        let file = write(&dir, "odd:name.model.yaml", &model("z", "z"));
+        assert!(
+            sources
+                .split("odd:name.model.yaml", &file)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_in_the_project_file_is_an_error() {
+        let dir = temp_dir();
+        write(&dir, "gulliver.yaml", "libary: [lib]\n");
+        let problem = format!("{:?}", resolve(&dir).unwrap_err());
+        assert!(problem.contains("libary"), "{problem}");
     }
 }

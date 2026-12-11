@@ -88,6 +88,37 @@ file named on the command line comes last.
 selected, and every id found with the files that make it up — which is how a
 stale file anywhere on the path becomes visible.
 
+## Sources: a place named once
+
+A project that builds on files kept somewhere else (a vocabulary in another checkout) names that place
+once, in the project file, and its entries refer to it by name:
+
+```yaml
+# gulliver.yaml
+sources:
+  phase: {path: ../phase}                 # a directory, relative to this file
+
+library:
+  - "phase:schemas/core/*.schema.yaml"    # a path inside the source: a file, a directory or a glob
+  - "models/*.model.yaml"
+```
+
+- An entry that starts with a declared source's name and a colon is read inside that source. It cannot
+  leave it (no `..`, no absolute path). Entries are still read in the order written.
+- A source name is two or more characters (a letter or `_`, then letters, digits, `_` or `-`). An entry
+  that names a source the project file does not declare is an error listing those it does.
+- `--library` and `GULLIVER_LIBRARY` entries may name a source too; the sources themselves are declared
+  only in the project file.
+- **Reading another copy without editing the shared file.** A `gulliver.local.yaml` beside the project
+  file (do not commit it) may give a declared source another place (`sources: {phase: {path:
+  ../my-phase}}`), and `GULLIVER_SOURCE_PHASE=<directory>` in the environment replaces it for one command
+  (the name in capitals, `-` written `_`). The environment wins over the local file, which wins over the
+  project file.
+- `gulliver list` shows each source, where it is read from and who said so, and which entries read from
+  it.
+
+The project file accepts `library`, `sources` and `namespace_base`; any other key is an error.
+
 ## An id is the union of its parts
 
 Many files may declare one id — that is how a large vocabulary (FHIR) or a
