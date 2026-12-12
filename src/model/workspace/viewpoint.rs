@@ -5,7 +5,7 @@
 //! its classes.
 
 use super::*;
-use crate::model::viewpoint::ViewpointSource;
+use crate::model::viewpoint::{End, ViewpointSource, WhereSource};
 use serde::Serialize;
 
 /// What `gulliver check <viewpoint>` reports: that it resolves, and to how much.
@@ -18,6 +18,9 @@ pub struct ViewpointSummary {
     pub classes: Option<usize>,
     /// How many relationship types it keeps (`None`: every one).
     pub relationships: Option<usize>,
+    /// How many `where:` tests an element of a model must pass.
+    #[serde(rename = "where", skip_serializing_if = "is_zero")]
+    pub tests: usize,
     /// Whether it has a `select:` query, which narrows the elements of a model further.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub select: bool,
@@ -35,6 +38,14 @@ pub struct ApplicableViewpoint {
     pub edges: usize,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+const SH_PATH: &str = "http://www.w3.org/ns/shacl#path";
+use crate::model::checks::RDF_TYPE;
+use crate::model::view::{GUL_SOURCE, GUL_TARGET};
+
 struct Merged {
     title: Option<String>,
     description: Option<String>,
@@ -45,6 +56,8 @@ struct Merged {
     label_property: Option<String>,
     /// The query, and the file that states it.
     select: Option<(String, PathBuf)>,
+    /// Every part's `where:` entries, each with its file.
+    tests: Vec<(WhereSource, PathBuf)>,
 }
 
 impl Workspace {
@@ -111,6 +124,129 @@ impl Workspace {
         Ok(())
     }
 
+    /// Applies the viewpoint's `where:` tests to the elements in `graphs` and narrows `filter.only` to those that
+    /// pass every one. A walk over the model's own triples: no SPARQL.
+    fn apply_viewpoint_where(&self, graphs: &[NamedNode], filter: &mut view::ViewpointFilter) {
+        if filter.tests.is_empty() {
+            return;
+        }
+        // What each element says (property, text; an IRI by its last part), and the links between them.
+        let mut said: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        let mut referred: HashMap<String, Vec<(String, String)>> = HashMap::new(); // property -> (from, to)
+        let mut types: HashMap<String, Vec<String>> = HashMap::new();
+        let mut sources: HashMap<String, String> = HashMap::new();
+        let mut targets: HashMap<String, String> = HashMap::new();
+        for graph in graphs {
+            for quad in self
+                .store
+                .store
+                .quads_for_pattern(None, None, None, Some(graph.into()))
+                .filter_map(Result::ok)
+            {
+                let NamedOrBlankNode::NamedNode(subject) = &quad.subject else {
+                    continue;
+                };
+                let subject = subject.as_str().to_string();
+                let predicate = quad.predicate.as_str();
+                match (&quad.object, predicate) {
+                    (Term::NamedNode(object), RDF_TYPE) => {
+                        types
+                            .entry(subject)
+                            .or_default()
+                            .push(object.as_str().to_string());
+                    }
+                    (Term::NamedNode(object), GUL_SOURCE) => {
+                        sources.insert(subject, object.as_str().to_string());
+                    }
+                    (Term::NamedNode(object), GUL_TARGET) => {
+                        targets.insert(subject, object.as_str().to_string());
+                    }
+                    (Term::NamedNode(object), _) => {
+                        let iri = object.as_str();
+                        let last = iri.rsplit(['#', '/']).next().unwrap_or(iri).to_string();
+                        referred
+                            .entry(predicate.to_string())
+                            .or_default()
+                            .push((subject.clone(), iri.to_string()));
+                        said.entry(subject)
+                            .or_default()
+                            .push((predicate.to_string(), last));
+                    }
+                    (Term::Literal(literal), _) => {
+                        said.entry(subject)
+                            .or_default()
+                            .push((predicate.to_string(), literal.value().to_string()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // (type of the relationship, its source, its target)
+        let links: Vec<(&Vec<String>, &String, &String)> = sources
+            .iter()
+            .filter_map(|(relationship, source)| {
+                Some((types.get(relationship)?, source, targets.get(relationship)?))
+            })
+            .collect();
+        let none: Vec<(String, String)> = Vec::new();
+        let passes = |element: &String, test: &view::WhereTest| -> bool {
+            let says = said.get(element).unwrap_or(&none);
+            match test {
+                view::WhereTest::Value {
+                    property,
+                    values,
+                    equal,
+                } => {
+                    let found = says
+                        .iter()
+                        .any(|(p, value)| p == property && values.contains(value));
+                    found == *equal
+                }
+                view::WhereTest::Present { property, present } => {
+                    says.iter().any(|(p, _)| p == property) == *present
+                }
+                view::WhereTest::Says { text, within } => says.iter().any(|(p, value)| {
+                    within.as_ref().is_none_or(|only| only.contains(p))
+                        && value.to_lowercase().contains(text)
+                }),
+                view::WhereTest::Link {
+                    types: wanted,
+                    reference,
+                    end,
+                    has,
+                } => {
+                    let at = |source: &String, target: &String| match end {
+                        End::Source => source == element,
+                        End::Target => target == element,
+                        End::Either => source == element || target == element,
+                    };
+                    let by_relationship = links.iter().any(|(kinds, source, target)| {
+                        kinds.iter().any(|kind| wanted.contains(kind)) && at(source, target)
+                    });
+                    let by_reference = reference.as_ref().is_some_and(|property| {
+                        referred
+                            .get(property)
+                            .is_some_and(|pairs| pairs.iter().any(|(from, to)| at(from, to)))
+                    });
+                    (by_relationship || by_reference) == *has
+                }
+            }
+        };
+        let kept: HashSet<String> = types
+            .keys()
+            .filter(|element| !sources.contains_key(*element))
+            .filter(|element| {
+                filter
+                    .only
+                    .as_ref()
+                    .is_none_or(|only| only.contains(*element))
+            })
+            .filter(|element| filter.tests.iter().all(|test| passes(element, test)))
+            .cloned()
+            .collect();
+        filter.only = Some(kept);
+    }
+
     /// Viewpoint `id` as a filter for model `root`: what it keeps by kind, and what its query keeps.
     pub(super) fn viewpoint_filter_for_model(
         &mut self,
@@ -121,6 +257,14 @@ impl Workspace {
     ) -> Result<view::ViewpointFilter, DiagnosticDocument> {
         let (mut filter, _) = self.viewpoint_filter(id)?;
         self.apply_viewpoint_select(id, root, extra_schemas, own, &mut filter)?;
+        if !filter.tests.is_empty() {
+            let graphs = if own {
+                self.part_graphs(Kind::Model, root)
+            } else {
+                self.resolved_graphs(root)?
+            };
+            self.apply_viewpoint_where(&graphs, &mut filter);
+        }
         Ok(filter)
     }
 
@@ -203,6 +347,134 @@ impl Workspace {
             relationships.insert(iri);
         }
 
+        // `where:`: each entry is one test, with the names it uses declared in the viewpoint's schemas.
+        let declared_properties: HashSet<String> = vocab
+            .pairs_for_predicate(&self.store.store, SH_PATH)
+            .into_iter()
+            .filter_map(|(_, object)| match object {
+                Term::NamedNode(node) => Some(node.as_str().to_string()),
+                _ => None,
+            })
+            .collect();
+        let mut tests: Vec<view::WhereTest> = Vec::new();
+        for (entry, file) in &merged.tests {
+            let wrong = |problem: String| {
+                single(format!(
+                    "viewpoint {id:?} ({}), `where:`: {problem}",
+                    file.display()
+                ))
+            };
+            let property = |name: &str| -> Result<String, DiagnosticDocument> {
+                let iri = resolve(name, "property")?;
+                if declared_properties.contains(&iri) {
+                    Ok(iri)
+                } else {
+                    Err(wrong(format!(
+                        "property {name:?} is not declared in its schemas"
+                    )))
+                }
+            };
+            let forms = [
+                entry.property.is_some(),
+                entry.says.is_some(),
+                entry.has.is_some(),
+                entry.lacks.is_some(),
+            ]
+            .iter()
+            .filter(|stated| **stated)
+            .count();
+            if forms != 1 {
+                return Err(wrong(
+                    "an entry is exactly one of `property`, `says`, `has` and `lacks`".to_string(),
+                ));
+            }
+            let value_words = [
+                entry.is.is_some(),
+                entry.is_not.is_some(),
+                entry.one_of.is_some(),
+                entry.present.is_some(),
+            ]
+            .iter()
+            .filter(|stated| **stated)
+            .count();
+            if entry.property.is_none() && value_words > 0 {
+                return Err(wrong(
+                    "`is`, `is_not`, `one_of` and `present` go with `property`".to_string(),
+                ));
+            }
+            if entry.says.is_none() && entry.in_.is_some() {
+                return Err(wrong("`in` goes with `says`".to_string()));
+            }
+            if entry.has.is_none() && entry.lacks.is_none() && entry.as_.is_some() {
+                return Err(wrong("`as` goes with `has` or `lacks`".to_string()));
+            }
+            if let Some(name) = &entry.property {
+                if value_words != 1 {
+                    return Err(wrong(format!(
+                        "property {name:?} needs exactly one of `is`, `is_not`, `one_of` and `present`"
+                    )));
+                }
+                let iri = property(name)?;
+                tests.push(if let Some(present) = entry.present {
+                    view::WhereTest::Present {
+                        property: iri,
+                        present,
+                    }
+                } else {
+                    let (values, equal) = match (&entry.is, &entry.is_not, &entry.one_of) {
+                        (Some(value), _, _) => (vec![value.text()], true),
+                        (_, Some(value), _) => (vec![value.text()], false),
+                        (_, _, Some(values)) => (values.iter().map(|v| v.text()).collect(), true),
+                        _ => unreachable!("one of the four is stated"),
+                    };
+                    view::WhereTest::Value {
+                        property: iri,
+                        values,
+                        equal,
+                    }
+                });
+            } else if let Some(text) = &entry.says {
+                if text.is_empty() {
+                    return Err(wrong("`says` needs some text".to_string()));
+                }
+                let within = match &entry.in_ {
+                    None => None,
+                    Some(names) => Some(names.iter().map(|name| property(name)).collect::<Result<
+                        HashSet<String>,
+                        _,
+                    >>(
+                    )?),
+                };
+                tests.push(view::WhereTest::Says {
+                    text: text.to_lowercase(),
+                    within,
+                });
+            } else {
+                let has = entry.has.is_some();
+                let name = entry
+                    .has
+                    .as_ref()
+                    .or(entry.lacks.as_ref())
+                    .expect("one is stated");
+                let iri = resolve(name, "relationship type")?;
+                let is_relationship = vocabulary.relationships.contains(&iri);
+                let is_reference = vocabulary.references.contains(&iri);
+                if !is_relationship && !is_reference {
+                    return Err(wrong(format!(
+                        "relationship type {name:?} is not declared in its schemas (nor is it an \
+                         element-valued property)"
+                    )));
+                }
+                tests.push(view::WhereTest::Link {
+                    // A relationship type has no kinds below it (it cannot `extends:`), so it stands for itself.
+                    types: is_relationship.then(|| iri.clone()).into_iter().collect(),
+                    reference: is_reference.then_some(iri),
+                    end: entry.as_.unwrap_or_default(),
+                    has,
+                });
+            }
+        }
+
         // The query is written with the viewpoint's own labels, whatever a model calls the same schemas.
         let select = match &merged.select {
             None => None,
@@ -247,6 +519,7 @@ impl Workspace {
             title: merged.title.clone(),
             classes: types.as_ref().map(HashSet::len),
             relationships: relationships.as_ref().map(HashSet::len),
+            tests: tests.len(),
             select: select.is_some(),
         };
         Ok((
@@ -254,6 +527,7 @@ impl Workspace {
                 types,
                 relationships,
                 label_property: merged.label_property,
+                tests,
                 select,
                 only: None,
             },
@@ -371,6 +645,7 @@ impl Workspace {
             relationships: None,
             label_property: None,
             select: None,
+            tests: Vec::new(),
         };
         for path in &paths {
             let source: Arc<ViewpointSource> = self.files.viewpoint(path)?;
@@ -394,6 +669,9 @@ impl Workspace {
                 }
                 (None, None) => None,
             };
+            for entry in &source.where_ {
+                merged.tests.push((entry.clone(), path.clone()));
+            }
             if let Some(text) = stated {
                 if let Some((_, first)) = &merged.select {
                     return Err(single(format!(

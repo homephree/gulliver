@@ -25,8 +25,8 @@ use oxigraph::store::Store;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-const GUL_SOURCE: &str = "https://humphries.tech/gulliver#source";
-const GUL_TARGET: &str = "https://humphries.tech/gulliver#target";
+pub(crate) const GUL_SOURCE: &str = "https://humphries.tech/gulliver#source";
+pub(crate) const GUL_TARGET: &str = "https://humphries.tech/gulliver#target";
 
 /// A `--type`/`--focus`/`--depth`/`--label-property` argument set exactly
 /// as typed (bare, or `prefix:Name`/`label:id`) — one value so a front
@@ -83,12 +83,40 @@ pub struct ViewpointFilter {
     /// Relationship types kept; `None` keeps every one.
     pub relationships: Option<HashSet<String>>,
     pub label_property: Option<String>,
+    /// The viewpoint's `where:` tests, resolved. The workspace applies them to a model and narrows `only`.
+    pub tests: Vec<WhereTest>,
     /// The viewpoint's `select:` query and the prefixes it is written with (label, namespace). The workspace
     /// runs it over a model and puts the answer in `only`.
     pub select: Option<(String, Vec<(String, String)>)>,
     /// The elements the viewpoint's query kept (full IRIs); `None` when it has no query, or on a schema,
     /// where a query over elements does not apply.
     pub only: Option<HashSet<String>>,
+}
+
+/// One entry of a viewpoint's `where:`, with its names resolved to IRIs.
+#[derive(Debug, Clone)]
+pub enum WhereTest {
+    /// The element's value for a property is one of `values` (`equal`), or is none of them.
+    Value {
+        property: String,
+        values: Vec<String>,
+        equal: bool,
+    },
+    /// The element states the property, or does not.
+    Present { property: String, present: bool },
+    /// Some property's text contains `text` (already lower case); `within`: only these properties.
+    Says {
+        text: String,
+        within: Option<HashSet<String>>,
+    },
+    /// The element is (`has`) or is not at `end` of a relationship of one of `types`, or of the
+    /// element-valued property `reference`.
+    Link {
+        types: HashSet<String>,
+        reference: Option<String>,
+        end: crate::model::viewpoint::End,
+        has: bool,
+    },
 }
 
 /// What a schema view declares: its classes, relationship types, and each

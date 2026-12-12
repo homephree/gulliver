@@ -1,6 +1,6 @@
 # Queries and filters in viewpoints — a design
 
-**Status: V1 (`select:`) built 2026-12-12 in 0.17.1; V2 (`where:`) and V3 (`around:`) proposed.** Roadmap item 26.
+**Status: V1 (`select:`, 0.17.1) and V2 (`where:`, 0.17.2) built 2026-12-12; V3 (`around:`) proposed.** Roadmap item 26.
 
 Adds to `Viewpoints.md`, which stays the record of what a viewpoint is.
 
@@ -73,7 +73,7 @@ A list. Each entry is one test, and all must hold. An entry has exactly one of t
 | `{property: p, present: true}` or `false` | it states `p`, or does not |
 | `{says: "text"}` | some property's value contains the text, case ignored |
 | `{says: "text", in: [p, q]}` | one of those properties does |
-| `{has: R}` | it is an end of a relationship of type `R` (or of a type below `R`) |
+| `{has: R}` | it is an end of a relationship of type `R` |
 | `{lacks: R}` | it is not |
 | `{has: R, as: source}` | `as:` says which end: `source`, `target` or `either` (the default). The same for `lacks` |
 
@@ -171,7 +171,7 @@ No change to schemas, models, the graph, or any existing viewpoint: a file witho
 | step | what | proves |
 |---|---|---|
 | V1 | **done 2026-12-12 (0.17.1).** `select:` and `select_file:`, the viewpoint's own prefixes, the checks, counts in `--viewpoints`, `query --viewpoint` | a kept query that works on every model of a schema, in every tool |
-| V2 | `where:` | the form's boxes as a file, with no SPARQL to read |
+| V2 | **done 2026-12-12 (0.17.2).** `where:` | the form's boxes as a file, with no SPARQL to read |
 | V3 | `around:` | a selection seen in its setting |
 
 V1 is the smaller change, because `--select` already does the work. V2 is the one the bench's form needs.
@@ -218,3 +218,21 @@ V1 is the smaller change, because `--select` already does the work. V2 is the on
 - **`select_file:` is read each time the viewpoint is**; a session that watches files for change does not watch it.
 - **`query --viewpoint` on a schema target is allowed**: it runs the query over the schema, with the viewpoint's prefixes.
 - **`check`'s summary gains `select: true`** when the viewpoint has a query.
+
+## 10 What building V2 found
+
+- **A relationship type has no kinds below it**: a schema's relationship cannot `extends:`. So `has: R` is that type alone, and
+  section 3.2's "or of a type below" was wrong and is taken out.
+- **`has` and `lacks` take an element-valued property too**, as a viewpoint's `relationships:` already does: the element that
+  states it is the source, the one it points at the target.
+- **The tests are a walk over the model's triples**, done in the workspace after the query, and the result goes into the same
+  set of kept elements the query fills. Nothing in drawing changed.
+- **A property test looks at the property by its IRI**, so a property a class inherits from another schema is written with that
+  schema's label. A property is "declared" if some shape in the viewpoint's schemas has it as a path.
+- **A value that is an IRI is compared by its last part**, so a property whose value is written as a name still matches.
+- **A word outside the table, or an end other than `source`, `target`, `either`, makes the viewpoint file unreadable**, so it is
+  reported as any unknown field is: when the library is read, and the id is then not found. The other mistakes (two forms, a
+  name not declared) are reported by `check`, naming the file.
+- **Open questions 1 to 4 were taken as proposed**: `where:`, `source`/`target`, values compared as written, `says` over every
+  property.
+- **`check`'s summary gains `where: n`**, the number of tests.

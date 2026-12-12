@@ -117,6 +117,47 @@ select: |
 - `view @model --viewpoints` counts what each viewpoint would draw with its query applied. A query that
   finds nothing is an empty view, not a failure.
 
+## Narrowing by tests: `where:`
+
+*Since 0.17.2.* For the common questions there is no need to write SPARQL. `where:` is a list of tests,
+and an element is kept only if **every** one holds:
+
+```yaml
+id: live-services-nobody-delivers
+schemas: [default:@clinic]
+types: [Service]
+where:
+  - property: status
+    is: live
+  - lacks: delivers
+    as: target
+```
+
+| entry | holds when |
+|---|---|
+| `{property: p, is: v}` | the element has property `p` with the value `v` |
+| `{property: p, is_not: v}` | it does not (an element that states no `p` passes) |
+| `{property: p, one_of: [v, w]}` | its value is one of these |
+| `{property: p, present: true}` (or `false`) | it states `p`, or does not |
+| `{says: "text"}` | some property's value contains the text, case ignored |
+| `{says: "text", in: [p, q]}` | one of those properties does |
+| `{has: R}` | it is an end of a relationship of type `R` |
+| `{lacks: R}` | it is not |
+| `{has: R, as: source}` | `as:` says which end: `source`, `target` or `either` (the default); the same for `lacks` |
+
+- Names are written as elsewhere in a viewpoint: bare for the `default:` schema, or `label:name`. A
+  property or relationship type the viewpoint's schemas do not declare is an error, as is an entry with
+  none or two of the forms, or a word that is not in the table.
+- **Values are compared as they are written.** `is: 3` matches a value written `3`; there is no
+  numeric or date comparison, and no "or" between entries. A query (`select:`) does those.
+- **`R` may be an element-valued property** (one whose range is a class): the element that states it is
+  the source and the one it points at is the target. `{property: lead, present: true}` asks only
+  whether it is stated.
+- A property that has several values passes `is` if any of them matches.
+- **Parts add up**: every part's entries apply. `where:` and `select:` may be used together, and
+  both must hold.
+- Like the query, `where:` tests elements, so on a schema it is not applied and a warning says so.
+
 ## Showing what is in a view
 
 `--format text` prints the nodes and edges as YAML. `--detail-property <name>`
@@ -130,7 +171,8 @@ the viewpoint.
 
 `gulliver check @ops-connectivity` resolves it against its schemas and reports how
 much it selects — and fails, naming it, if a class, relationship type or package
-it names does not exist. A `select:` must parse, be a SELECT (not an ASK), and use only
+it names does not exist. A `where:` entry must be one of
+its forms and name things the schemas declare. A `select:` must parse, be a SELECT (not an ASK), and use only
 the viewpoint's prefixes; a name in it that occurs nowhere in the viewpoint's schemas is
 a warning (most likely a misspelling), here and whenever it is drawn. `describe` shows its content; `convert` has nothing to
 convert.
