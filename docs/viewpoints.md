@@ -158,6 +158,31 @@ where:
   both must hold.
 - Like the query, `where:` tests elements, so on a schema it is not applied and a warning says so.
 
+## The setting of a selection: `around:`
+
+*Since 0.17.3.* A narrow selection is easier to read with its neighbours beside it. `around: 1` also
+draws every element one link away from what the viewpoint selects, marked as **setting**, not as
+selected:
+
+```yaml
+types: [Service]
+where:
+  - lacks: delivers
+    as: target
+around: 1
+```
+
+- The setting is whatever is within that many links of a selected element, of any class: it need not
+  pass `types`, `where:` or `select:`. Links are followed in either direction.
+- Only links the viewpoint draws are followed: with `relationships: [delivers]`, something reached
+  only by another relationship is not setting.
+- **How it is marked:** `setting: true` on the node and on any edge with an end that is setting, in
+  the text and JSON output; dashed and grey in `dot`, `mermaid` and `html`.
+- The call's own flags narrow the setting as well: `--type`, `--select` and `--focus` apply to
+  everything drawn.
+- `--viewpoints` counts what is selected, not its setting.
+- Several parts stating `around:` give the largest. On a schema it is not applied.
+
 ## Showing what is in a view
 
 `--format text` prints the nodes and edges as YAML. `--detail-property <name>`

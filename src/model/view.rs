@@ -83,6 +83,8 @@ pub struct ViewpointFilter {
     /// Relationship types kept; `None` keeps every one.
     pub relationships: Option<HashSet<String>>,
     pub label_property: Option<String>,
+    /// How many links away from what is selected to draw as well, as setting (`around:`); 0 draws none.
+    pub around: usize,
     /// The viewpoint's `where:` tests, resolved. The workspace applies them to a model and narrows `only`.
     pub tests: Vec<WhereTest>,
     /// The viewpoint's `select:` query and the prefixes it is written with (label, namespace). The workspace
@@ -184,6 +186,9 @@ pub struct ViewNode {
     /// The requested `detail_properties` this node has, with their values.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub details: std::collections::BTreeMap<String, Vec<String>>,
+    /// Not selected: drawn because it is near something that is (a viewpoint's `around:`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub setting: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -197,6 +202,9 @@ pub struct ViewEdge {
     /// A relationship's own literal properties (`--properties`), drawn under its label.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub details: std::collections::BTreeMap<String, Vec<String>>,
+    /// One of its ends is setting, not selected (a viewpoint's `around:`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub setting: bool,
 }
 
 #[derive(Debug, Serialize, Default)]
@@ -247,6 +255,8 @@ pub fn extract(
         Some(allowed)
     };
 
+    let around = selection.viewpoint.as_ref().map_or(0, |v| v.around);
+    let mut unselected: HashSet<String> = HashSet::new();
     let mut node_order: Vec<String> = Vec::new();
     let mut nodes: HashMap<String, Vec<String>> = HashMap::new();
     for (subject, _) in &typed {
@@ -268,20 +278,25 @@ pub fn extract(
         {
             continue;
         }
-        if let Some(allowed) = selection.viewpoint.as_ref().and_then(|v| v.types.as_ref())
-            && !types.iter().any(|t| allowed.contains(t))
-        {
-            continue;
-        }
         if let Some(only) = &selection.only
             && !only.contains(id)
         {
             continue;
         }
-        if let Some(only) = selection.viewpoint.as_ref().and_then(|v| v.only.as_ref())
-            && !only.contains(id)
-        {
-            continue;
+        // What the viewpoint does not select is dropped, unless it asks for the setting of what it does
+        // select: then it stays for now, to be kept only if it turns out to be near enough.
+        let selected = selection.viewpoint.as_ref().is_none_or(|viewpoint| {
+            viewpoint
+                .types
+                .as_ref()
+                .is_none_or(|allowed| types.iter().any(|t| allowed.contains(t)))
+                && viewpoint.only.as_ref().is_none_or(|only| only.contains(id))
+        });
+        if !selected {
+            if around == 0 {
+                continue;
+            }
+            unselected.insert(id.to_string());
         }
         node_order.push(id.to_string());
         nodes.insert(id.to_string(), types.clone());
@@ -353,6 +368,19 @@ pub fn extract(
         }
     }
 
+    // The setting: of what the viewpoint did not select, only what is within `around` links of what it did.
+    if !unselected.is_empty() {
+        let selected: Vec<String> = node_order
+            .iter()
+            .filter(|id| !unselected.contains(*id))
+            .cloned()
+            .collect();
+        let near = reachable(&nodes, &edges, &selected, Some(around));
+        nodes.retain(|id, _| near.contains(id));
+        node_order.retain(|id| near.contains(id));
+        edges.retain(|(_, _, source, target)| near.contains(source) && near.contains(target));
+    }
+
     if !selection.focus_iris.is_empty() {
         let visited = reachable(&nodes, &edges, &selection.focus_iris, selection.depth);
         nodes.retain(|id, _| visited.contains(id));
@@ -385,6 +413,7 @@ pub fn extract(
                 }
             }
             ViewNode {
+                setting: unselected.contains(&id),
                 id,
                 type_iri,
                 also_types,
@@ -403,6 +432,7 @@ pub fn extract(
                 Default::default()
             };
             ViewEdge {
+                setting: unselected.contains(&source) || unselected.contains(&target),
                 id,
                 type_iri,
                 source,
@@ -545,6 +575,7 @@ pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) 
             type_iri,
             also_types: Vec::new(),
             details: Default::default(),
+            setting: false,
         })
         .collect();
     view_nodes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -559,6 +590,7 @@ pub fn extract_schema(store: &Store, schema: &GraphView, selection: &Selection) 
                 source,
                 target,
                 details: Default::default(),
+                setting: false,
             })
             .collect(),
     }
@@ -728,6 +760,9 @@ fn short_name(iri: &str) -> &str {
 /// relationship, labeled with the relationship's short type name. Needs
 /// Graphviz (`dot -Tsvg`) to become an image; the raw text is the point
 /// of this format (pipeable, diffable).
+/// How DOT draws the setting of a selection (`around:`): dashed and grey.
+const DOT_SETTING: &str = ", style=dashed, color=gray50, fontcolor=gray50";
+
 pub fn to_dot(graph: &ViewGraph, show_type: bool) -> String {
     let mut out = String::from("digraph gulliver {\n");
     for node in &graph.nodes {
@@ -742,17 +777,19 @@ pub fn to_dot(graph: &ViewGraph, show_type: bool) -> String {
         );
         let label = label + &detail_lines(node, dot_escape, "\\n");
         out.push_str(&format!(
-            "  \"{}\" [label=\"{label}\"];\n",
-            dot_escape(&node.id)
+            "  \"{}\" [label=\"{label}\"{}];\n",
+            dot_escape(&node.id),
+            if node.setting { DOT_SETTING } else { "" }
         ));
     }
     for edge in &graph.edges {
         out.push_str(&format!(
-            "  \"{}\" -> \"{}\" [label=\"{}\"];\n",
+            "  \"{}\" -> \"{}\" [label=\"{}\"{}];\n",
             dot_escape(&edge.source),
             dot_escape(&edge.target),
             dot_escape(short_name(&edge.type_iri))
-                + &detail_lines_of(&edge.details, dot_escape, "\\n")
+                + &detail_lines_of(&edge.details, dot_escape, "\\n"),
+            if edge.setting { DOT_SETTING } else { "" }
         ));
     }
     out.push_str("}\n");
@@ -835,10 +872,22 @@ pub fn to_mermaid(graph: &ViewGraph, show_type: bool) -> String {
         let label = escape_mermaid(short_name(&edge.type_iri))
             + &detail_lines_of(&edge.details, escape_mermaid, "\\n");
         out.push_str(&format!(
-            "    {} -->|\"{label}\"| {}\n",
+            "    {} {}|\"{label}\"| {}\n",
             mermaid_id(&edge.source),
+            if edge.setting { "-.->" } else { "-->" },
             mermaid_id(&edge.target)
         ));
+    }
+    // The setting of a selection (`around:`): dashed and grey.
+    let setting: Vec<String> = graph
+        .nodes
+        .iter()
+        .filter(|node| node.setting)
+        .map(|node| mermaid_id(&node.id))
+        .collect();
+    if !setting.is_empty() {
+        out.push_str("    classDef setting stroke-dasharray: 4 3,color:#777,stroke:#999\n");
+        out.push_str(&format!("    class {} setting\n", setting.join(",")));
     }
     out
 }
@@ -1155,6 +1204,7 @@ mod tests {
                 also_types: vec![],
                 label: "say \"hi\"".to_string(),
                 details: Default::default(),
+                setting: false,
             }],
             edges: vec![],
         };

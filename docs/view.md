@@ -129,7 +129,9 @@ Everything else still applies on top: `--viewpoint`, `--type`, `--focus`, the fo
 flags. Only IRIs count; a SELECT that returns nothing draws nothing, and an ASK is refused. On a
 schema the elements are classes. A saved query file works too, so the queries in a library can
 double as view selections. To keep a query with a name, put it in a viewpoint (`select:`, see
-`gulliver doc viewpoints`).
+`gulliver doc viewpoints`). A viewpoint can also test properties and links without SPARQL (`where:`)
+and draw the neighbours of what it selects as setting (`around:`): such a node or edge has
+`setting: true` in the text output and is dashed in a picture.
 
 ## Element-valued properties
 

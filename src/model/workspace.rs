@@ -449,10 +449,11 @@ impl Workspace {
         };
         if let Some(id) = viewpoint {
             let filter = self.viewpoint_filter(id)?.0;
-            if filter.select.is_some() || !filter.tests.is_empty() {
-                // They test elements, and a schema has none: say so, and show what it is written against.
+            if filter.select.is_some() || !filter.tests.is_empty() || filter.around > 0 {
+                // They are about elements, and a schema has none: say so, and show what it is written against.
                 crate::diagnostic::warn(format!(
-                    "viewpoint {id:?}: its `where:` and `select:` apply to a model, and are not applied to a schema"
+                    "viewpoint {id:?}: its `where:`, `select:` and `around:` apply to a model, and are not \
+                     applied to a schema"
                 ));
             }
             selection.viewpoint = Some(filter);

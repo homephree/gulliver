@@ -43,6 +43,9 @@ pub struct ViewpointSource {
     /// some property holds, and on a relationship the element has or lacks. Every part's entries apply.
     #[serde(default, rename = "where", skip_serializing_if = "Vec::is_empty")]
     pub where_: Vec<WhereSource>,
+    /// Also draw what is this many links away from what is selected, marked as setting and not as selected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<usize>,
     /// A SPARQL SELECT that narrows the elements kept to those it binds to `?e` (the first variable, if there
     /// is no `?e`), as `view --select` does. Its prefixes are this viewpoint's own `schemas:` labels, not the
     /// model's, so it runs over every model built on those schemas (`dev_log/ViewpointSelection.md`).

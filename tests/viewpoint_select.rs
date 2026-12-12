@@ -434,3 +434,118 @@ fn check_refuses_a_where_entry_it_cannot_read_and_names_the_file() {
         fails(&dir, &["check", "bad.viewpoint.yaml"]);
     }
 }
+
+// ---------------------------------------------------------------------
+// `around:` (step V3): what is selected, seen in its setting
+// ---------------------------------------------------------------------
+
+#[test]
+fn around_draws_what_is_near_the_selection_and_marks_it_as_setting() {
+    let dir = practice();
+    // Only the blood tests are selected; Ann delivers them, and is one link away.
+    let rest = "where:\n  - {property: k:status, is: live}\naround: 1\n";
+    viewpoint(&dir, "w", rest);
+    let (drawn, _) = ok(&dir, &["view", "@town", "--viewpoint", "w"]);
+    let nodes = drawn.split("edges:").next().unwrap();
+    assert!(
+        nodes.contains("#bloods") && nodes.contains("#ann"),
+        "{drawn}"
+    );
+    assert!(
+        !nodes.contains("#physio") && !nodes.contains("#bob"),
+        "{drawn}"
+    );
+    // Ann and the links to her are setting; the blood tests are not.
+    let ann = nodes
+        .split("- id:")
+        .find(|node| node.contains("#ann"))
+        .unwrap();
+    let bloods = nodes
+        .split("- id:")
+        .find(|node| node.contains("#bloods"))
+        .unwrap();
+    assert!(ann.contains("setting: true"), "{drawn}");
+    assert!(!bloods.contains("setting"), "{drawn}");
+    assert!(
+        drawn
+            .split("edges:")
+            .nth(1)
+            .unwrap()
+            .contains("setting: true"),
+        "{drawn}"
+    );
+
+    // The counts are of what is selected, not of its setting.
+    let (listed, _) = ok(&dir, &["view", "@town", "--viewpoints"]);
+    assert!(
+        listed.contains("nodes: 1") && listed.contains("edges: 0"),
+        "{listed}"
+    );
+    let (summary, _) = ok(&dir, &["check", "@w"]);
+    assert!(summary.contains("around: 1"), "{summary}");
+}
+
+#[test]
+fn the_setting_is_dashed_in_a_picture() {
+    let dir = practice();
+    viewpoint(
+        &dir,
+        "w",
+        "where:\n  - {property: k:status, is: live}\naround: 1\n",
+    );
+    let (dot, _) = ok(
+        &dir,
+        &["view", "@town", "--viewpoint", "w", "--format", "dot"],
+    );
+    let ann = dot.lines().find(|line| line.contains("#ann\" [")).unwrap();
+    let bloods = dot
+        .lines()
+        .find(|line| line.contains("#bloods\" ["))
+        .unwrap();
+    assert!(
+        ann.contains("style=dashed") && !bloods.contains("dashed"),
+        "{dot}"
+    );
+    let (mermaid, _) = ok(
+        &dir,
+        &["view", "@town", "--viewpoint", "w", "--format", "mermaid"],
+    );
+    assert!(
+        mermaid.contains("-.->") && mermaid.contains("classDef setting"),
+        "{mermaid}"
+    );
+    // Without `around:` nothing is marked.
+    viewpoint(&dir, "w", "types: [k:Staff, k:Service]\n");
+    let (mermaid, _) = ok(
+        &dir,
+        &["view", "@town", "--viewpoint", "w", "--format", "mermaid"],
+    );
+    assert!(
+        !mermaid.contains("-.->") && !mermaid.contains("setting"),
+        "{mermaid}"
+    );
+}
+
+#[test]
+fn around_follows_only_the_links_the_viewpoint_draws_and_the_calls_flags_still_narrow() {
+    let dir = practice();
+    // Physiotherapy is reached by `covers`, which this viewpoint does not draw: Bob is not its setting.
+    let rest = "types: [k:Service]\nrelationships: [k:delivers]\naround: 1\n";
+    assert_eq!(kept(&dir, rest), ["ann", "bloods", "evening", "physio"]);
+    // Two links from the blood tests reaches nothing further here; one link with every relationship
+    // reaches both members of staff.
+    assert_eq!(
+        kept(&dir, "types: [k:Service]\naround: 2\n"),
+        ["ann", "bloods", "bob", "evening", "physio"]
+    );
+    // `--type` on the call narrows the setting as well as the selection.
+    viewpoint(&dir, "w", "types: [k:Service]\naround: 1\n");
+    let (drawn, _) = ok(
+        &dir,
+        &["view", "@town", "--viewpoint", "w", "--type", "Service"],
+    );
+    assert!(
+        !drawn.contains("#ann") && drawn.contains("#bloods"),
+        "{drawn}"
+    );
+}

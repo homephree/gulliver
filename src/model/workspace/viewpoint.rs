@@ -18,6 +18,9 @@ pub struct ViewpointSummary {
     pub classes: Option<usize>,
     /// How many relationship types it keeps (`None`: every one).
     pub relationships: Option<usize>,
+    /// How many links away the setting of what is selected is drawn.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub around: usize,
     /// How many `where:` tests an element of a model must pass.
     #[serde(rename = "where", skip_serializing_if = "is_zero")]
     pub tests: usize,
@@ -58,6 +61,8 @@ struct Merged {
     select: Option<(String, PathBuf)>,
     /// Every part's `where:` entries, each with its file.
     tests: Vec<(WhereSource, PathBuf)>,
+    /// The largest `around:` any part states.
+    around: usize,
 }
 
 impl Workspace {
@@ -519,6 +524,7 @@ impl Workspace {
             title: merged.title.clone(),
             classes: types.as_ref().map(HashSet::len),
             relationships: relationships.as_ref().map(HashSet::len),
+            around: merged.around,
             tests: tests.len(),
             select: select.is_some(),
         };
@@ -527,6 +533,7 @@ impl Workspace {
                 types,
                 relationships,
                 label_property: merged.label_property,
+                around: merged.around,
                 tests,
                 select,
                 only: None,
@@ -582,8 +589,9 @@ impl Workspace {
                 id,
                 title: merged.title,
                 description: merged.description,
-                nodes: drawn.nodes.len(),
-                edges: drawn.edges.len(),
+                // What it selects; the setting `around:` adds is not counted.
+                nodes: drawn.nodes.iter().filter(|node| !node.setting).count(),
+                edges: drawn.edges.iter().filter(|edge| !edge.setting).count(),
             });
         }
         out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -646,6 +654,7 @@ impl Workspace {
             label_property: None,
             select: None,
             tests: Vec::new(),
+            around: 0,
         };
         for path in &paths {
             let source: Arc<ViewpointSource> = self.files.viewpoint(path)?;
@@ -669,6 +678,7 @@ impl Workspace {
                 }
                 (None, None) => None,
             };
+            merged.around = merged.around.max(source.around.unwrap_or(0));
             for entry in &source.where_ {
                 merged.tests.push((entry.clone(), path.clone()));
             }

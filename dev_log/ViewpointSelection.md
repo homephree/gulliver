@@ -1,6 +1,6 @@
 # Queries and filters in viewpoints — a design
 
-**Status: V1 (`select:`, 0.17.1) and V2 (`where:`, 0.17.2) built 2026-12-12; V3 (`around:`) proposed.** Roadmap item 26.
+**Status: built 2026-12-12.** V1 `select:` (0.17.1), V2 `where:` (0.17.2), V3 `around:` (0.17.3). Roadmap item 26.
 
 Adds to `Viewpoints.md`, which stays the record of what a viewpoint is.
 
@@ -172,7 +172,7 @@ No change to schemas, models, the graph, or any existing viewpoint: a file witho
 |---|---|---|
 | V1 | **done 2026-12-12 (0.17.1).** `select:` and `select_file:`, the viewpoint's own prefixes, the checks, counts in `--viewpoints`, `query --viewpoint` | a kept query that works on every model of a schema, in every tool |
 | V2 | **done 2026-12-12 (0.17.2).** `where:` | the form's boxes as a file, with no SPARQL to read |
-| V3 | `around:` | a selection seen in its setting |
+| V3 | **done 2026-12-12 (0.17.3).** `around:` | a selection seen in its setting |
 
 V1 is the smaller change, because `--select` already does the work. V2 is the one the bench's form needs.
 
@@ -236,3 +236,19 @@ V1 is the smaller change, because `--select` already does the work. V2 is the on
 - **Open questions 1 to 4 were taken as proposed**: `where:`, `source`/`target`, values compared as written, `says` over every
   property.
 - **`check`'s summary gains `where: n`**, the number of tests.
+
+## 11 What building V3 found
+
+- **The mark is a field, not a second list.** A node or an edge that is setting has `setting: true` in text and JSON (absent
+  otherwise, so existing output is unchanged); section 3.7 proposed a separate list in text, which would have made two shapes of
+  one answer. In DOT it is `style=dashed` and grey; in Mermaid a `setting` class and a dotted link, which the HTML page inherits.
+- **An edge is setting if either of its ends is.**
+- **Only the links the viewpoint draws are followed**, in either direction: `relationships:` limits the setting as it limits the
+  picture.
+- **Setting need not pass the viewpoint's own tests, but does pass the call's**: `--type`, `--select` and `--focus` apply to
+  everything drawn.
+- **`--viewpoints` counts what is selected**, not the setting, so a count still says how much the viewpoint finds.
+- **Parts: the largest `around:` stands.** There is no meaning to adding two.
+- **On a schema it is not applied**, with `where:` and `select:`, and the one warning names all three. It could be given a
+  meaning there (the classes next to those selected); nobody has asked.
+- **Open question 5 was taken as yes.** There is no `--around` flag on `view`; it is a viewpoint's field only.
