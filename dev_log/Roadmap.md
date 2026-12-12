@@ -109,6 +109,11 @@ Asked for from Gulliver Bench (its `DESIGN.md` §15, 2026-12-10) and carried her
     and the file), not only in its words; today the bench reads the id back out of the message. `Diagnostic` already has an unused
     `path` field kept for this. To decide: what the field holds (an IRI, an id as written, both), whether one diagnostic may name
     several things, and that the message text stays as it is so nothing that reads it breaks.
+26. Queries and filters in viewpoints — proposed (`ViewpointSelection.md`): a viewpoint gains `where:` (tests on an element's
+    properties and on the relationships it has or lacks) and `select:` (a SPARQL SELECT, with the viewpoint's own prefixes), so
+    a selection kept in a file reaches as far as `view`'s flags do and works on every model of its schemas. `query --viewpoint`
+    gives the query's rows. Gulliver Bench built this for itself as `*.view.yaml` (its Q1 and Q2), which only the bench reads;
+    this lets its **Keep** write a viewpoint instead, for any selection that names no element.
 
 Next: real resources — the full ArchiMate-like and FHIR
 schemas, the profiles that map them, and example hospital models — in a

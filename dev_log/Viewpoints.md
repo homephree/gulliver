@@ -63,7 +63,8 @@ strings of `--type` flags each user must know.
 - **A viewpoint that asserts completeness** ("this view must contain…") — that is
   a rule, not a view; see `PHASE-10.md`.
 - **SPARQL selection** (Roadmap 8c) — kept as the escape hatch if the fixed
-  selection forms prove too small.
+  selection forms prove too small. They have: `ViewpointSelection.md` proposes
+  `select:` and `where:` in the viewpoint file (Roadmap 26).
 
 ## Open
 
