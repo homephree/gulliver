@@ -761,6 +761,8 @@ pub struct QueryOptions {
     pub sparql: Option<String>,
     /// …or a file holding it.
     pub file: Option<String>,
+    /// …or the id of a viewpoint whose `select:` is the query, run with the viewpoint's prefixes.
+    pub viewpoint: Option<String>,
     pub format: QueryFormat,
 }
 
@@ -838,6 +840,7 @@ fn element_iris(
             sparql,
             own,
             edges: false,
+            prefixes: None,
         },
     )?;
     match answer.outcome {
@@ -866,10 +869,12 @@ pub fn run_query_command(
     path: &Path,
     options: &QueryOptions,
 ) -> Result<String, DiagnosticDocument> {
-    let sparql =
-        query_text(&options.sparql, &options.file, "--sparql", "--file")?.ok_or_else(|| {
-            single("no query: give --sparql <text> or --file <path> (see `gulliver doc query`)")
-        })?;
+    let written = query_text(&options.sparql, &options.file, "--sparql", "--file")?;
+    if written.is_some() && options.viewpoint.is_some() {
+        return Err(single(
+            "give the query as --sparql, --file or --viewpoint: one of them",
+        ));
+    }
     let arg = path.to_string_lossy().into_owned();
     let mut opened = target::open(&arg, None, &options.library)?;
     let [(kind, id)] = opened.subjects.as_slice() else {
@@ -879,6 +884,19 @@ pub fn run_query_command(
         )));
     };
     let (kind, id) = (*kind, id.clone());
+    let (sparql, prefixes) = match (&options.viewpoint, written) {
+        (Some(viewpoint), _) => {
+            let (sparql, prefixes) = opened.workspace.viewpoint_select(viewpoint)?;
+            (sparql, Some(prefixes))
+        }
+        (None, Some(sparql)) => (sparql, None),
+        (None, None) => {
+            return Err(single(
+                "no query: give --sparql <text>, --file <path> or --viewpoint <id> (see `gulliver \
+                 doc query`)",
+            ));
+        }
+    };
     let answer = opened.workspace.query_id(
         kind,
         &id,
@@ -887,6 +905,7 @@ pub fn run_query_command(
             sparql,
             own: options.own,
             edges: options.edges,
+            prefixes,
         },
     )?;
     Ok(match options.format {

@@ -51,6 +51,11 @@ For a schema target, `:` and `default:` are the schema's own namespace, and an
 imported schema is reached by its label. An unknown prefix is reported with the
 ones available, and where in the query it is.
 
+**A viewpoint's query.** `gulliver query @model --viewpoint <id>` runs the `select:` query a
+viewpoint carries (see `gulliver doc viewpoints`), in place of `--sparql` or `--file`. The prefixes
+are then the viewpoint's own `schemas:` labels, not the model's, with the built-in ones and `:` as
+above.
+
 ## How the data is shaped
 
 ```

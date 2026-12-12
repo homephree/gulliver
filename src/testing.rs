@@ -521,6 +521,7 @@ fn run_query(
             sparql: sparql.to_string(),
             own,
             edges: false,
+            prefixes: None,
         },
     ) {
         Ok(answer) => answer,

@@ -1,6 +1,6 @@
 # Queries and filters in viewpoints — a design
 
-**Status: proposed (2026-12-12); nothing built.** Roadmap item 26.
+**Status: V1 (`select:`) built 2026-12-12 in 0.17.1; V2 (`where:`) and V3 (`around:`) proposed.** Roadmap item 26.
 
 Adds to `Viewpoints.md`, which stays the record of what a viewpoint is.
 
@@ -170,7 +170,7 @@ No change to schemas, models, the graph, or any existing viewpoint: a file witho
 
 | step | what | proves |
 |---|---|---|
-| V1 | `select:` and `select_file:`, the viewpoint's own prefixes, the checks, counts in `--viewpoints`, `query --viewpoint` | a kept query that works on every model of a schema, in every tool |
+| V1 | **done 2026-12-12 (0.17.1).** `select:` and `select_file:`, the viewpoint's own prefixes, the checks, counts in `--viewpoints`, `query --viewpoint` | a kept query that works on every model of a schema, in every tool |
 | V2 | `where:` | the form's boxes as a file, with no SPARQL to read |
 | V3 | `around:` | a selection seen in its setting |
 
@@ -201,3 +201,20 @@ V1 is the smaller change, because `--select` already does the work. V2 is the on
    last, and only if the bench will use it.
 6. **A viewpoint with `select:` on a schema target**: not applied, with a line saying so (§3.4), or refused? Proposed: not
    applied, so `--viewpoints` on a schema still lists it.
+
+## 9 What building V1 found
+
+- **The query is checked with no model** by running it over a graph that is always empty: that it parses with the viewpoint's
+  prefixes and is a SELECT of some variable. So a broken query is reported by `check <viewpoint>` and wherever the viewpoint is
+  used, naming the file.
+- **A name the schemas do not have is a warning twice**: when the viewpoint is checked (the name occurs nowhere in its schemas'
+  resolved graphs) and when it is drawn (`query`'s own warning, against the model). Neither stops anything: the view is empty.
+- **`:` in a viewpoint's query is the model's own namespace**, as in `query`. Element ids are in it, so `:pharmacy` can be
+  written; nothing stops a query naming an element, as nothing stops one with a full IRI. The rule that a viewpoint names no
+  element is kept by the fields, not enforced inside SPARQL.
+- **A model that gives a schema another label is unaffected**: the test model calls the schema `default:` and the viewpoints call
+  it `k:`.
+- **`--viewpoints` skips a viewpoint whose query cannot be run**, as it already skips one that does not resolve.
+- **`select_file:` is read each time the viewpoint is**; a session that watches files for change does not watch it.
+- **`query --viewpoint` on a schema target is allowed**: it runs the query over the schema, with the viewpoint's prefixes.
+- **`check`'s summary gains `select: true`** when the viewpoint has a query.

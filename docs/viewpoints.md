@@ -50,6 +50,8 @@ types: [Performer]                  # a class stands for itself AND its descenda
 packages: ["Operational::Structure"]  # optional: every class with exactly this package
 relationships: [Exchange]           # omit: draw every relationship between kept elements
                                     # []: draw none (a structure view)
+select: |                           # optional: a query that narrows the elements (see below)
+  SELECT ?e WHERE { ?e a default:Performer . FILTER NOT EXISTS { ?x a default:Exchange ; gul:source ?e } }
 label_property: name                # optional, as --label-property
 ```
 
@@ -78,6 +80,43 @@ label_property: name                # optional, as --label-property
 A viewpoint may be spread over several parts of one id, which union. An unknown
 field in a viewpoint is an error, not ignored.
 
+## Narrowing by a query: `select:`
+
+*Since 0.17.1.* `types` and `packages` choose by kind. When that is not enough ("the services nobody
+delivers"), a viewpoint may carry one SPARQL SELECT:
+
+```yaml
+id: unstaffed-services
+title: Services nobody delivers
+schemas: [default:@clinic]
+types: [Service]
+select: |
+  SELECT ?e WHERE {
+    ?e a default:Service .
+    FILTER NOT EXISTS { ?r a default:delivers ; gul:target ?e }
+  }
+```
+
+- The elements the query binds to **`?e`** (the first variable, if there is no `?e`) are kept, as with
+  `view --select`. An element must pass `types`/`packages` **and** the query; `--type`, `--focus` and
+  `--select` on the command still narrow further.
+- **The prefixes are the viewpoint's own.** `default:` and each `label:` stand for the schemas this
+  viewpoint's `schemas:` names, whatever labels a model gives them. That is what lets one query run over
+  every model built on those schemas. `gul:`, `rdf:`, `rdfs:`, `xsd:` and `sh:` are there as in `query`,
+  and `:` is the model's own namespace. See `gulliver doc query` for how the data is shaped.
+- **`select_file: queries/unstaffed.rq`** may be written instead: a path relative to the viewpoint
+  file. One or the other, not both.
+- A viewpoint's parts union, but two queries have no union: a `select:` in two parts of one id is an
+  error naming both files.
+- **It still names no element.** A query that would only work for one model defeats the point of a
+  viewpoint; keep such a selection as a command (`--focus`, `--select`).
+- **On a schema** there are no elements to test, so the query is not applied, and a warning says so; the
+  view shows the classes the viewpoint is written against.
+- **The rows.** `gulliver query @model --viewpoint unstaffed-services` runs the same query, with the
+  same prefixes, and gives its rows.
+- `view @model --viewpoints` counts what each viewpoint would draw with its query applied. A query that
+  finds nothing is an empty view, not a failure.
+
 ## Showing what is in a view
 
 `--format text` prints the nodes and edges as YAML. `--detail-property <name>`
@@ -91,7 +130,9 @@ the viewpoint.
 
 `gulliver check @ops-connectivity` resolves it against its schemas and reports how
 much it selects — and fails, naming it, if a class, relationship type or package
-it names does not exist. `describe` shows its content; `convert` has nothing to
+it names does not exist. A `select:` must parse, be a SELECT (not an ASK), and use only
+the viewpoint's prefixes; a name in it that occurs nowhere in the viewpoint's schemas is
+a warning (most likely a misspelling), here and whenever it is drawn. `describe` shows its content; `convert` has nothing to
 convert.
 
 ## What a viewpoint is not
@@ -103,7 +144,8 @@ convert.
   views are derived.
 - **Not tied to one model.** It names classes and relationship types from a
   schema, so it applies to every model built on that schema — which is also why it
-  cannot select particular elements (use `--focus` for that).
+  cannot select particular elements (use `--focus` for that). Its `select:` query is
+  written against the schema for the same reason.
 
 ## Sets of viewpoints
 

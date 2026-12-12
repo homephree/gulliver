@@ -385,7 +385,7 @@ impl Workspace {
         let scope = self.scope(&header);
         let mut selection = resolve_selection(&scope, raw)?;
         if let Some(id) = viewpoint {
-            let (filter, _) = self.viewpoint_filter(id)?;
+            let filter = self.viewpoint_filter_for_model(id, &root, extra_schemas, own)?;
             if selection.label_property.is_none() {
                 selection.label_property = filter.label_property.clone();
             }
@@ -448,7 +448,14 @@ impl Workspace {
             viewpoint: None,
         };
         if let Some(id) = viewpoint {
-            selection.viewpoint = Some(self.viewpoint_filter(id)?.0);
+            let filter = self.viewpoint_filter(id)?.0;
+            if filter.select.is_some() {
+                // The query tests elements, and a schema has none: say so, and show what it is written against.
+                crate::diagnostic::warn(format!(
+                    "viewpoint {id:?}: its `select:` applies to a model, and is not applied to a schema"
+                ));
+            }
+            selection.viewpoint = Some(filter);
         }
         let graphs = vec![self.schema_graph(&root, own)];
         Ok(view::extract_schema(

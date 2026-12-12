@@ -186,6 +186,10 @@ pub struct QueryArgs {
     /// A file holding the query.
     #[serde(default)]
     pub file: Option<String>,
+    /// The id of a viewpoint whose `select:` query to run, in place of `sparql` or `file`. The prefixes are
+    /// then the viewpoint's own `schemas:` labels.
+    #[serde(default)]
+    pub viewpoint: Option<String>,
     #[serde(default)]
     pub library: Vec<String>,
     /// Fail, rather than warn, if a library file could not be read.
@@ -476,6 +480,13 @@ const QUERY_FLAGS: &[FlagSpec] = &[
          this or --sparql.",
     ),
     flag(
+        "--viewpoint",
+        None,
+        FlagValue::Text,
+        "Run the `select:` query of this viewpoint (an id), with the viewpoint's own prefixes, in \
+         place of --sparql or --file.",
+    ),
+    flag(
         "--own",
         None,
         FlagValue::None,
@@ -757,7 +768,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec! {
         tool: "query",
         words: ["query"],
-        usage: "query <target> (--sparql <text> | --file <path>) [--own] [--edges] [--format yaml|csv|table] [--library <entry>]... [--schema <id>]...",
+        usage: "query <target> (--sparql <text> | --file <path> | --viewpoint <id>) [--own] [--edges] [--format yaml|csv|table] [--library <entry>]... [--schema <id>]...",
         args: QueryArgs,
         description: "Runs a SPARQL SELECT or ASK over a model — its own parts and everything it \
                       imports, with retractions applied, plus the schemas it uses — or over a \
@@ -779,6 +790,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 path: path.clone(),
                 sparql: parsed.value("--sparql"),
                 file: parsed.value("--file"),
+                viewpoint: parsed.value("--viewpoint"),
                 library: parsed.values("--library"),
                 strict: parsed.has("--strict"),
                 schemas: parsed.values("--schema"),
@@ -1172,6 +1184,7 @@ impl Command {
                 own,
                 edges,
                 format,
+                viewpoint,
                 ..
             }) => crate::run_query_command(
                 Path::new(&path),
@@ -1182,6 +1195,7 @@ impl Command {
                     edges,
                     sparql,
                     file,
+                    viewpoint,
                     format,
                 },
             )

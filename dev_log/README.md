@@ -46,7 +46,7 @@ Work since 0.13 (link modelling, 0.14.x) is recorded in `Roadmap.md`, item 21.
 |---|---|---|
 | `RDF wrapping design.md` | the architecture of the model as RDF: named graphs, wrappers, relationship nodes | authoritative |
 | `Viewpoints.md` | what a viewpoint is and why it is a file | built |
-| `ViewpointSelection.md` | queries and filters in a viewpoint: `where:` and `select:` | proposed |
+| `ViewpointSelection.md` | queries and filters in a viewpoint: `where:` and `select:` | `select:` built (0.17.1); `where:` and `around:` proposed |
 | `Incremental.md` | the idea behind Phase 13: changes are files, replayed from a cache | built as Phase 13 |
 
 ## Plans for what sits on top

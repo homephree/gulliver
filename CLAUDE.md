@@ -447,8 +447,10 @@ of 18 commands) in service of a workflow nobody actually used.
     code that uses the network (it runs `git`); nothing else may
 19. Replacing a class's description; 20. a check that says where (the thing a
     diagnostic is about, as data) — asked for by Gulliver Bench, not designed
-21. Queries and filters in viewpoints (`where:`, `select:`) — proposed
-    (`dev_log/ViewpointSelection.md`), not started
+21. Queries and filters in viewpoints — in progress
+    (`dev_log/ViewpointSelection.md`): `select:` (a SPARQL SELECT with the
+    viewpoint's own prefixes) and `query --viewpoint` built in 0.17.1;
+    `where:` and `around:` not started
 
 **Next:** real resources — the full ArchiMate-like and FHIR
 schemas, the profiles mapping them, and example hospital models — in a separate

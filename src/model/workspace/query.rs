@@ -50,6 +50,9 @@ pub struct QueryRequest {
     pub own: bool,
     /// Add the derived relationship-edge graph (see the module docs).
     pub edges: bool,
+    /// The labels the query is written with, as (label, namespace), in place of the target's own `schemas:` and
+    /// `imports:` labels: a viewpoint's query uses the viewpoint's. `None`: the target's.
+    pub prefixes: Option<Vec<(String, String)>>,
 }
 
 /// One value in a result row.
@@ -143,10 +146,15 @@ impl Workspace {
             .iter()
             .map(|(name, iri)| (name.to_string(), iri.to_string()))
             .collect();
-        prefixes.extend(scope.prefixes.clone());
-        prefixes.extend(scope.import_prefixes.clone());
+        match &request.prefixes {
+            Some(given) => prefixes.extend(given.iter().cloned()),
+            None => {
+                prefixes.extend(scope.prefixes.clone());
+                prefixes.extend(scope.import_prefixes.clone());
+            }
+        }
         prefixes.insert(String::new(), scope.namespace.clone());
-        if kind == Kind::Schema {
+        if kind == Kind::Schema && request.prefixes.is_none() {
             // A schema is its own default schema: bare names are its own classes.
             prefixes.insert(DEFAULT_LABEL.to_string(), scope.namespace.clone());
         }
@@ -219,13 +227,18 @@ impl Workspace {
                 project_edges(&store, &data, &graphs, &merged)?;
             }
             let outcome = run(&store, &request.sparql, &prefixes, &merged, &named)?;
-            let known: Vec<(String, String)> = scope
-                .prefixes
-                .iter()
-                .chain(&scope.import_prefixes)
-                .map(|(label, namespace)| (label.clone(), namespace.clone()))
-                .chain([(String::new(), scope.namespace.clone())])
-                .collect();
+            let known: Vec<(String, String)> = match &request.prefixes {
+                Some(given) => given.clone(),
+                None => scope
+                    .prefixes
+                    .iter()
+                    .chain(&scope.import_prefixes)
+                    .map(|(label, namespace)| (label.clone(), namespace.clone()))
+                    .collect(),
+            }
+            .into_iter()
+            .chain([(String::new(), scope.namespace.clone())])
+            .collect();
             let warnings =
                 unknown_term_warnings(&store, &merged, &request.sparql, &prefixes, &known);
             Ok::<_, DiagnosticDocument>((outcome, warnings))
@@ -238,6 +251,77 @@ impl Workspace {
             warnings,
             prefixes,
         })
+    }
+}
+
+/// A graph nothing is ever put in: what a viewpoint's query is run over to learn that it parses and is a SELECT.
+const EMPTY_GRAPH: &str = "gulliver:query/empty";
+
+impl Workspace {
+    /// Checks a viewpoint's `select:` without a model: that it parses with `prefixes` (label, namespace) and is
+    /// a SELECT of at least one variable. Returns the prefixed names it writes under those labels that occur
+    /// nowhere in `vocabulary`, the schemas' graphs: most likely a misspelling.
+    pub(super) fn check_select(
+        &self,
+        sparql: &str,
+        given: &[(String, String)],
+        vocabulary: &[NamedNode],
+    ) -> Result<Vec<String>, DiagnosticDocument> {
+        let mut prefixes: BTreeMap<String, String> = BUILTIN_PREFIXES
+            .iter()
+            .map(|(name, iri)| (name.to_string(), iri.to_string()))
+            .collect();
+        prefixes.extend(given.iter().cloned());
+        // `:` is the model's own namespace, which is not known until there is a model.
+        prefixes.insert(String::new(), "gulliver:model/any#".to_string());
+        let empty = NamedNode::new(EMPTY_GRAPH).expect("a constant, valid IRI");
+        match run(&self.store.store, sparql, &prefixes, &empty, &[])? {
+            QueryOutcome::Boolean(_) => {
+                return Err(single(
+                    "`select:` needs a SELECT that returns elements (an ASK answers yes or no)",
+                ));
+            }
+            QueryOutcome::Rows { variables, .. } if variables.is_empty() => {
+                return Err(single("`select:` selects no variables"));
+            }
+            QueryOutcome::Rows { .. } => {}
+        }
+        let occurs = |iri: &str| -> bool {
+            let Ok(node) = NamedNode::new(iri) else {
+                return true;
+            };
+            vocabulary.iter().any(|graph| {
+                let graph = Some(graph.into());
+                let store = &self.store.store;
+                store
+                    .quads_for_pattern(Some((&node).into()), None, None, graph)
+                    .next()
+                    .is_some()
+                    || store
+                        .quads_for_pattern(None, Some((&node).into()), None, graph)
+                        .next()
+                        .is_some()
+                    || store
+                        .quads_for_pattern(None, None, Some((&node).into()), graph)
+                        .next()
+                        .is_some()
+            })
+        };
+        let (terms, declared) = scan_terms(sparql);
+        let mut unknown = Vec::new();
+        for (prefix, local) in terms {
+            if declared.contains_key(&prefix) || local.is_empty() {
+                continue;
+            }
+            let Some((_, namespace)) = given.iter().find(|(label, _)| *label == prefix) else {
+                continue;
+            };
+            let name = format!("{prefix}:{local}");
+            if !occurs(&format!("{namespace}{local}")) && !unknown.contains(&name) {
+                unknown.push(name);
+            }
+        }
+        Ok(unknown)
     }
 }
 

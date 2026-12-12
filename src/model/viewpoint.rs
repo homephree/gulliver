@@ -39,6 +39,14 @@ pub struct ViewpointSource {
     /// view of the elements alone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relationships: Option<Vec<String>>,
+    /// A SPARQL SELECT that narrows the elements kept to those it binds to `?e` (the first variable, if there
+    /// is no `?e`), as `view --select` does. Its prefixes are this viewpoint's own `schemas:` labels, not the
+    /// model's, so it runs over every model built on those schemas (`dev_log/ViewpointSelection.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select: Option<String>,
+    /// The same, kept in a file: a path relative to this one. One of the two, not both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub select_file: Option<String>,
     /// A property whose value labels each node (as `--label-property`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_property: Option<String>,

@@ -18,6 +18,9 @@ pub struct ViewpointSummary {
     pub classes: Option<usize>,
     /// How many relationship types it keeps (`None`: every one).
     pub relationships: Option<usize>,
+    /// Whether it has a `select:` query, which narrows the elements of a model further.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub select: bool,
 }
 
 /// A viewpoint that applies to a model, and what it would draw of it.
@@ -40,9 +43,87 @@ struct Merged {
     packages: Vec<String>,
     relationships: Option<Vec<String>>,
     label_property: Option<String>,
+    /// The query, and the file that states it.
+    select: Option<(String, PathBuf)>,
 }
 
 impl Workspace {
+    /// The `select:` query of viewpoint `id` and the prefixes it is written with, checked. An error if it has
+    /// none: this is what `query --viewpoint` runs.
+    pub fn viewpoint_select(
+        &mut self,
+        id: &str,
+    ) -> Result<(String, Vec<(String, String)>), DiagnosticDocument> {
+        let (filter, _) = self.viewpoint_filter(id)?;
+        filter.select.ok_or_else(|| {
+            single(format!(
+                "viewpoint {id:?} has no `select:` query to run; it selects by kind only"
+            ))
+        })
+    }
+
+    /// Runs the viewpoint's query, if it has one, over model `root`, and records the elements it kept.
+    fn apply_viewpoint_select(
+        &mut self,
+        id: &str,
+        root: &str,
+        extra_schemas: &[String],
+        own: bool,
+        filter: &mut view::ViewpointFilter,
+    ) -> Result<(), DiagnosticDocument> {
+        let Some((sparql, prefixes)) = filter.select.clone() else {
+            return Ok(());
+        };
+        let answer = self
+            .query_id(
+                Kind::Model,
+                root,
+                extra_schemas,
+                &QueryRequest {
+                    sparql,
+                    own,
+                    edges: false,
+                    prefixes: Some(prefixes),
+                },
+            )
+            .map_err(|mut doc| {
+                for diagnostic in &mut doc.diagnostics {
+                    diagnostic.message =
+                        format!("viewpoint {id:?}, `select:`: {}", diagnostic.message);
+                }
+                doc
+            })?;
+        for warning in &answer.warnings {
+            crate::diagnostic::warn(format!("viewpoint {id:?}, `select:`: {warning}"));
+        }
+        let QueryOutcome::Rows { variables, rows } = answer.outcome else {
+            unreachable!("checked to be a SELECT when the viewpoint was read");
+        };
+        let column = variables.iter().position(|v| v == "e").unwrap_or(0);
+        filter.only = Some(
+            rows.iter()
+                .filter_map(|row| match row.get(column) {
+                    Some(Some(Cell::Iri(iri))) => Some(iri.clone()),
+                    _ => None,
+                })
+                .collect(),
+        );
+        Ok(())
+    }
+
+    /// Viewpoint `id` as a filter for model `root`: what it keeps by kind, and what its query keeps.
+    pub(super) fn viewpoint_filter_for_model(
+        &mut self,
+        id: &str,
+        root: &str,
+        extra_schemas: &[String],
+        own: bool,
+    ) -> Result<view::ViewpointFilter, DiagnosticDocument> {
+        let (mut filter, _) = self.viewpoint_filter(id)?;
+        self.apply_viewpoint_select(id, root, extra_schemas, own, &mut filter)?;
+        Ok(filter)
+    }
+
     /// Resolves viewpoint `id` into a filter, checking everything it names
     /// exists in the schemas it lists. Loads those schemas.
     pub fn viewpoint_filter(
@@ -122,6 +203,43 @@ impl Workspace {
             relationships.insert(iri);
         }
 
+        // The query is written with the viewpoint's own labels, whatever a model calls the same schemas.
+        let select = match &merged.select {
+            None => None,
+            Some((sparql, file)) => {
+                let prefixes: Vec<(String, String)> = merged
+                    .schemas
+                    .iter()
+                    .map(|entry| {
+                        (
+                            entry.label.clone(),
+                            self.namespace_of(Kind::Schema, &entry.id),
+                        )
+                    })
+                    .collect();
+                let unknown = self
+                    .check_select(sparql, &prefixes, &self.schema_graphs(&schema_ids))
+                    .map_err(|mut doc| {
+                        for diagnostic in &mut doc.diagnostics {
+                            diagnostic.message = format!(
+                                "viewpoint {id:?} ({}), `select:`: {}",
+                                file.display(),
+                                diagnostic.message
+                            );
+                        }
+                        doc
+                    })?;
+                for name in unknown {
+                    crate::diagnostic::warn(format!(
+                        "viewpoint {id:?} ({}): `select:` names {name}, which occurs nowhere in its \
+                         schemas, so nothing can match it",
+                        file.display()
+                    ));
+                }
+                Some((sparql.clone(), prefixes))
+            }
+        };
+
         let types = (!(merged.types.is_empty() && merged.packages.is_empty())).then_some(types);
         let relationships = merged.relationships.as_ref().map(|_| relationships);
         let summary = ViewpointSummary {
@@ -129,12 +247,15 @@ impl Workspace {
             title: merged.title.clone(),
             classes: types.as_ref().map(HashSet::len),
             relationships: relationships.as_ref().map(HashSet::len),
+            select: select.is_some(),
         };
         Ok((
             view::ViewpointFilter {
                 types,
                 relationships,
                 label_property: merged.label_property,
+                select,
+                only: None,
             },
             summary,
         ))
@@ -170,7 +291,8 @@ impl Workspace {
             if merged.schemas.is_empty() || !merged.schemas.iter().all(|e| used.contains(&e.id)) {
                 continue;
             }
-            let Ok((filter, _)) = self.viewpoint_filter(&id) else {
+            let Ok(filter) = self.viewpoint_filter_for_model(&id, root, extra_schemas, false)
+            else {
                 continue;
             };
             let schema_ids = self.model_schema_roots(root, &[]);
@@ -248,9 +370,41 @@ impl Workspace {
             packages: Vec::new(),
             relationships: None,
             label_property: None,
+            select: None,
         };
         for path in &paths {
             let source: Arc<ViewpointSource> = self.files.viewpoint(path)?;
+            let stated = match (&source.select, &source.select_file) {
+                (Some(_), Some(_)) => {
+                    return Err(single(format!(
+                        "viewpoint {id:?} ({}): give the query as `select:` or `select_file:`, not both",
+                        path.display()
+                    )));
+                }
+                (Some(text), None) => Some(text.clone()),
+                (None, Some(file)) => {
+                    let at = path.parent().unwrap_or(Path::new("")).join(file);
+                    Some(std::fs::read_to_string(&at).map_err(|e| {
+                        single(format!(
+                            "viewpoint {id:?} ({}): could not read `select_file:` {}: {e}",
+                            path.display(),
+                            at.display()
+                        ))
+                    })?)
+                }
+                (None, None) => None,
+            };
+            if let Some(text) = stated {
+                if let Some((_, first)) = &merged.select {
+                    return Err(single(format!(
+                        "viewpoint {id:?} has a `select:` in two of its parts ({} and {}): parts union, \
+                         and two queries have no union; keep one",
+                        first.display(),
+                        path.display()
+                    )));
+                }
+                merged.select = Some((text, path.clone()));
+            }
             merged.title = merged.title.take().or_else(|| source.title.clone());
             merged.description = merged
                 .description

@@ -128,7 +128,8 @@ first variable, if there is no `?e`) are the ones drawn, with the relationships 
 Everything else still applies on top: `--viewpoint`, `--type`, `--focus`, the format and label
 flags. Only IRIs count; a SELECT that returns nothing draws nothing, and an ASK is refused. On a
 schema the elements are classes. A saved query file works too, so the queries in a library can
-double as view selections.
+double as view selections. To keep a query with a name, put it in a viewpoint (`select:`, see
+`gulliver doc viewpoints`).
 
 ## Element-valued properties
 

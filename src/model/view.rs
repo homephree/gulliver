@@ -83,6 +83,12 @@ pub struct ViewpointFilter {
     /// Relationship types kept; `None` keeps every one.
     pub relationships: Option<HashSet<String>>,
     pub label_property: Option<String>,
+    /// The viewpoint's `select:` query and the prefixes it is written with (label, namespace). The workspace
+    /// runs it over a model and puts the answer in `only`.
+    pub select: Option<(String, Vec<(String, String)>)>,
+    /// The elements the viewpoint's query kept (full IRIs); `None` when it has no query, or on a schema,
+    /// where a query over elements does not apply.
+    pub only: Option<HashSet<String>>,
 }
 
 /// What a schema view declares: its classes, relationship types, and each
@@ -240,6 +246,11 @@ pub fn extract(
             continue;
         }
         if let Some(only) = &selection.only
+            && !only.contains(id)
+        {
+            continue;
+        }
+        if let Some(only) = selection.viewpoint.as_ref().and_then(|v| v.only.as_ref())
             && !only.contains(id)
         {
             continue;
