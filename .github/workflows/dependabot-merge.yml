@@ -1,0 +1,35 @@
+# Dependabot's weekly group of minor and patch updates merges itself once the required checks pass.
+#
+# The job approves the pull request, which is the one approval `main` asks for, and turns on GitHub's
+# auto-merge; GitHub then waits for test (ubuntu, macos, windows) and deny, and merges by rebase. A failing
+# check leaves the pull request open. Only Dependabot's own branches named minor-and-patch are touched: updates
+# to the actions, and any update Dependabot proposes alone (a major one), wait for the owner.
+#
+# It runs on Dependabot's pull request, from a branch in this repository, and checks out nothing. A merge made
+# this way does not start CI on main again: the commit merged is the one the checks passed on.
+name: Dependabot merge
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/') &&
+      contains(github.event.pull_request.head.ref, '/minor-and-patch-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Approve, and merge when the required checks pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh pr review "$PR" --approve --body "Dependabot's minor and patch group: merges when the required checks pass."
+          gh pr merge "$PR" --auto --rebase
